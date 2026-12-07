@@ -261,7 +261,9 @@ pub fn spawn_background_polling_loop(
             .poll_all_due(false, storage.as_ref(), vault.as_ref())
             .await;
         if !initial.is_empty() {
-            let _ = app.emit("usagepulse://quotas-updated", storage.get_state_snapshot());
+            let snap = storage.get_state_snapshot();
+            crate::tray::refresh_tray_from_state(&app, &snap);
+            let _ = app.emit("usagepulse://quotas-updated", snap);
         }
 
         let mut ticker = tokio::time::interval(Duration::from_secs(15));
@@ -271,7 +273,9 @@ pub fn spawn_background_polling_loop(
                 .poll_all_due(false, storage.as_ref(), vault.as_ref())
                 .await;
             if !updated.is_empty() {
-                let _ = app.emit("usagepulse://quotas-updated", storage.get_state_snapshot());
+                let snap = storage.get_state_snapshot();
+                crate::tray::refresh_tray_from_state(&app, &snap);
+                let _ = app.emit("usagepulse://quotas-updated", snap);
             }
         }
     });

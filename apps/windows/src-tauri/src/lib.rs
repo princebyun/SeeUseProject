@@ -3,6 +3,7 @@ pub mod models;
 pub mod providers;
 pub mod storage;
 pub mod tokens;
+pub mod tray;
 pub mod vault;
 pub mod widget;
 
@@ -20,11 +21,12 @@ use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
 use serde::Deserialize;
 use std::sync::Arc;
 use storage::AppStorage;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tokens::parser::scan_and_aggregate_local_tokens;
 use tokens::pricing::{
     build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics, PricingCatalog,
 };
+use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault};
 use widget::{
@@ -180,6 +182,7 @@ async fn refresh_all_quotas(
         .poll_all_due(true, services.storage.as_ref(), services.vault.as_ref())
         .await;
     let state = services.storage.get_state_snapshot();
+    refresh_tray_from_state(&app, &state);
     let _ = app.emit("usagepulse://quotas-updated", &state);
     Ok(state)
 }
@@ -205,10 +208,9 @@ async fn refresh_account_quota(
             services.vault.as_ref(),
         )
         .await;
-    let _ = app.emit(
-        "usagepulse://quotas-updated",
-        services.storage.get_state_snapshot(),
-    );
+    let next_state = services.storage.get_state_snapshot();
+    refresh_tray_from_state(&app, &next_state);
+    let _ = app.emit("usagepulse://quotas-updated", next_state);
     Ok(snap)
 }
 
@@ -316,10 +318,9 @@ fn delete_account(
         .storage
         .remove_account(&account_id)
         .map_err(|e| e.to_string())?;
-    let _ = app.emit(
-        "usagepulse://quotas-updated",
-        services.storage.get_state_snapshot(),
-    );
+    let next_state = services.storage.get_state_snapshot();
+    refresh_tray_from_state(&app, &next_state);
+    let _ = app.emit("usagepulse://quotas-updated", next_state);
     Ok(removed)
 }
 
@@ -334,6 +335,7 @@ fn save_app_settings(
         .update_settings(settings)
         .map_err(|e| e.to_string())?;
     apply_widget_window_state(&app, &saved);
+    refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
     let _ = app.emit("usagepulse://settings-updated", &saved);
     Ok(saved)
 }
@@ -378,12 +380,26 @@ pub fn run() {
             scheduler: Arc::clone(&scheduler),
             pricing_catalog,
         })
+        .on_window_event(|window, event| {
+            if window.label() == "dashboard" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             let svc = app.state::<AppServices>();
             let initial_settings = svc.storage.get_state_snapshot().settings;
             apply_widget_window_state(&handle, &initial_settings);
             register_click_through_hotkey(&handle, Arc::clone(&svc.storage));
+            setup_system_tray(
+                &handle,
+                Arc::clone(&svc.storage),
+                Arc::clone(&svc.vault),
+                Arc::clone(&svc.scheduler),
+            )?;
             spawn_background_polling_loop(
                 handle,
                 Arc::clone(&svc.scheduler),

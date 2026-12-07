@@ -2,14 +2,15 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: Phase 6 COMPLETE (`T6.1` ~ `T6.3` committed) — no pending micro-task in `TASKS.md`.
+- **Current Task**: `T7.1` (READY) — Phase 7 planned in `docs/PHASE7_PLAN.md` (user decisions 2026-12-07: Android Claude-only; Windows Gemini via Antigravity local `GetUserStatus` + read-only Gemini CLI file; no Antigravity Claude quota; remove the embedded Google OAuth client). **Start only after the user approves the plan.**
 - **Files Being Edited**: none
 - **Last Completed Task**: `T6.3` — Android Gemini login no longer uses AppAuth (dependency + `appAuthRedirectScheme` placeholder removed). `auth/GoogleOAuthLoopback.kt`: `GoogleOAuthConfig` (default client ID + public secret, `resolveClientSecret` = Windows rule), `PkceChallenge` (S256), `buildGoogleAuthorizationUrl` (same params as Windows), `LoopbackRedirectReceiver` (`ServerSocket` on `127.0.0.1:<ephemeral>`, `/oauth2callback`, 404 for other paths, Korean status page, 180 s timeout, cancellable). `auth/GoogleTokenClient.kt`: code exchange + refresh with `client_secret`, `GoogleOAuthException` (`HTTP 400: invalid_grant (…)`). `GeminiAppAuthManager`: `startLogin` → URL opened by `MainActivity` in Chrome Custom Tabs → `completeLogin` verifies `state`, exchanges, stores (`GeminiPkceCredential.clientSecret` = explicit secret only). `GeminiQuotaClient` refresh sends the resolved secret (token endpoint 5xx → `ServerError`, 429 → `RateLimited`, else `AuthExpired` with Google's description). Specs: `PROVIDER_SPECS.md` §2.1 items 3 + 5 (loopback-only redirects), `UI_DATA_SPEC.md`, `AGENTS.md`.
 - **Verification (`T6.3`)**: `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` BUILD SUCCESSFUL, 34/34 tests (22 new: `GoogleOAuthLoopbackTest` 8, `GeminiAppAuthManagerTest` 6 incl. end-to-end loopback login with fake Google endpoints, `GoogleTokenClientTest` 4, `GeminiTokenRefreshTest` 4 incl. pre-`T6.3` stored credentials); `assembleDebug` OK. Live `curl.exe` check of the authorization endpoint with the default client: `http://127.0.0.1:<port>/oauth2callback` accepted (302 → Google sign-in), old `com.usagepulse.android:/oauth2redirect` rejected (`invalid_request: Custom scheme URI not allowed.`).
 - **Earlier**: `T6.2` (`e59dbf6`) Windows `client_secret` on Google token exchange/refresh; `T6.1` (`e23485e`) full `reqwest` error cause chains + connection-failure hint.
-- **Working Tree State**: clean after the `README.md` docs commit (follows `T6.3`).
+- **Working Tree State**: clean after the Phase 7 planning docs commit (`docs/PHASE7_PLAN.md`, `TASKS.md` Phase 7).
+- **Releases**: `releases/` v0.1.0 binaries were rebuilt on 2026-12-07 with the Phase 6 fixes (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
-- **Next Command**: `git status; git log -n 5 --oneline` — then, if updated binaries are wanted, rebuild per "Build & Verification Commands" (`releases/` v0.1.0 binaries predate Phase 6).
+- **Next Command**: `git pull; git status; git log -n 5 --oneline` — read `docs/PHASE7_PLAN.md`, then start the `T7.1` pre-flight (`[ ]` → `[~]` in `TASKS.md`).
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

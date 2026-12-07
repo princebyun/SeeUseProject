@@ -29,3 +29,4 @@ You are **Claude Opus 5.5**, co-lead engineer in an alternating relay with **Gem
      - If GitHub push protection blocks the push, ask the user. Never obfuscate or split a secret to get past secret scanning.
 - **Cross-Platform Parity Rule**: Any change to quota models, reset date/time formatting, Pace Marker calculation, or 70%/85% thresholds MUST strictly follow `shared/UI_DATA_SPEC.md` so Windows (`apps/windows`) and Android (`apps/android`) behave 100% identically.
 - **Security Rule**: Never log, print, or commit real tokens/cookies from `~/.claude` or `~/.gemini`.
+- **Release Packaging Rule (User Instruction, 2026-12-08)**: When building distributables for `releases/`, build and package **production Release artifacts only** (Windows NSIS Setup `.exe`, Windows Portable `.exe`, Android Release `.apk` via `.\gradlew.bat assembleRelease`). **Never** build or package debug/test distributables (such as Android Debug APKs / `assembleDebug`) into `releases/`.

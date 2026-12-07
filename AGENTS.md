@@ -144,3 +144,4 @@ seeUseProject/
 - **Installed Toolchains Verified**:
   - `git` 2.45+, `node` v24+, `pnpm` 10+, `cargo` / `rustc` 1.91+ (MSVC), `java` 17 LTS, Android SDK (`C:\Users\plani\AppData\Local\Android\Sdk`, `platforms/android-36`, `build-tools/36.0.0`).
 - **File Paths in Docs/Commits**: Keep code cross-platform clean (`std::path::PathBuf` in Rust), and handle `%USERPROFILE%\.claude` / `%USERPROFILE%\.gemini` seamlessly on Windows.
+- **Release Packaging Rule (User Instruction, 2026-12-08)**: When building distributables (`releases/`), build and package **production Release artifacts only** (`UsagePulse_Windows_Setup_v<ver>_x64.exe`, `UsagePulse_Windows_Portable_v<ver>.exe`, `UsagePulse_Android_Release_v<ver>.apk`). **Never** build or package test/debug distributables (such as Android Debug APKs via `assembleDebug` or `UsagePulse_Android_Debug_v*.apk`) into `releases/`. (Running unit tests like `testDebugUnitTest` for verification is still required.)

@@ -29,3 +29,4 @@ You are **Gemini 4 Carbon**, co-lead engineer in an alternating relay with **Cla
      - If GitHub push protection blocks the push, ask the user. Never obfuscate or split a secret to get past secret scanning.
 - **Windows PowerShell 5.1 Rule**: Do not use `&&` or `||` in shell commands; use `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`.
 - **Never commit or print secrets**: Never read, log, or stage real user credentials from `~/.claude` or `~/.gemini`. Use mock fixtures for unit tests.
+- **Release Packaging Rule (User Instruction, 2026-12-08)**: When building distributables for `releases/`, build and package **production Release artifacts only** (Windows NSIS Setup `.exe`, Windows Portable `.exe`, Android Release `.apk` via `.\gradlew.bat assembleRelease`). **Never** build or package debug/test distributables (such as Android Debug APKs / `assembleDebug`) into `releases/`.

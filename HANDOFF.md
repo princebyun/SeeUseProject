@@ -43,10 +43,9 @@ User report: Windows v0.1.0 Google account connect failed with `network/OAuth er
   ```
 - **Android (`apps/android`)**:
   ```powershell
-  Set-Location apps/android; .\gradlew.bat assembleRelease assembleDebug testDebugUnitTest
+  Set-Location apps/android; .\gradlew.bat testDebugUnitTest assembleRelease
   ```
-- **Packaged Distributables (`releases/`)**:
+- **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
   - `releases/UsagePulse_Windows_Portable_v0.2.0.exe` (Standalone portable Windows `.exe`)
   - `releases/UsagePulse_Windows_Setup_v0.2.0_x64.exe` (Windows NSIS installer)
   - `releases/UsagePulse_Android_Release_v0.2.0.apk` (Signed installable Android Release `.apk`, `versionCode 2`)
-  - `releases/UsagePulse_Android_Debug_v0.2.0.apk` (Android Debug `.apk`, `versionCode 2`)

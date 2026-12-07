@@ -85,11 +85,11 @@ pnpm tauri build --bundles nsis                   # 설치 파일 만들기
 
 ```powershell
 cd apps/android
-.\gradlew.bat testDebugUnitTest              # 단위 테스트
-.\gradlew.bat assembleDebug assembleRelease  # APK 만들기
+.\gradlew.bat testDebugUnitTest  # 단위 테스트
+.\gradlew.bat assembleRelease    # 릴리스 APK 만들기
 ```
 
-- APK: `apps/android/app/build/outputs/apk/debug/`, `apps/android/app/build/outputs/apk/release/`
+- APK: `apps/android/app/build/outputs/apk/release/`
 - release APK는 바로 설치해 볼 수 있도록 debug 키로 서명됩니다. 스토어 배포용이 아닙니다.
 - macOS · Linux에서는 `./gradlew`를 씁니다.
 

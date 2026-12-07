@@ -43,7 +43,7 @@ Legend:
 - [x] **T4.1**: Scaffold `apps/android` Gradle project (Kotlin, Jetpack Compose Material 3, Jetpack Glance, AppAuth `net.openid:appauth`, Security-Crypto, OkHttp/Serialization, WorkManager, JUnit) with Gradle Wrapper and verify `.\gradlew.bat compileDebugKotlin testDebugUnitTest`.
 - [x] **T4.2**: Implement Android shared core (`core/QuotaModels.kt`, `ResetTimeFormatter.kt`, `PaceCalculator.kt`, `ThresholdEvaluator.kt`) with 100% parity to `shared/UI_DATA_SPEC.md` + JUnit unit tests matching all canonical KST/UTC vectors.
 - [x] **T4.3**: Implement Android Keystore encrypted multi-account vault (`data/SecureAccountStore.kt` using `EncryptedSharedPreferences`) supporting isolated `ProviderAccount` entries (`Personal`, `Work`, etc.) for Claude & Gemini.
-- [ ] **T4.4**: Implement Android direct multi-account login flows: secure in-app `WebView` `sessionKey` capture for Claude (`auth/ClaudeLoginScreen.kt`) and **AppAuth (`net.openid:appauth`) Chrome Custom Tabs OAuth 2.0 PKCE** for Gemini (`auth/GeminiAppAuthManager.kt`).
+- [x] **T4.4**: Implement Android direct multi-account login flows: secure in-app `WebView` `sessionKey` capture for Claude (`auth/ClaudeLoginScreen.kt`) and **AppAuth (`net.openid:appauth`) Chrome Custom Tabs OAuth 2.0 PKCE** for Gemini (`auth/GeminiAppAuthManager.kt`).
 - [ ] **T4.5**: Implement Kotlin Claude & Gemini quota clients + repository (`data/ClaudeQuotaClient.kt`, `GeminiQuotaClient.kt`, `QuotaRepository.kt`) with `claude.ai/api/organizations/{org_id}/usage`, `retrieveUserQuota` Proto3 handling, rate-limit minimum interval, and jittered exponential backoff + JUnit tests.
 
 ---

@@ -7,7 +7,7 @@
 - **Files Being Edited**: none
 - **Last Completed Task**: `T6.3` (`a2c0611`) — Android Gemini sign-in via Chrome Custom Tabs + in-app loopback redirect (`http://127.0.0.1:<port>/oauth2callback`) with `client_secret`; 34/34 JUnit tests, `assembleDebug` OK (details and verification in the commit message). `T7.2` removes this flow again.
 - **Earlier**: `T6.2` (`e59dbf6`) Windows `client_secret` on Google token exchange/refresh; `T6.1` (`e23485e`) full `reqwest` error cause chains + connection-failure hint. Docs commits: `d9cfa69` README, `103c137` Phase 7 plan.
-- **Working Tree State**: clean after the Phase 7 handoff brief commit (`docs/PHASE7_HANDOFF.md`).
+- **Working Tree State**: clean after the `GEMINI.md` push-rule commit (follows the Phase 7 handoff brief, `docs/PHASE7_HANDOFF.md`).
 - **Releases**: `releases/` v0.1.0 binaries were rebuilt on 2026-12-07 with the Phase 6 fixes (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
 - **Next Command**: `git pull; git status; git log -n 5 --oneline` — read `docs/PHASE7_HANDOFF.md`, then `docs/PHASE7_PLAN.md`; once the user approves, start the `T7.1` pre-flight (`[ ]` → `[~]` in `TASKS.md`).

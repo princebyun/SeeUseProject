@@ -42,9 +42,8 @@ Pending user choices. The defaults apply unless `HANDOFF.md` records an override
   3. Verify (§7).
   4. Set `[x]` and update `HANDOFF.md`.
   5. Make one atomic commit.
-- **Push after every commit** with `git push origin main`.
+- **Push after every commit** with `git push origin main` (also in `GEMINI.md`).
   - `origin` is `https://github.com/princebyun/SeeUseProject.git`; this is the user's instruction of 2026-12-07.
-  - `GEMINI.md` does not mention pushing yet.
   - Say in your report whether the push happened.
 - Don't edit the `> **Relay Rule**` line in `TASKS.md`; the user rejected a change to its task range. Only flip checkboxes and append tasks.
 - Parity: whatever you change in `shared/UI_DATA_SPEC.md` (models, display rules) must be implemented identically on Windows (`apps/windows/src/core`, `src-tauri/src/models.rs`) and Android (`core/`), even if only Windows produces that data.

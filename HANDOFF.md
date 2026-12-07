@@ -17,10 +17,14 @@
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
   ```powershell
-  Set-Location apps/windows; pnpm typecheck; pnpm test; pnpm build
-  Set-Location src-tauri; cargo check; cargo test
+  Set-Location apps/windows; pnpm typecheck; pnpm test; pnpm tauri build --bundles nsis
   ```
 - **Android (`apps/android`)**:
   ```powershell
-  Set-Location apps/android; .\gradlew.bat assembleDebug testDebugUnitTest
+  Set-Location apps/android; .\gradlew.bat assembleRelease assembleDebug testDebugUnitTest
   ```
+- **Packaged Distributables (`releases/`)**:
+  - `releases/UsagePulse_Windows_Portable_v0.1.0.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.1.0_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.1.0.apk` (Signed installable Android Release `.apk`)
+  - `releases/UsagePulse_Android_Debug_v0.1.0.apk` (Android Debug `.apk`)

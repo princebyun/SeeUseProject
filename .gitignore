@@ -38,6 +38,9 @@ captures/
 *.ap_
 *.dex
 
+# Distributable Binary Output Directory
+releases/
+
 # Secrets & Environment (NEVER commit real credentials)
 .env
 .env.*

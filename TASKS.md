@@ -16,7 +16,7 @@ Legend:
 ---
 
 ## Phase 1: Windows Workspace & Shared Core Engine (`apps/windows`)
-- [ ] **T1.1**: Scaffold `apps/windows` frontend workspace (Vite + React 19 + TypeScript + Tailwind CSS + Vitest + `@tauri-apps/api`) and verify `pnpm typecheck` & `pnpm build`.
+- [x] **T1.1**: Scaffold `apps/windows` frontend workspace (Vite + React 19 + TypeScript + Tailwind CSS + Vitest + `@tauri-apps/api`) and verify `pnpm typecheck` & `pnpm build`.
 - [ ] **T1.2**: Implement TypeScript shared core (`apps/windows/src/core/`): `ProviderAccount` & `QuotaWindow` domain types, precision local Reset Date/Time + Countdown formatter (`오늘`/`내일`/`MM/DD(요일)` + compact toggle), Pace Marker calculator, 70%/85% threshold evaluator, and `used%` ↔ `remaining%` helper + Vitest unit test suite covering all `UI_DATA_SPEC.md` vectors.
 - [ ] **T1.3**: Scaffold Tauri v2 Rust backend (`apps/windows/src-tauri/`): `Cargo.toml`, `tauri.conf.json`, icons, capabilities, Rust domain models (`models.rs`), and `%APPDATA%` JSON state persistence (`storage.rs`) + verify `cargo check` & `cargo test`.
 - [ ] **T1.4**: Implement Windows Credential Manager secure vault (`src-tauri/src/vault.rs`) for isolated per-`ProviderAccount` secret encryption (`Personal`, `Work` aliases across Claude & Gemini) + account CRUD Tauri IPC commands + Rust unit tests.

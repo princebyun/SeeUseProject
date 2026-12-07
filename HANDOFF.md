@@ -2,23 +2,23 @@
 
 ## Current Relay Status
 - **Last Active Agent**: Gemini 4 Carbon
-- **Current Task**: `T1.1` (READY TO START)
-- **Last Completed Task**: `T0.1` — Initialized Git repository, `.gitignore`, monorepo skeleton (`shared/`, `apps/windows/`, `apps/android/`), root relay instructions (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`), shared specs (`shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `shared/pricing.json`), `TASKS.md`, and `HANDOFF.md`.
-- **Working Tree State**: Clean (committed in `T0.1`)
+- **Current Task**: `T1.2` (READY TO START)
+- **Last Completed Task**: `T1.1` — Scaffolded `apps/windows` (Vite 6 + React 19 + TypeScript 5 + Tailwind CSS 4 + Vitest + `@tauri-apps/api`), verified `pnpm typecheck` and `pnpm build` cleanly.
+- **Working Tree State**: Clean (committed in `T1.1`)
 
 ## Recently Completed History
-- `T0.1` (Gemini 4 Carbon): Phase 0 architecture, shared specs, pricing catalog, task checklist, and relay protocol finalized and committed.
+- `T1.1` (Gemini 4 Carbon): Windows React + TypeScript + Tailwind workspace scaffolded and production bundle verified.
+- `T0.1` (Gemini 4 Carbon): Git repo, root relay guides, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `shared/pricing.json`, `TASKS.md`, and `HANDOFF.md` initialized.
 
 ## Files Currently Being Edited
-- None (`T0.1` complete; ready to mark `T1.1` `[~]` before scaffolding `apps/windows`).
+- None (`T1.1` complete; ready to mark `T1.2` `[~]`).
 
 ## Build & Verification Status
-- `shared/pricing.json`: Validated JSON syntax (`ConvertFrom-Json` OK).
-- Host Toolchains Verified: `git 2.45.1`, `node v24.13.0`, `pnpm 10.33.0`, `cargo 1.91.1`, `java 17.0.12`, Android SDK `android-36` (`C:\Users\plani\AppData\Local\Android\Sdk`).
+- `apps/windows`: `pnpm typecheck` PASS, `pnpm build` PASS (`dist/` built in 922ms).
 
 ## Exact Next Step & First Command for Incoming Agent
-1. Mark `T1.1` as `[~]` in `TASKS.md` and update `HANDOFF.md` to `IN_PROGRESS`.
-2. Scaffold `apps/windows` (Vite + React 19 + TypeScript + Tailwind CSS + Vitest + `@tauri-apps/api`) and verify typechecking and frontend build.
+1. Mark `T1.2` as `[~]` in `TASKS.md` and update `HANDOFF.md` (`IN_PROGRESS`).
+2. Implement `apps/windows/src/core/` (models, precision Korean reset formatter, Pace Marker calculator, 70%/85% threshold evaluator, `used%` ↔ `remaining%` helper) + Vitest suite.
 3. **First command to inspect state**:
    ```powershell
    git status; git log -n 3 --oneline

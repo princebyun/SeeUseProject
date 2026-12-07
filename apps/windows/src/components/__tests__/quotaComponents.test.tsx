@@ -1,8 +1,13 @@
 import { act } from "react";
 import ReactDOM from "react-dom/client";
 import { describe, expect, it } from "vitest";
-import type { AccountQuotaSnapshot, ProviderAccount } from "../../types/models";
+import type {
+  AccountQuotaSnapshot,
+  LocalTokenAnalytics,
+  ProviderAccount,
+} from "../../types/models";
 import { AccountQuotaCard } from "../AccountQuotaCard";
+import { TokenAnalyticsPanel } from "../TokenAnalyticsPanel";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,6 +86,107 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       '[data-testid="pace-marker-five_hour"]',
     );
     expect(paceMarker).not.toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("renders WTFSSMT 7-day bars, USD & KRW API equivalent costs, and ROI badge", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    const mockAnalytics: LocalTokenAnalytics = {
+      scannedAt: "2026-12-08T03:00:00Z",
+      today: {
+        tokens: {
+          inputTokens: 120_000,
+          outputTokens: 45_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 800_000,
+          thinkingTokens: 15_000,
+          totalTokens: 980_000,
+        },
+        costUsd: 14.5,
+        costKrw: 20_590,
+      },
+      week7d: {
+        tokens: {
+          inputTokens: 900_000,
+          outputTokens: 300_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 4_000_000,
+          thinkingTokens: 100_000,
+          totalTokens: 5_300_000,
+        },
+        costUsd: 88.25,
+        costKrw: 125_315,
+      },
+      month30d: {
+        tokens: {
+          inputTokens: 4_000_000,
+          outputTokens: 1_200_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 20_000_000,
+          thinkingTokens: 400_000,
+          totalTokens: 25_600_000,
+        },
+        costUsd: 342.0,
+        costKrw: 485_640,
+      },
+      dailyBars7d: ["W", "T", "F", "S", "S", "M", "T"].map((init, i) => ({
+        dateKey: `2026-12-0${i + 2}`,
+        weekdayInitial: init,
+        weekdayKo: "화",
+        claudeTokens: 100_000,
+        geminiTokens: 150_000,
+        totalTokens: 250_000,
+        costUsd: 12.0,
+      })),
+      byModel30d: [
+        {
+          modelId: "gemini-4-carbon",
+          displayName: "Gemini 4 Carbon",
+          provider: "gemini",
+          tokens: {
+            inputTokens: 2_000_000,
+            outputTokens: 500_000,
+            cacheWriteTokens: 0,
+            cacheReadTokens: 10_000_000,
+            thinkingTokens: 500_000,
+            totalTokens: 13_000_000,
+          },
+          costUsd: 30.0,
+          costKrw: 42_600,
+        },
+      ],
+      monthlySubscriptionTotalUsd: 100,
+      roiMultiplier: 3.42,
+    };
+
+    act(() => {
+      root.render(
+        <TokenAnalyticsPanel
+          analytics={mockAnalytics}
+          usdToKrwRate={1420}
+          onOpenPricingModal={() => {}}
+        />,
+      );
+    });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("구독 ROI 3.42x");
+    expect(text).toContain("$342.00");
+    expect(text).toContain("₩485,640");
+    expect(text).toContain("Gemini 4 Carbon");
+    const weekdayStrip = Array.from(
+      container.querySelectorAll('[data-testid="weekday-initial"]'),
+    )
+      .map((el) => el.textContent)
+      .join("");
+    expect(weekdayStrip).toBe("WTFSSMT");
 
     act(() => {
       root.unmount();

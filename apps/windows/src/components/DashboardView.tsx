@@ -1,0 +1,203 @@
+import {
+  Activity,
+  Lock,
+  PlusCircle,
+  RefreshCw,
+  Unlock,
+} from "lucide-react";
+import { useState } from "react";
+import { setWidgetClickThrough } from "../services/tauriBridge";
+import type { useUsagePulseState } from "../hooks/useUsagePulseState";
+import type { ProviderAccount } from "../types/models";
+import { AccountManagerModal } from "./AccountManagerModal";
+import { AccountQuotaCard } from "./AccountQuotaCard";
+import { DisplayModeToggle } from "./DisplayModeToggle";
+import { PricingSettingsModal } from "./PricingSettingsModal";
+import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
+
+type PulseState = ReturnType<typeof useUsagePulseState>;
+
+interface DashboardViewProps {
+  pulse: PulseState;
+}
+
+export function DashboardView({ pulse }: DashboardViewProps) {
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<ProviderAccount | null>(
+    null,
+  );
+  const [pricingModalOpen, setPricingModalOpen] = useState(false);
+
+  const {
+    accounts,
+    snapshots,
+    settings,
+    tokenAnalytics,
+    pricingCatalog,
+    detectedCli,
+    isRefreshing,
+    nowMs,
+    reloadAll,
+    updateSettings,
+    triggerRefreshAll,
+    triggerRefreshAccount,
+  } = pulse;
+
+  const toggleClickThrough = async () => {
+    const next = !settings.widgetClickThrough;
+    await setWidgetClickThrough(next);
+    await updateSettings({ widgetClickThrough: next });
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="mx-auto max-w-5xl space-y-5 px-5 py-6">
+        {/* Top Header */}
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/90 px-5 py-4 shadow-lg">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+              <Activity className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-white">
+                UsagePulse
+              </h1>
+              <p className="text-xs text-slate-400">
+                실시간 Claude · Gemini 한도(%) & 로컬 토큰·API 가치 모니터
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <DisplayModeToggle
+              quotaDisplayMode={settings.quotaDisplayMode}
+              onChangeQuotaMode={(mode) =>
+                void updateSettings({ quotaDisplayMode: mode })
+              }
+              compactResetMode={settings.compactResetMode}
+              onChangeCompactResetMode={(mode) =>
+                void updateSettings({ compactResetMode: mode })
+              }
+            />
+
+            <button
+              type="button"
+              onClick={() => void toggleClickThrough()}
+              title="플로팅 위젯 마우스 클릭 투과 잠금 (Ctrl+Shift+U)"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                settings.widgetClickThrough
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+              }`}
+            >
+              {settings.widgetClickThrough ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5" />
+              )}
+              <span>
+                위젯 투과 {settings.widgetClickThrough ? "잠금중" : "해제"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void triggerRefreshAll()}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              />
+              <span>전체 새로고침</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingAccount(null);
+                setAccountModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            >
+              <PlusCircle className="h-3.5 w-3.5" />
+              <span>계정 관리</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Multi-Account Real-Time Quota Section */}
+        {accounts.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/60 p-8 text-center">
+            <h2 className="text-base font-semibold text-white">
+              연결된 AI 계정이 없습니다
+            </h2>
+            <p className="mx-auto mt-1 max-w-md text-xs text-slate-400">
+              Claude 계정과 Gemini 계정을 각각 복수(Personal, Work 등)로 등록해 실시간 5h·7d·모델별 한도와 정확한 리셋 날짜·시각을 확인하세요.
+            </p>
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              <PlusCircle className="h-4 w-4" />
+              <span>첫 계정 연결하기</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {accounts.map((acct) => (
+              <AccountQuotaCard
+                key={acct.accountId}
+                account={acct}
+                snapshot={snapshots[acct.accountId]}
+                displayMode={settings.quotaDisplayMode}
+                compactResetMode={settings.compactResetMode}
+                onToggleCompactResetMode={() =>
+                  void updateSettings({
+                    compactResetMode:
+                      settings.compactResetMode === "datetime"
+                        ? "countdown"
+                        : "datetime",
+                  })
+                }
+                nowMs={nowMs}
+                isRefreshing={isRefreshing}
+                onRefreshAccount={(id) => void triggerRefreshAccount(id)}
+                onEditAccount={(target) => {
+                  setEditingAccount(target);
+                  setAccountModalOpen(true);
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Windows-Exclusive Local Token & API Equivalent Cost / ROI Panel */}
+        <TokenAnalyticsPanel
+          analytics={tokenAnalytics}
+          usdToKrwRate={settings.usdToKrwRate}
+          onOpenPricingModal={() => setPricingModalOpen(true)}
+        />
+      </div>
+
+      <AccountManagerModal
+        open={accountModalOpen}
+        accounts={accounts}
+        detectedCli={detectedCli}
+        catalog={pricingCatalog}
+        initialEditingAccount={editingAccount}
+        onChanged={reloadAll}
+        onClose={() => setAccountModalOpen(false)}
+      />
+
+      <PricingSettingsModal
+        open={pricingModalOpen}
+        settings={settings}
+        catalog={pricingCatalog}
+        onSave={updateSettings}
+        onClose={() => setPricingModalOpen(false)}
+      />
+    </div>
+  );
+}

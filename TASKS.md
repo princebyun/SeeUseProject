@@ -33,7 +33,7 @@ Legend:
 
 ## Phase 3: Windows Desktop UI, Always-on-Top Floating Widget & System Tray
 - [x] **T3.1**: Build Usage.day-style shared core React components (`QuotaBarWithPace`, `ResetTimeDisplay`, `AccountQuotaCard`, `DisplayModeToggle`) with 70%/85% threshold colors, Pace Marker tick & verdict badge, and compact/full reset toggle + component tests.
-- [ ] **T3.2**: Build Windows Token Analytics, API Cost/ROI Panel (`TokenChart7d` `WTFSSMT`, model breakdown table, `$ USD` / `₩ KRW` cards, ROI badge, custom pricing/exchange-rate editor modal) and Multi-Account Onboarding/Management modal.
+- [x] **T3.2**: Build Windows Token Analytics, API Cost/ROI Panel (`TokenChart7d` `WTFSSMT`, model breakdown table, `$ USD` / `₩ KRW` cards, ROI badge, custom pricing/exchange-rate editor modal) and Multi-Account Onboarding/Management modal.
 - [ ] **T3.3**: Implement frameless translucent Always-on-Top Floating Widget (`alwaysOnTop: true`, `decorations: false`, `skipTaskbar: true`): Compact Bar ↔ Expanded Card switcher, opacity slider, and mouse Click-Through Lock (`set_ignore_cursor_events`, `Ctrl+Shift+U` global shortcut) + multi-window routing.
 - [ ] **T3.4**: Implement dynamic System Tray (`src-tauri/src/tray.rs`): real-time peak `%` rendered RGBA tray icon, tray menu (Refresh Now, Toggle Click-Through Lock, Show/Hide Floating Widget, Open Dashboard, Quit), and tray click dashboard popover + full Windows frontend & Rust build/test verification.
 

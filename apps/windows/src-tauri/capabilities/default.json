@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for UsagePulse dashboard and floating widget windows",
-  "windows": ["dashboard", "widget", "claude-login"],
+  "windows": ["dashboard", "widget", "claude-login-*"],
   "permissions": [
     "core:default",
     "core:window:default",

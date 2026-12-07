@@ -1,7 +1,13 @@
+pub mod auth;
 pub mod models;
 pub mod storage;
 pub mod vault;
 
+use auth::{
+    detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
+    launch_claude_webview_login, resolve_user_home_dir, run_gemini_loopback_pkce_login,
+    DetectedCliCredentials,
+};
 use chrono::Utc;
 use models::{
     AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount, ProviderType,
@@ -9,7 +15,7 @@ use models::{
 use serde::Deserialize;
 use std::sync::Arc;
 use storage::AppStorage;
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault};
 
@@ -48,6 +54,65 @@ fn get_persisted_state(services: State<'_, AppServices>) -> PersistedState {
 #[tauri::command]
 fn list_accounts(services: State<'_, AppServices>) -> Vec<ProviderAccount> {
     services.storage.list_accounts()
+}
+
+#[tauri::command]
+fn detect_local_cli_credentials() -> Result<DetectedCliCredentials, String> {
+    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+    Ok(detect_cli_credentials_in(&home))
+}
+
+#[tauri::command]
+fn import_claude_cli_account(
+    services: State<'_, AppServices>,
+    alias: String,
+) -> Result<ProviderAccount, String> {
+    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+    import_claude_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_gemini_cli_account(
+    services: State<'_, AppServices>,
+    alias: String,
+) -> Result<ProviderAccount, String> {
+    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+    import_gemini_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_claude_webview_login(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    alias: String,
+) -> Result<(), String> {
+    launch_claude_webview_login(
+        app,
+        alias,
+        Arc::clone(&services.storage),
+        Arc::clone(&services.vault),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn start_gemini_pkce_login(
+    services: State<'_, AppServices>,
+    alias: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<ProviderAccount, String> {
+    run_gemini_loopback_pkce_login(
+        alias,
+        client_id,
+        client_secret,
+        Arc::clone(&services.storage),
+        Arc::clone(&services.vault),
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -170,6 +235,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_persisted_state,
             list_accounts,
+            detect_local_cli_credentials,
+            import_claude_cli_account,
+            import_gemini_cli_account,
+            open_claude_webview_login,
+            start_gemini_pkce_login,
             add_claude_session_account,
             update_account_metadata,
             delete_account,

@@ -1,0 +1,139 @@
+package com.usagepulse.android.core
+
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+data class CountdownStrings(
+    val compact: String,
+    val withSuffix: String
+)
+
+object ResetTimeFormatter {
+
+    private fun dayOfWeekKo(dow: DayOfWeek): String = when (dow) {
+        DayOfWeek.SUNDAY -> "일"
+        DayOfWeek.MONDAY -> "월"
+        DayOfWeek.TUESDAY -> "화"
+        DayOfWeek.WEDNESDAY -> "수"
+        DayOfWeek.THURSDAY -> "목"
+        DayOfWeek.FRIDAY -> "금"
+        DayOfWeek.SATURDAY -> "토"
+    }
+
+    private fun pad2(n: Int): String = String.format(Locale.US, "%02d", n)
+
+    fun formatMeridiemKo(hour24: Int, minute: Int): String {
+        val mm = pad2(minute)
+        return when {
+            hour24 == 0 -> "오전 12:$mm"
+            hour24 < 12 -> "오전 $hour24:$mm"
+            hour24 == 12 -> "오후 12:$mm"
+            else -> "오후 ${hour24 - 12}:$mm"
+        }
+    }
+
+    fun formatTime24(hour24: Int, minute: Int): String = "${pad2(hour24)}:${pad2(minute)}"
+
+    fun formatDateWithDayKo(zdt: ZonedDateTime): String =
+        "${pad2(zdt.monthValue)}/${pad2(zdt.dayOfMonth)}(${dayOfWeekKo(zdt.dayOfWeek)})"
+
+    fun parseIsoInstant(iso: String?): Instant? {
+        if (iso.isNullOrBlank()) return null
+        return try {
+            Instant.parse(iso)
+        } catch (_: Exception) {
+            try {
+                OffsetDateTime.parse(iso).toInstant()
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    fun formatCountdown(diffMs: Long): CountdownStrings {
+        if (diffMs <= 0L) {
+            return CountdownStrings(compact = "0m", withSuffix = "곧 리셋")
+        }
+        if (diffMs < 60_000L) {
+            return CountdownStrings(compact = "<1m", withSuffix = "1m 미만 후")
+        }
+        val totalMinutes = diffMs / 60_000L
+        val days = totalMinutes / 1440L
+        val hours = (totalMinutes % 1440L) / 60L
+        val minutes = totalMinutes % 60L
+
+        val base = when {
+            days >= 1L -> "${days}d ${hours}h"
+            hours >= 1L -> "${hours}h ${minutes}m"
+            else -> "${minutes}m"
+        }
+        return CountdownStrings(compact = base, withSuffix = "$base 후")
+    }
+
+    /**
+     * Full reset string per shared/UI_DATA_SPEC.md Section 3.2:
+     * - Same-day short-term: "오늘 오후 4:30 (1h 42m 후)"
+     * - Next-day short-term: "내일 12/08(화) 오전 2:15 (4h 10m 후)"
+     * - Weekly (7d) or >1d: "12/11(금) 오전 10:00 (3d 22h 후)"
+     */
+    fun formatResetFull(
+        resetIso: String?,
+        windowKind: WindowKind,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val resetInstant = parseIsoInstant(resetIso) ?: return "리셋 시각 미정"
+        val nowInstant = Instant.ofEpochMilli(nowEpochMs)
+
+        val nowLocal = nowInstant.atZone(zoneId)
+        val resetLocal = resetInstant.atZone(zoneId)
+        val dayDiff = ChronoUnit.DAYS.between(nowLocal.toLocalDate(), resetLocal.toLocalDate())
+
+        val meridiem = formatMeridiemKo(resetLocal.hour, resetLocal.minute)
+        val dateWithDay = formatDateWithDayKo(resetLocal)
+        val countdown = formatCountdown(resetInstant.toEpochMilli() - nowEpochMs)
+
+        if (windowKind.isShortTerm) {
+            if (dayDiff == 0L) {
+                return "오늘 $meridiem (${countdown.withSuffix})"
+            }
+            if (dayDiff == 1L) {
+                return "내일 $dateWithDay $meridiem (${countdown.withSuffix})"
+            }
+        }
+        return "$dateWithDay $meridiem (${countdown.withSuffix})"
+    }
+
+    /**
+     * Compact widget toggle string per shared/UI_DATA_SPEC.md Section 3.3:
+     * - DATETIME: "오늘 16:30" (same-day short-term) or "12/11(금) 10:00" / "12/08(화) 02:15"
+     * - COUNTDOWN: "3d 22h" / "1h 42m"
+     */
+    fun formatResetCompact(
+        resetIso: String?,
+        windowKind: WindowKind,
+        mode: CompactResetMode,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val resetInstant = parseIsoInstant(resetIso) ?: return "-"
+        if (mode == CompactResetMode.COUNTDOWN) {
+            return formatCountdown(resetInstant.toEpochMilli() - nowEpochMs).compact
+        }
+
+        val nowLocal = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId)
+        val resetLocal = resetInstant.atZone(zoneId)
+        val dayDiff = ChronoUnit.DAYS.between(nowLocal.toLocalDate(), resetLocal.toLocalDate())
+        val time24 = formatTime24(resetLocal.hour, resetLocal.minute)
+
+        if (windowKind.isShortTerm && dayDiff == 0L) {
+            return "오늘 $time24"
+        }
+        return "${formatDateWithDayKo(resetLocal)} $time24"
+    }
+}

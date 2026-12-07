@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod models;
+pub mod net_diag;
 pub mod providers;
 pub mod storage;
 pub mod tokens;

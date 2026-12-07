@@ -53,3 +53,10 @@ Legend:
 - [x] **T5.2**: Implement Android 14+ `QuotaForegroundService` & `StatusBarIconRenderer` (`service/`): silent ongoing notification + `IconCompat.createWithBitmap` rendering live `%` numbers in the status bar header (**Single Peak `%` Mode** & **Claude + Gemini Dual Icons Mode**), plus expanded notification (`5h`/`7d` %, reset date/time, manual Refresh button).
 - [x] **T5.3**: Implement Jetpack Glance home screen widgets (`widget/CompactQuotaWidget.kt` `2x1` and `widget/DetailedQuotaWidget.kt` `4x2`) with multi-account gauges, `MM/DD(요일) HH:mm` ↔ countdown toggle, and refresh action.
 - [x] **T5.4**: Implement 70% / 85% threshold push alerts & exact Quota Reset Completed notifications (`notification/QuotaAlertManager.kt` + `WorkManager` / `AlarmManager` scheduling) + full end-to-end verification across `apps/windows` and `apps/android`.
+
+---
+
+## Phase 6: Field Bug Fixes — Network Diagnostics & Google OAuth
+- [x] **T6.1**: Surface full network error cause chains on Windows (`reqwest` 0.12 `Display` hides causes such as `operation timed out`) for Gemini OAuth login, token refresh & Claude/Gemini quota polling, plus a Korean hint when a connection times out or cannot be established (endpoint firewall / offline) + Rust unit tests.
+- [ ] **T6.2**: Fix Windows Google OAuth `400 client_secret is missing`: pair the default Gemini CLI public installed-app client ID with its public client secret (overridable via custom input / `USAGEPULSE_GOOGLE_CLIENT_SECRET`) for loopback PKCE code exchange and token refresh (incl. CLI-imported accounts), surface Google `error_description` on OAuth failures + Rust unit tests.
+- [ ] **T6.3**: Fix Android Gemini OAuth (`Custom scheme URI not allowed` + missing `client_secret`): replace the AppAuth custom-scheme redirect with Chrome Custom Tabs + in-app loopback receiver (`http://127.0.0.1:<port>/oauth2callback`, PKCE S256), send `client_secret` on code exchange & refresh, update specs + JUnit tests.

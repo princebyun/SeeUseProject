@@ -1,10 +1,22 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Last Active Agent**: Gemini 4 Carbon
-- **Current Task**: `ALL COMPLETE` (Phase 0 ~ Phase 5, `T0.1` ~ `T5.4` 100% Completed, Verified & Committed)
-- **Last Completed Task**: `T5.4` — Implemented 70% / 85% cycle-deduplicated threshold push notifications (`QuotaAlertManager.kt`), idle-safe `AlarmManager` exact Quota Reset Completed notifications (`QuotaResetReceiver.kt`), periodic/one-shot `WorkManager` sync (`QuotaSyncWorker.kt`), and verified full monorepo builds & unit test suites across Windows and Android.
-- **Working Tree State**: Clean (`git status` empty)
+- **Active Agent**: Claude Opus 5.5
+- **Current Task**: `T6.2` (READY) — Windows Google OAuth `client_secret` fix (target files: `apps/windows/src-tauri/src/auth.rs`, `src-tauri/src/providers/gemini.rs`, `shared/PROVIDER_SPECS.md`)
+- **Last Completed Task**: `T6.1` — New `src-tauri/src/net_diag.rs` (`format_error_chain`, `describe_reqwest_error`) keeps every `reqwest` error cause (`error sending request for url (...): operation timed out`) and appends a Korean connection-failure hint (`CONNECTION_FAILURE_HINT`) on timeout/connect errors. Applied to all 13 `reqwest` error sites in `auth.rs` (Gemini login), `providers/gemini.rs` (refresh + quota) and `providers/claude.rs` (web session + OAuth usage).
+- **Verification (`T6.1`)**: `cargo check` OK; `cargo test` 15/15 passed (4 new loopback-based `net_diag` tests: stalled connection → timeout + hint, refused connection → OS cause + hint, invalid JSON → parser cause without hint, cause-chain dedupe).
+- **Working Tree State**: Clean (`T6.1` committed)
+- **Next Command**: `Set-Location apps/windows/src-tauri; cargo test`
+
+## Phase 6 Field Report (2026-12-07) — Verified Root Causes
+User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.
+1. **Endpoint firewall (environment, not app code)**: the host firewall `S1 VP` (AhnLab engine) silently drops outbound internet TCP from unsigned executables. A probe built with the app's exact HTTP stack (`reqwest` 0.12.28 + `rustls-tls`) timed out on raw TCP connect to Google and claude.ai (ports 443 and 80), while `powershell.exe`, `node.exe` and `curl.exe` connected in ~70 ms. No proxy, no TLS interception, DNS OK. Fix = IT allow-list for the UsagePulse executable.
+2. **Hidden cause → `T6.1`**: `reqwest` 0.12 `Display` omits error sources, so the UI showed only `error sending request ...` instead of `operation timed out`.
+3. **Missing `client_secret` → `T6.2`**: Google answers the app's exact token request with `400 invalid_request: client_secret is missing.` for both `authorization_code` and `refresh_token` grants.
+4. **Android redirect rejected → `T6.3`**: Google rejects `com.usagepulse.android:/oauth2redirect` for the Desktop-type Gemini CLI client (`invalid_request: Custom scheme URI not allowed.`).
+
+## Environment Notes (Dev Workstation)
+- `S1 VP` blocks outbound internet TCP for unsigned binaries (`usagepulse-windows.exe`, `cargo test` executables) but **not loopback (`127.0.0.1`)**. Use loopback fake servers in tests; verify live Google/Claude endpoints with `curl.exe` (never send real tokens).
 
 ## Completed Phases Summary
 - **Phase 0 (`T0.1`)**: Monorepo architecture, relay guides (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`), `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `shared/pricing.json`, `TASKS.md`, and `HANDOFF.md`.

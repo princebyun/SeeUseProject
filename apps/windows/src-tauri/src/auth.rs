@@ -1,4 +1,5 @@
 use crate::models::{AuthMethod, AuthStatus, ProviderAccount, ProviderType};
+use crate::net_diag::describe_reqwest_error;
 use crate::storage::AppStorage;
 use crate::vault::{AccountCredentials, CredentialVault};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -418,7 +419,7 @@ pub async fn run_gemini_loopback_pkce_login(
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|e| AuthError::OAuth(e.to_string()))?;
+        .map_err(|e| AuthError::OAuth(describe_reqwest_error(&e)))?;
 
     let mut form: Vec<(&str, String)> = vec![
         ("client_id", client_id.clone()),
@@ -436,7 +437,7 @@ pub async fn run_gemini_loopback_pkce_login(
         .form(&form)
         .send()
         .await
-        .map_err(|e| AuthError::OAuth(e.to_string()))?;
+        .map_err(|e| AuthError::OAuth(describe_reqwest_error(&e)))?;
 
     if !token_resp.status().is_success() {
         let status = token_resp.status();
@@ -448,7 +449,7 @@ pub async fn run_gemini_loopback_pkce_login(
     let tokens: GoogleTokenResponse = token_resp
         .json()
         .await
-        .map_err(|e| AuthError::OAuth(e.to_string()))?;
+        .map_err(|e| AuthError::OAuth(describe_reqwest_error(&e)))?;
 
     let email = match http
         .get("https://www.googleapis.com/oauth2/v2/userinfo")

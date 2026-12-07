@@ -1,5 +1,6 @@
 use crate::auth::DEFAULT_GOOGLE_CLIENT_ID;
 use crate::models::{AccountQuotaSnapshot, ProviderAccount, ProviderType, QuotaWindow, WindowKind};
+use crate::net_diag::describe_reqwest_error;
 use crate::providers::{clamp_pct, parse_retry_after_header, ProviderFetchError};
 use crate::vault::{AccountCredentials, CredentialVault};
 use chrono::{DateTime, Utc};
@@ -196,7 +197,7 @@ async fn refresh_google_access_token(
         .form(&form)
         .send()
         .await
-        .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
 
     if !resp.status().is_success() {
         return Err(ProviderFetchError::AuthExpired(format!(
@@ -208,7 +209,7 @@ async fn refresh_google_access_token(
     let parsed: GoogleRefreshResponse = resp
         .json()
         .await
-        .map_err(|e| ProviderFetchError::Parse(e.to_string()))?;
+        .map_err(|e| ProviderFetchError::Parse(describe_reqwest_error(&e)))?;
     let expiry_ms = parsed
         .expires_in
         .map(|sec| Utc::now().timestamp_millis() + sec * 1000);
@@ -318,7 +319,7 @@ pub async fn fetch_gemini_quota(
         .json(&body)
         .send()
         .await
-        .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
 
     // Reactive 1x refresh on HTTP 401/403 if refresh_token exists
     if (resp.status().as_u16() == 401 || resp.status().as_u16() == 403) && refresh_token.is_some() {
@@ -350,7 +351,7 @@ pub async fn fetch_gemini_quota(
             .json(&body)
             .send()
             .await
-            .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+            .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
     }
 
     if !resp.status().is_success() {
@@ -372,7 +373,7 @@ pub async fn fetch_gemini_quota(
     let raw = resp
         .text()
         .await
-        .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
     let now = Utc::now();
     let now_iso = now.to_rfc3339();
     let snapshot = parse_gemini_quota_response(&account.account_id, &raw, now, &now_iso)?;

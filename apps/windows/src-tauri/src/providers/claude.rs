@@ -1,4 +1,5 @@
 use crate::models::{AccountQuotaSnapshot, ProviderAccount, ProviderType, QuotaWindow, WindowKind};
+use crate::net_diag::describe_reqwest_error;
 use crate::providers::{clamp_pct, parse_retry_after_header, ProviderFetchError};
 use crate::vault::AccountCredentials;
 use chrono::Utc;
@@ -228,7 +229,7 @@ pub async fn fetch_claude_quota(
                     .header(reqwest::header::ACCEPT, "application/json")
                     .send()
                     .await
-                    .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+                    .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
 
                 if let Some(err) = map_status_error(&org_resp) {
                     return Err(err);
@@ -237,7 +238,7 @@ pub async fn fetch_claude_quota(
                 let orgs: Vec<ClaudeOrganization> = org_resp
                     .json()
                     .await
-                    .map_err(|e| ProviderFetchError::Parse(e.to_string()))?;
+                    .map_err(|e| ProviderFetchError::Parse(describe_reqwest_error(&e)))?;
                 let chosen = select_best_organization(&orgs).ok_or_else(|| {
                     ProviderFetchError::Parse("no Claude organizations found for session".into())
                 })?;
@@ -258,7 +259,7 @@ pub async fn fetch_claude_quota(
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
                 .await
-                .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
 
             if let Some(err) = map_status_error(&usage_resp) {
                 return Err(err);
@@ -267,7 +268,7 @@ pub async fn fetch_claude_quota(
             let raw = usage_resp
                 .text()
                 .await
-                .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
             let now_iso = Utc::now().to_rfc3339();
             let snapshot = parse_claude_usage_response(&account.account_id, &raw, &now_iso)?;
 
@@ -287,7 +288,7 @@ pub async fn fetch_claude_quota(
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
                 .await
-                .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
 
             if let Some(err) = map_status_error(&resp) {
                 return Err(err);
@@ -296,7 +297,7 @@ pub async fn fetch_claude_quota(
             let raw = resp
                 .text()
                 .await
-                .map_err(|e| ProviderFetchError::Network(e.to_string()))?;
+                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
             let now_iso = Utc::now().to_rfc3339();
             let snapshot = parse_claude_usage_response(&account.account_id, &raw, &now_iso)?;
 

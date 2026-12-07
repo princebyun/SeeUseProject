@@ -2,15 +2,19 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: `T7.3` (READY) — Phase 7 approved by user on `2026-12-08` with defaults `D1`–`D4` (D1: keep git history as is; D2: remove Android Dual mode, keep Single Peak; D3: version `0.2.0`; D4: keep legacy Windows `oauth_pkce` accounts with unsupported notice).
+- **Current Task**: `T7.4` (READY) — Phase 7 approved by user on `2026-12-08` with defaults `D1`–`D4`.
 - **Phase 7 Briefing**: before any Phase 7 work, read `docs/PHASE7_HANDOFF.md` (English, self-contained: rules, workstation gotchas, verified Antigravity API facts, per-task code pointers, verification commands). Rationale and design: `docs/PHASE7_PLAN.md` (Korean).
 - **Files Being Edited**: none
-- **Last Completed Task**: `T7.2` — Converted `apps/android` to Claude-only: removed `GeminiAppAuthManager`, `GoogleOAuthLoopback`, `GoogleTokenClient`, `GeminiQuotaClient`, `GeminiPkceCredential`, `androidx.browser`, Gemini UI/widget/status-bar paths, and Dual status-bar mode; retained deprecated legacy enums (`GEMINI`, `OAUTH_PKCE`, `DUAL_CLAUDE_GEMINI`) with automatic Dual → Single Peak migration and one-time startup purge of stored Gemini accounts/vault keys/snapshots; added `WindowKind.UNKNOWN` & nullable `cycleDurationSeconds` core parity. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin assembleDebug` (14/14 JUnit tests pass, BUILD SUCCESSFUL).
-- **Earlier**: `T7.1` (`f859c9a`) Phase 7 specs/architecture docs; `T6.3` (`a2c0611`), `T6.2` (`e59dbf6`), `T6.1` (`e23485e`). Docs commits: `d9cfa69` README, `103c137` Phase 7 plan, `d5d4bfe` Phase 7 handoff, `62f77f0`/`a59bc9b` push rules.
-- **Working Tree State**: clean after `T7.2` commit & push.
+- **Last Completed Task**: `T7.3` — Implemented `apps/windows/src-tauri/src/providers/antigravity.rs` with native `windows-sys` live `agy.exe` PID check (`OpenProcess` + `GetExitCodeProcess` + `QueryFullProcessImageNameW`), newest-first `hub_*.json` discovery (never deletes files), plain HTTP `httpPort` preferred (no TLS bypass; `httpsPort` loopback fallback only if needed), `GetUserStatus`-only RPC, Gemini-only pool grouping, Proto3 zero-omission rule, `WindowKind::Unknown` & nullable `cycle_duration_seconds`, and custom `Debug`/error redaction for `csrfToken`. Verified `cargo check --offline`, `cargo test --offline` (27 passed, 0 failed, 1 ignored), and user-approved live smoke test (`lsVersion=2.38.0`, `Google AI Pro`, `Gemini 통합 한도` read in 0.12s).
+- **T7.3 Antigravity Live Observations (2026-12-08, `lsVersion` 2.38.0)**:
+  - **`httpPort` (plain HTTP)**: **Confirmed HTTP 200** for `GetUserStatus`; `antigravity.rs` now prefers `http://127.0.0.1:<httpPort>` without TLS bypass and uses `httpsPort` only as fallback.
+  - **`groupedModels`**: Maps model families (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) to UI thinking levels (`Low`/`Medium`/`High`/`Extra High`), NOT quota pools. Pool grouping therefore groups `clientModelConfigs` by identical `(resetTime, remainingFraction)` and emits only pools containing a `Gemini` model.
+  - **Quota cycle**: At `2026-12-07T23:28:09Z`, active Gemini pool (`9.3%` used) had `resetTime = 2026-12-08T03:52:33Z` (`4h 24m` remaining) and unused Claude pool (`0%` used) had `resetTime = 2026-12-08T04:25:32Z` (`4h 57m` remaining), consistent with a ~5h rolling window starting on first use; because the schema does not declare a cycle length field, `antigravity.rs` keeps `WindowKind::Unknown` / `cycleDurationSeconds: None` (Pace marker omitted) conservatively.
+- **Earlier**: `T7.2` (`8314940`) Android Claude-only; `T7.1` (`f859c9a`) Phase 7 specs/architecture docs; `T6.3` (`a2c0611`), `T6.2` (`e59dbf6`), `T6.1` (`e23485e`).
+- **Working Tree State**: clean after `T7.3` commit & push.
 - **Releases**: `releases/` v0.1.0 binaries were rebuilt on 2026-12-07 with the Phase 6 fixes (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
-- **Next Command**: `Set-Location apps/windows/src-tauri; cargo check --offline; cargo test` (after `T7.3` pre-flight `[ ]` → `[~]` in `TASKS.md`).
+- **Next Command**: `Set-Location apps/windows; pnpm typecheck; pnpm test` (after `T7.4` pre-flight `[ ]` → `[~]` in `TASKS.md`).
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

@@ -153,7 +153,7 @@ pub fn parse_gemini_quota_response(
             label: friendly_label,
             short_label: short_label.clone(),
             window_kind,
-            cycle_duration_seconds: cycle_sec,
+            cycle_duration_seconds: Some(cycle_sec),
             used_percent,
             remaining_percent,
             resets_at: bucket.reset_time,

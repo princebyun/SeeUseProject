@@ -141,7 +141,7 @@ impl QuotaScheduler {
                 };
 
                 let mut updated = account.clone();
-                match &err {
+                let error_message = match &err {
                     ProviderFetchError::RateLimited {
                         retry_after_seconds,
                     } => {
@@ -149,26 +149,43 @@ impl QuotaScheduler {
                         let until = now + ChronoDuration::seconds(delay as i64);
                         updated.auth_status = AuthStatus::RateLimited;
                         updated.backoff_until = Some(until.to_rfc3339());
+                        err.to_string()
                     }
                     ProviderFetchError::ServerError(_) => {
                         let delay = compute_backoff_delay_seconds(attempt, None);
                         let until = now + ChronoDuration::seconds(delay as i64);
                         updated.auth_status = AuthStatus::Error;
                         updated.backoff_until = Some(until.to_rfc3339());
+                        err.to_string()
                     }
                     ProviderFetchError::AuthExpired(_) => {
                         updated.auth_status = AuthStatus::AuthExpired;
                         updated.backoff_until = None;
+                        err.to_string()
+                    }
+                    ProviderFetchError::SourceNotRunning(msg)
+                    | ProviderFetchError::LocalUnauthorized(msg) => {
+                        // Local source unavailable or CSRF rotated: stay Active, keep normal poll interval.
+                        {
+                            let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
+                            if let Some(entry) = guard.get_mut(&account.account_id) {
+                                entry.consecutive_failures = 0;
+                            }
+                        }
+                        updated.auth_status = AuthStatus::Active;
+                        updated.backoff_until = None;
+                        msg.clone()
                     }
                     ProviderFetchError::Network(_) | ProviderFetchError::Parse(_) => {
                         let delay = compute_backoff_delay_seconds(attempt, None);
                         let until = now + ChronoDuration::seconds(delay as i64);
                         updated.auth_status = AuthStatus::Error;
                         updated.backoff_until = Some(until.to_rfc3339());
+                        err.to_string()
                     }
-                }
+                };
                 let _ = storage.upsert_account(updated);
-                self.mark_stale_snapshot(storage, &account, err.to_string())
+                self.mark_stale_snapshot(storage, &account, error_message)
             }
         }
     }

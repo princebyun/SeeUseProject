@@ -45,6 +45,8 @@ pub enum WindowKind {
     Weekly7d,
     #[serde(rename = "monthly_extra")]
     MonthlyExtra,
+    #[serde(rename = "unknown")]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +88,8 @@ pub struct QuotaWindow {
     pub label: String,
     pub short_label: String,
     pub window_kind: WindowKind,
-    pub cycle_duration_seconds: u64,
+    #[serde(default)]
+    pub cycle_duration_seconds: Option<u64>,
     pub used_percent: f64,
     pub remaining_percent: f64,
     pub resets_at: Option<String>,

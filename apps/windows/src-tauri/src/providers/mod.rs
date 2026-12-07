@@ -1,3 +1,4 @@
+pub mod antigravity;
 pub mod claude;
 pub mod gemini;
 pub mod scheduler;
@@ -13,6 +14,10 @@ pub enum ProviderFetchError {
     RateLimited { retry_after_seconds: Option<u64> },
     #[error("authentication expired or unauthorized: {0}")]
     AuthExpired(String),
+    #[error("local source not running: {0}")]
+    SourceNotRunning(String),
+    #[error("local source unauthorized: {0}")]
+    LocalUnauthorized(String),
     #[error("provider server error (HTTP {0})")]
     ServerError(u16),
     #[error("network request error: {0}")]

@@ -2,15 +2,15 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: `T7.2` (READY) — Phase 7 approved by user on `2026-12-08` with defaults `D1`–`D4` (D1: keep git history as is; D2: remove Android Dual mode, keep Single Peak; D3: version `0.2.0`; D4: keep legacy Windows `oauth_pkce` accounts with unsupported notice).
+- **Current Task**: `T7.3` (READY) — Phase 7 approved by user on `2026-12-08` with defaults `D1`–`D4` (D1: keep git history as is; D2: remove Android Dual mode, keep Single Peak; D3: version `0.2.0`; D4: keep legacy Windows `oauth_pkce` accounts with unsupported notice).
 - **Phase 7 Briefing**: before any Phase 7 work, read `docs/PHASE7_HANDOFF.md` (English, self-contained: rules, workstation gotchas, verified Antigravity API facts, per-task code pointers, verification commands). Rationale and design: `docs/PHASE7_PLAN.md` (Korean).
 - **Files Being Edited**: none
-- **Last Completed Task**: `T7.1` — Updated `shared/PROVIDER_SPECS.md` (Antigravity local `GetUserStatus` source + read-only Gemini CLI file + local-source/legacy backoff rules; removed Google OAuth login & client credentials), `shared/UI_DATA_SPEC.md` (Windows-only Gemini, `antigravity_local`, legacy `oauth_pkce`, `windowKind: "unknown"` / nullable `cycleDurationSeconds`, stale local-source rule), and `AGENTS.md` (Android Claude-only, `docs/` tree, updated 401/403 rule). Verified `git grep -n -E "GOCSPX-|apps\.googleusercontent\.com" -- shared AGENTS.md` returned 0 matches.
-- **Earlier**: `T6.3` (`a2c0611`) Android Gemini loopback OAuth; `T6.2` (`e59dbf6`) Windows `client_secret`; `T6.1` (`e23485e`) full `reqwest` error cause chains. Docs commits: `d9cfa69` README, `103c137` Phase 7 plan, `d5d4bfe` Phase 7 handoff, `62f77f0`/`a59bc9b` push rules.
-- **Working Tree State**: clean after `T7.1` commit & push.
+- **Last Completed Task**: `T7.2` — Converted `apps/android` to Claude-only: removed `GeminiAppAuthManager`, `GoogleOAuthLoopback`, `GoogleTokenClient`, `GeminiQuotaClient`, `GeminiPkceCredential`, `androidx.browser`, Gemini UI/widget/status-bar paths, and Dual status-bar mode; retained deprecated legacy enums (`GEMINI`, `OAUTH_PKCE`, `DUAL_CLAUDE_GEMINI`) with automatic Dual → Single Peak migration and one-time startup purge of stored Gemini accounts/vault keys/snapshots; added `WindowKind.UNKNOWN` & nullable `cycleDurationSeconds` core parity. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin assembleDebug` (14/14 JUnit tests pass, BUILD SUCCESSFUL).
+- **Earlier**: `T7.1` (`f859c9a`) Phase 7 specs/architecture docs; `T6.3` (`a2c0611`), `T6.2` (`e59dbf6`), `T6.1` (`e23485e`). Docs commits: `d9cfa69` README, `103c137` Phase 7 plan, `d5d4bfe` Phase 7 handoff, `62f77f0`/`a59bc9b` push rules.
+- **Working Tree State**: clean after `T7.2` commit & push.
 - **Releases**: `releases/` v0.1.0 binaries were rebuilt on 2026-12-07 with the Phase 6 fixes (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
-- **Next Command**: `Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (after `T7.2` pre-flight `[ ]` → `[~]` in `TASKS.md`).
+- **Next Command**: `Set-Location apps/windows/src-tauri; cargo check --offline; cargo test` (after `T7.3` pre-flight `[ ]` → `[~]` in `TASKS.md`).
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

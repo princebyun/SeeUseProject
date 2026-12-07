@@ -8,6 +8,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
+import com.usagepulse.android.core.StatusBarHeaderMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,21 +27,6 @@ sealed interface StoredCredential {
         val sessionKey: String
     ) : StoredCredential {
         override fun toString(): String = "ClaudeWebCredential(sessionKey=[REDACTED])"
-    }
-
-    @Serializable
-    @SerialName("gemini_pkce")
-    data class GeminiPkceCredential(
-        val accessToken: String,
-        val refreshToken: String? = null,
-        val expiryEpochMs: Long? = null,
-        val clientId: String? = null,
-        val companionProject: String? = null,
-        /** Only an explicitly provided secret; the default client's public one is never stored. */
-        val clientSecret: String? = null
-    ) : StoredCredential {
-        override fun toString(): String =
-            "GeminiPkceCredential(accessToken=[REDACTED], refreshToken=[REDACTED], expiryEpochMs=$expiryEpochMs)"
     }
 }
 
@@ -90,6 +76,44 @@ class SecureAccountStore(
 
     private val _settingsFlow = MutableStateFlow(loadSettingsFromDisk())
     val settingsFlow: StateFlow<AndroidAppSettings> = _settingsFlow.asStateFlow()
+
+    init {
+        migrateLegacyGeminiDataOnce()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun migrateLegacyGeminiDataOnce() {
+        val accounts = _accountsFlow.value
+        val geminiAccountIds = accounts
+            .filter { it.provider == ProviderType.GEMINI }
+            .map { it.accountId }
+            .toSet()
+
+        val snapshots = _snapshotsFlow.value
+        val geminiSnapshotIds = snapshots
+            .filter { (id, snap) -> snap.provider == ProviderType.GEMINI || id in geminiAccountIds }
+            .keys
+
+        val idsToPurge = geminiAccountIds + geminiSnapshotIds
+        if (idsToPurge.isNotEmpty()) {
+            // Delete legacy Gemini credentials directly by vault key without decoding gemini_pkce blobs.
+            for (accountId in idsToPurge) {
+                secretVault.remove(vaultKey(ProviderType.GEMINI, accountId))
+            }
+        }
+
+        if (geminiAccountIds.isNotEmpty()) {
+            val remainingAccounts = accounts.filterNot { it.provider == ProviderType.GEMINI }
+            metadataStore.putString(KEY_ACCOUNTS, json.encodeToString(remainingAccounts))
+            _accountsFlow.value = remainingAccounts
+        }
+
+        if (geminiSnapshotIds.isNotEmpty()) {
+            val remainingSnapshots = snapshots.filterKeys { it !in geminiSnapshotIds }
+            metadataStore.putString(KEY_SNAPSHOTS, json.encodeToString(remainingSnapshots))
+            _snapshotsFlow.value = remainingSnapshots
+        }
+    }
 
     private fun vaultKey(provider: ProviderType, accountId: String): String =
         "usagepulse:${provider.name.lowercase()}:$accountId"
@@ -162,7 +186,8 @@ class SecureAccountStore(
     @Synchronized
     fun updateSettings(settings: AndroidAppSettings): AndroidAppSettings {
         val safe = settings.copy(
-            pollingIntervalSeconds = settings.pollingIntervalSeconds.coerceAtLeast(60L)
+            pollingIntervalSeconds = settings.pollingIntervalSeconds.coerceAtLeast(60L),
+            statusBarMode = StatusBarHeaderMode.SINGLE_PEAK
         )
         metadataStore.putString(KEY_SETTINGS, json.encodeToString(safe))
         _settingsFlow.value = safe
@@ -194,11 +219,23 @@ class SecureAccountStore(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun loadSettingsFromDisk(): AndroidAppSettings {
         val raw = metadataStore.getString(KEY_SETTINGS) ?: return AndroidAppSettings()
         return try {
             val decoded = json.decodeFromString<AndroidAppSettings>(raw)
-            decoded.copy(pollingIntervalSeconds = decoded.pollingIntervalSeconds.coerceAtLeast(60L))
+            val normalized = decoded.copy(
+                pollingIntervalSeconds = decoded.pollingIntervalSeconds.coerceAtLeast(60L),
+                statusBarMode = if (decoded.statusBarMode == StatusBarHeaderMode.DUAL_CLAUDE_GEMINI) {
+                    StatusBarHeaderMode.SINGLE_PEAK
+                } else {
+                    decoded.statusBarMode
+                }
+            )
+            if (normalized.statusBarMode != decoded.statusBarMode) {
+                metadataStore.putString(KEY_SETTINGS, json.encodeToString(normalized))
+            }
+            normalized
         } catch (_: Exception) {
             AndroidAppSettings()
         }

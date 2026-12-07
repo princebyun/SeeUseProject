@@ -18,13 +18,17 @@ object PaceCalculator {
      */
     fun calculate(
         windowKind: WindowKind,
-        cycleDurationSeconds: Long,
+        cycleDurationSeconds: Long?,
         usedPercent: Double,
         resetsAtIso: String?,
         nowEpochMs: Long = System.currentTimeMillis(),
         displayMode: QuotaDisplayMode = QuotaDisplayMode.USED
     ): PaceInfo {
-        if (resetsAtIso.isNullOrBlank() || windowKind == WindowKind.MONTHLY_EXTRA) {
+        if (
+            resetsAtIso.isNullOrBlank() ||
+            windowKind == WindowKind.MONTHLY_EXTRA ||
+            windowKind == WindowKind.UNKNOWN
+        ) {
             return emptyPace()
         }
 
@@ -34,11 +38,9 @@ object PaceCalculator {
             return emptyPace()
         }
 
-        val cycleSec = if (cycleDurationSeconds > 0L) {
-            cycleDurationSeconds
-        } else {
-            windowKind.defaultCycleSeconds
-        }
+        val cycleSec = cycleDurationSeconds?.takeIf { it > 0L }
+            ?: windowKind.defaultCycleSeconds
+            ?: return emptyPace()
         val cycleMs = cycleSec * 1000L
         val rawRemainingMs = resetMs - nowEpochMs
 

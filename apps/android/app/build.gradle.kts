@@ -67,10 +67,6 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")
 
-    // Google OAuth 2.0 PKCE in Chrome Custom Tabs (avoids Google's disallowed_useragent WebView
-    // block) with an in-app loopback redirect receiver (auth/GoogleOAuthLoopback.kt)
-    implementation("androidx.browser:browser:1.8.0")
-
     // Android Keystore + EncryptedSharedPreferences for isolated ProviderAccount secrets
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 

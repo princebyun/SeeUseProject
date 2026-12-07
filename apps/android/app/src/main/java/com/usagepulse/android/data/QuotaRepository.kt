@@ -12,8 +12,7 @@ import kotlin.random.Random
 
 class QuotaRepository(
     val store: SecureAccountStore,
-    private val claudeClient: ClaudeQuotaClient = ClaudeQuotaClient(),
-    private val geminiClient: GeminiQuotaClient = GeminiQuotaClient()
+    private val claudeClient: ClaudeQuotaClient = ClaudeQuotaClient()
 ) {
     private data class RuntimePollMeta(
         var consecutiveFailures: Int = 0,
@@ -65,7 +64,7 @@ class QuotaRepository(
         account: ProviderAccount,
         isManual: Boolean
     ): AccountQuotaSnapshot? {
-        if (!account.enabled) return null
+        if (!account.enabled || account.provider != ProviderType.CLAUDE) return null
         if (!isManual && account.authStatus == AuthStatus.AUTH_EXPIRED) return null
 
         val nowMs = System.currentTimeMillis()
@@ -96,20 +95,12 @@ class QuotaRepository(
         }
 
         return try {
-            val (snapshot, orgId, planLabel) = when (account.provider) {
-                ProviderType.CLAUDE -> {
-                    val webCred = cred as? StoredCredential.ClaudeWebCredential
-                        ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
-                    val res = claudeClient.fetchQuota(account, webCred)
-                    Triple(res.snapshot, res.discoveredOrgId, res.discoveredPlanLabel)
-                }
-                ProviderType.GEMINI -> {
-                    val gemCred = cred as? StoredCredential.GeminiPkceCredential
-                        ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Gemini 자격 증명")
-                    val res = geminiClient.fetchQuota(account, gemCred, store)
-                    Triple(res.snapshot, null, res.discoveredPlanLabel)
-                }
-            }
+            val webCred = cred as? StoredCredential.ClaudeWebCredential
+                ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
+            val res = claudeClient.fetchQuota(account, webCred)
+            val snapshot = res.snapshot
+            val orgId = res.discoveredOrgId
+            val planLabel = res.discoveredPlanLabel
 
             meta.consecutiveFailures = 0
             store.upsertAccountMetadata(

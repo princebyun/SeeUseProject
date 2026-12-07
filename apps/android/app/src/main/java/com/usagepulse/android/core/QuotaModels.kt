@@ -6,11 +6,13 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class ProviderType {
     @SerialName("claude") CLAUDE,
+    @Deprecated("Android is Claude-only; retained for legacy deserialization compatibility")
     @SerialName("gemini") GEMINI;
 
     val displayTitle: String
         get() = when (this) {
             CLAUDE -> "Claude"
+            @Suppress("DEPRECATION")
             GEMINI -> "Gemini"
         }
 }
@@ -18,6 +20,9 @@ enum class ProviderType {
 @Serializable
 enum class AuthMethod {
     @SerialName("web_session") WEB_SESSION,
+    @SerialName("cli_oauth") CLI_OAUTH,
+    @SerialName("antigravity_local") ANTIGRAVITY_LOCAL,
+    @Deprecated("Removed in Phase 7; retained for legacy deserialization compatibility")
     @SerialName("oauth_pkce") OAUTH_PKCE
 }
 
@@ -30,14 +35,15 @@ enum class AuthStatus {
 }
 
 @Serializable
-enum class WindowKind(val defaultCycleSeconds: Long) {
+enum class WindowKind(val defaultCycleSeconds: Long?) {
     @SerialName("rolling_5h") ROLLING_5H(18_000L),
     @SerialName("daily_24h") DAILY_24H(86_400L),
     @SerialName("weekly_7d") WEEKLY_7D(604_800L),
-    @SerialName("monthly_extra") MONTHLY_EXTRA(2_592_000L);
+    @SerialName("monthly_extra") MONTHLY_EXTRA(2_592_000L),
+    @SerialName("unknown") UNKNOWN(null);
 
     val isShortTerm: Boolean
-        get() = this == ROLLING_5H || this == DAILY_24H
+        get() = this == ROLLING_5H || this == DAILY_24H || this == UNKNOWN
 }
 
 @Serializable
@@ -55,6 +61,7 @@ enum class CompactResetMode {
 @Serializable
 enum class StatusBarHeaderMode {
     @SerialName("single_peak") SINGLE_PEAK,
+    @Deprecated("Removed in Phase 7; mapped to SINGLE_PEAK on load")
     @SerialName("dual_claude_gemini") DUAL_CLAUDE_GEMINI
 }
 
@@ -92,7 +99,7 @@ data class QuotaWindow(
     val label: String,
     val shortLabel: String,
     val windowKind: WindowKind,
-    val cycleDurationSeconds: Long,
+    val cycleDurationSeconds: Long? = null,
     val usedPercent: Double,
     val remainingPercent: Double,
     val resetsAt: String? = null,

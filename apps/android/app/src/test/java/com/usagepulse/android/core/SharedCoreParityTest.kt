@@ -1,6 +1,7 @@
 package com.usagepulse.android.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -131,5 +132,35 @@ class SharedCoreParityTest {
         assertTrue(over.showPaceMarker)
         assertEquals(50.0, over.elapsedPercent, 0.01)
         assertEquals(PaceVerdict.OVER_PACE, over.verdict)
+    }
+
+    @Test
+    fun unknownCycleOmitsPaceMarkerAndFormatsResetWithShortTermRules() {
+        val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli() // 14:48 KST Mon
+        val reset = "2026-12-07T07:30:00Z" // 16:30 KST Mon
+
+        val pace = PaceCalculator.calculate(
+            windowKind = WindowKind.UNKNOWN,
+            cycleDurationSeconds = null,
+            usedPercent = 67.5,
+            resetsAtIso = reset,
+            nowEpochMs = nowMs,
+            displayMode = QuotaDisplayMode.USED
+        )
+        assertFalse(pace.showPaceMarker)
+        assertEquals(
+            "오늘 오후 4:30 (1h 42m 후)",
+            ResetTimeFormatter.formatResetFull(reset, WindowKind.UNKNOWN, nowMs, kst)
+        )
+        assertEquals(
+            "오늘 16:30",
+            ResetTimeFormatter.formatResetCompact(
+                reset,
+                WindowKind.UNKNOWN,
+                CompactResetMode.DATETIME,
+                nowMs,
+                kst
+            )
+        )
     }
 }

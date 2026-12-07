@@ -3,7 +3,6 @@ package com.usagepulse.android.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
 
 class QuotaParsingAndBackoffTest {
 
@@ -29,34 +28,6 @@ class QuotaParsingAndBackoffTest {
         assertEquals(76.0, snap.peakUsedPercent, 0.01)
         assertEquals(25.0, snap.windows[3].extraCreditsUsedUsd ?: 0.0, 0.01)
         assertEquals(100.0, snap.windows[3].extraCreditsLimitUsd ?: 0.0, 0.01)
-    }
-
-    @Test
-    fun parsesGeminiRetrieveUserQuotaWithProto3ZeroOmission() {
-        val raw = """
-            {
-              "buckets": [
-                {
-                  "modelId": "gemini-4-carbon",
-                  "tokenType": "REQUESTS",
-                  "resetTime": "2026-12-07T07:30:00Z"
-                },
-                {
-                  "modelId": "gemini-3.1-pro",
-                  "tokenType": "REQUESTS",
-                  "remainingFraction": 0.60,
-                  "resetTime": "2026-12-08T00:00:00Z"
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val nowMs = Instant.parse("2026-12-07T03:00:00Z").toEpochMilli()
-        val snap = GeminiQuotaClient.parseQuotaResponse("g1", raw, nowMs, "2026-12-07T03:00:00Z")
-        assertEquals(2, snap.windows.size)
-        assertEquals("Gemini 4 Carbon", snap.windows[0].label)
-        assertEquals(100.0, snap.windows[0].usedPercent, 0.01)
-        assertEquals(40.0, snap.windows[1].usedPercent, 0.01)
     }
 
     @Test

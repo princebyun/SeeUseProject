@@ -30,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -53,16 +52,13 @@ import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.ProviderAccount
-import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaDisplayMode
-import com.usagepulse.android.core.StatusBarHeaderMode
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.ui.toComposeColor
 
 @Composable
 fun UsagePulseDashboardScreen(
     viewModel: UsagePulseViewModel,
-    onLaunchGeminiPkce: (alias: String) -> Unit,
     onSyncForegroundService: (AndroidAppSettings) -> Unit
 ) {
     val accounts by viewModel.accountsFlow.collectAsState()
@@ -103,7 +99,7 @@ fun UsagePulseDashboardScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "실시간 Claude · Gemini 한도(%) & 리셋 모니터",
+                            text = "실시간 Claude 한도(%) & 리셋 모니터",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -245,11 +241,6 @@ fun UsagePulseDashboardScreen(
                 pendingAlias = alias
                 showAddDialog = false
                 showClaudeWebView = true
-            },
-            onChooseGeminiAppAuth = { alias ->
-                pendingAlias = alias
-                showAddDialog = false
-                onLaunchGeminiPkce(alias)
             }
         )
     }
@@ -296,7 +287,7 @@ private fun EmptyAccountsCard(onAddClick: () -> Unit) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Claude 웹 보안 로그인과 Google 로그인(Chrome Custom Tabs PKCE)으로 기기 기본 계정과 무관하게 Personal · Work 다중 계정을 연결하세요.",
+                text = "Claude 웹 보안 로그인으로 Personal · Work 등 여러 Claude 계정을 독립적으로 연결하세요.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -320,16 +311,8 @@ private fun MobileAccountCard(
     val threshold = ThresholdEvaluator.evaluate(peak)
     val accent = threshold.toComposeColor()
 
-    val providerBg = if (account.provider == ProviderType.CLAUDE) {
-        Color(0x33F97316)
-    } else {
-        Color(0x3338BDF8)
-    }
-    val providerFg = if (account.provider == ProviderType.CLAUDE) {
-        Color(0xFFFDBA74)
-    } else {
-        Color(0xFF7DD3FC)
-    }
+    val providerBg = Color(0x33F97316)
+    val providerFg = Color(0xFFFDBA74)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -441,14 +424,13 @@ private fun MobileAccountCard(
 private fun AddAccountDialog(
     initialAlias: String,
     onDismiss: () -> Unit,
-    onChooseClaudeWebView: (String) -> Unit,
-    onChooseGeminiAppAuth: (String) -> Unit
+    onChooseClaudeWebView: (String) -> Unit
 ) {
     var alias by remember { mutableStateOf(initialAlias) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("독립 계정 추가") },
+        title = { Text("Claude 계정 추가") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -463,12 +445,6 @@ private fun AddAccountDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Claude 보안 WebView 로그인")
-                }
-                OutlinedButton(
-                    onClick = { onChooseGeminiAppAuth(alias) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Gemini Google 로그인 (Custom Tabs PKCE)")
                 }
             }
         },
@@ -499,30 +475,6 @@ private fun MobileSettingsDialog(
                     Switch(
                         checked = settings.statusBarEnabled,
                         onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
-                    )
-                }
-
-                Text(
-                    text = "상태 표시줄 아이콘 모드",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.statusBarMode == StatusBarHeaderMode.SINGLE_PEAK,
-                        onClick = {
-                            onUpdate(settings.copy(statusBarMode = StatusBarHeaderMode.SINGLE_PEAK))
-                        },
-                        label = { Text("단일 최고치 %") }
-                    )
-                    FilterChip(
-                        selected = settings.statusBarMode == StatusBarHeaderMode.DUAL_CLAUDE_GEMINI,
-                        onClick = {
-                            onUpdate(
-                                settings.copy(statusBarMode = StatusBarHeaderMode.DUAL_CLAUDE_GEMINI)
-                            )
-                        },
-                        label = { Text("Claude·Gemini 듀얼") }
                     )
                 }
 

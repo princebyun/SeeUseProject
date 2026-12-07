@@ -16,10 +16,8 @@ import com.usagepulse.android.MainActivity
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
-import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.ResetTimeFormatter
-import com.usagepulse.android.core.StatusBarHeaderMode
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
@@ -51,17 +49,12 @@ class QuotaForegroundService : Service() {
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         ensureSilentChannel()
+        notificationManager.cancel(LEGACY_NOTIFICATION_ID_DUAL_SLOT)
         startForegroundCompat(
             buildOngoingNotification(
                 accounts = store.accountsFlow.value,
                 snapshots = store.snapshotsFlow.value,
-                settings = store.settingsFlow.value,
-                providerFilter = if (store.settingsFlow.value.statusBarMode == StatusBarHeaderMode.DUAL_CLAUDE_GEMINI) {
-                    ProviderType.CLAUDE
-                } else {
-                    null
-                },
-                groupKey = GROUP_SLOT_PRIMARY
+                settings = store.settingsFlow.value
             )
         )
 
@@ -75,7 +68,6 @@ class QuotaForegroundService : Service() {
                 Triple(accounts, snapshots, settings)
             }.collect { (accounts, snapshots, settings) ->
                 if (!settings.statusBarEnabled) {
-                    notificationManager.cancel(NOTIFICATION_ID_DUAL_GEMINI)
                     stopSelf()
                 } else {
                     renderStatusBarNotifications(accounts, snapshots, settings)
@@ -94,7 +86,6 @@ class QuotaForegroundService : Service() {
                 }
             }
             ACTION_STOP_SERVICE -> {
-                notificationManager.cancel(NOTIFICATION_ID_DUAL_GEMINI)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -106,7 +97,6 @@ class QuotaForegroundService : Service() {
 
     override fun onDestroy() {
         pollingJob?.cancel()
-        notificationManager.cancel(NOTIFICATION_ID_DUAL_GEMINI)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -127,72 +117,39 @@ class QuotaForegroundService : Service() {
         snapshots: Map<String, AccountQuotaSnapshot>,
         settings: AndroidAppSettings
     ) {
-        if (settings.statusBarMode == StatusBarHeaderMode.SINGLE_PEAK) {
-            notificationManager.cancel(NOTIFICATION_ID_DUAL_GEMINI)
-            val singleNotif = buildOngoingNotification(
-                accounts = accounts,
-                snapshots = snapshots,
-                settings = settings,
-                providerFilter = null,
-                groupKey = GROUP_SLOT_PRIMARY
-            )
-            notificationManager.notify(NOTIFICATION_ID_PRIMARY, singleNotif)
-        } else {
-            // DUAL MODE: Two independent groupKeys keep Claude and Gemini % icons side-by-side in status bar!
-            val claudeNotif = buildOngoingNotification(
-                accounts = accounts,
-                snapshots = snapshots,
-                settings = settings,
-                providerFilter = ProviderType.CLAUDE,
-                groupKey = GROUP_SLOT_CLAUDE
-            )
-            val geminiNotif = buildOngoingNotification(
-                accounts = accounts,
-                snapshots = snapshots,
-                settings = settings,
-                providerFilter = ProviderType.GEMINI,
-                groupKey = GROUP_SLOT_GEMINI
-            )
-            notificationManager.notify(NOTIFICATION_ID_PRIMARY, claudeNotif)
-            notificationManager.notify(NOTIFICATION_ID_DUAL_GEMINI, geminiNotif)
-        }
+        val singleNotif = buildOngoingNotification(
+            accounts = accounts,
+            snapshots = snapshots,
+            settings = settings
+        )
+        notificationManager.notify(NOTIFICATION_ID_PRIMARY, singleNotif)
     }
 
     private fun buildOngoingNotification(
         accounts: List<ProviderAccount>,
         snapshots: Map<String, AccountQuotaSnapshot>,
-        settings: AndroidAppSettings,
-        providerFilter: ProviderType?,
-        groupKey: String
+        settings: AndroidAppSettings
     ): Notification {
-        val enabledAccounts = accounts.filter {
-            it.enabled && (providerFilter == null || it.provider == providerFilter)
-        }
+        val enabledAccounts = accounts.filter { it.enabled }
 
         val peakUsed: Double? = enabledAccounts
             .mapNotNull { snapshots[it.accountId] }
             .filter { it.windows.isNotEmpty() }
             .maxOfOrNull { it.peakUsedPercent }
 
-        val badgeTag = when (providerFilter) {
-            ProviderType.CLAUDE -> "C"
-            ProviderType.GEMINI -> "G"
-            null -> null
-        }
-
         val smallIcon = StatusBarIconRenderer.createPercentageIcon(
             usedPercent = peakUsed,
             displayMode = settings.quotaDisplayMode,
-            providerBadge = badgeTag
+            providerBadge = null
         )
 
         val nowMs = System.currentTimeMillis()
         val lines = buildExpandedLines(enabledAccounts, snapshots, settings.quotaDisplayMode, nowMs)
-        val summaryTitle = buildSummaryTitle(providerFilter, peakUsed, settings.quotaDisplayMode)
+        val summaryTitle = buildSummaryTitle(peakUsed, settings.quotaDisplayMode)
         val summaryBody = if (lines.isNotEmpty()) {
             lines.joinToString("\n")
         } else {
-            "계정을 연결하면 실시간 5h·7d 한도와 리셋 날짜·시각이 표시됩니다."
+            "Claude 계정을 연결하면 실시간 5h·7d 한도와 리셋 날짜·시각이 표시됩니다."
         }
 
         val openAppPendingIntent = PendingIntent.getActivity(
@@ -222,7 +179,7 @@ class QuotaForegroundService : Service() {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setGroup(groupKey)
+            .setGroup(GROUP_SLOT_PRIMARY)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(openAppPendingIntent)
@@ -235,15 +192,10 @@ class QuotaForegroundService : Service() {
     }
 
     private fun buildSummaryTitle(
-        providerFilter: ProviderType?,
         peakUsed: Double?,
         mode: QuotaDisplayMode
     ): String {
-        val prefix = when (providerFilter) {
-            ProviderType.CLAUDE -> "Claude 실시간 한도"
-            ProviderType.GEMINI -> "Gemini 실시간 한도"
-            null -> "UsagePulse 실시간 한도"
-        }
+        val prefix = "Claude 실시간 한도"
         if (peakUsed == null) return "$prefix — 대기 중"
         val disp = ThresholdEvaluator.resolveDisplay(peakUsed, mode)
         return "$prefix · ${disp.formattedWithVerb} (${disp.threshold.labelKo})"
@@ -305,11 +257,9 @@ class QuotaForegroundService : Service() {
     companion object {
         const val CHANNEL_ID_STATUS_HEADER = "usagepulse_status_header_silent"
         const val NOTIFICATION_ID_PRIMARY = 1001
-        const val NOTIFICATION_ID_DUAL_GEMINI = 1002
+        private const val LEGACY_NOTIFICATION_ID_DUAL_SLOT = 1002
 
         private const val GROUP_SLOT_PRIMARY = "usagepulse_slot_primary"
-        private const val GROUP_SLOT_CLAUDE = "usagepulse_slot_claude"
-        private const val GROUP_SLOT_GEMINI = "usagepulse_slot_gemini"
 
         const val ACTION_REFRESH_NOW = "com.usagepulse.android.action.REFRESH_NOW"
         const val ACTION_STOP_SERVICE = "com.usagepulse.android.action.STOP_SERVICE"

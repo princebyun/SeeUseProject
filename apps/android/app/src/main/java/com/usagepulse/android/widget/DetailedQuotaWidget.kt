@@ -107,7 +107,7 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                         horizontalAlignment = Alignment.Horizontal.CenterHorizontally
                     ) {
                         Text(
-                            text = "연결된 Claude · Gemini 계정이 없습니다. 탭하여 추가하세요.",
+                            text = "연결된 Claude 계정이 없습니다. 탭하여 추가하세요.",
                             style = TextStyle(
                                 color = ColorProvider(Color(0xFF94A3B8)),
                                 fontSize = 12.sp

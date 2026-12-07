@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculatePace,
+  evaluateThreshold,
+  formatCountdown,
+  formatResetCompact,
+  formatResetFull,
+  resolveDisplayPercentage,
+} from "../index";
+
+describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
+  const TZ = "Asia/Seoul";
+
+  it("Vector 1: Same-day 5h reset formats '오늘 오후 4:30 (1h 42m 후)' and compact modes", () => {
+    const now = "2026-12-07T05:48:00Z"; // 14:48 KST (Mon)
+    const reset = "2026-12-07T07:30:00Z"; // 16:30 KST (Mon)
+
+    expect(formatResetFull(reset, "rolling_5h", now, TZ)).toBe(
+      "오늘 오후 4:30 (1h 42m 후)",
+    );
+    expect(formatResetCompact(reset, "rolling_5h", "datetime", now, TZ)).toBe(
+      "오늘 16:30",
+    );
+    expect(formatResetCompact(reset, "rolling_5h", "countdown", now, TZ)).toBe(
+      "1h 42m",
+    );
+  });
+
+  it("Vector 2: Midnight-crossing 5h reset formats '내일 12/08(화) 오전 2:15 (4h 10m 후)'", () => {
+    const now = "2026-12-07T13:05:00Z"; // 22:05 KST (Mon 12/07)
+    const reset = "2026-12-07T17:15:00Z"; // 02:15 KST (Tue 12/08)
+
+    expect(formatResetFull(reset, "rolling_5h", now, TZ)).toBe(
+      "내일 12/08(화) 오전 2:15 (4h 10m 후)",
+    );
+    expect(formatResetCompact(reset, "rolling_5h", "datetime", now, TZ)).toBe(
+      "12/08(화) 02:15",
+    );
+    expect(formatResetCompact(reset, "rolling_5h", "countdown", now, TZ)).toBe(
+      "4h 10m",
+    );
+  });
+
+  it("Vector 3: Weekly 7d reset always shows MM/DD(요일) + meridiem + countdown", () => {
+    const now = "2026-12-07T03:00:00Z"; // 12:00 KST (Mon 12/07)
+    const reset = "2026-12-11T01:00:00Z"; // 10:00 KST (Fri 12/11)
+
+    expect(formatResetFull(reset, "weekly_7d", now, TZ)).toBe(
+      "12/11(금) 오전 10:00 (3d 22h 후)",
+    );
+    expect(formatResetCompact(reset, "weekly_7d", "datetime", now, TZ)).toBe(
+      "12/11(금) 10:00",
+    );
+    expect(formatResetCompact(reset, "weekly_7d", "countdown", now, TZ)).toBe(
+      "3d 22h",
+    );
+  });
+
+  it("handles noon (오후 12:00), midnight (오전 12:00), sub-minute, and expired countdowns", () => {
+    const now = Date.parse("2026-12-07T02:59:30Z"); // 11:59:30 KST
+    const noonReset = "2026-12-07T03:00:00Z"; // 12:00:00 KST (30s away)
+
+    expect(formatResetFull(noonReset, "rolling_5h", now, TZ)).toBe(
+      "오늘 오후 12:00 (1m 미만 후)",
+    );
+    expect(formatCountdown(0)).toEqual({ compact: "0m", withSuffix: "곧 리셋" });
+
+    const midnightReset = "2026-12-07T15:00:00Z"; // 00:00 KST next day (12/08 Tue)
+    expect(formatResetFull(midnightReset, "daily_24h", now, TZ)).toBe(
+      "내일 12/08(화) 오전 12:00 (12h 0m 후)",
+    );
+  });
+
+  it("Vector 4: Threshold evaluation strictly follows <70 normal, 70..84.9 warning, >=85 critical", () => {
+    expect(evaluateThreshold(0)).toBe("normal");
+    expect(evaluateThreshold(69.9)).toBe("normal");
+    expect(evaluateThreshold(70.0)).toBe("warning");
+    expect(evaluateThreshold(84.9)).toBe("warning");
+    expect(evaluateThreshold(85.0)).toBe("critical");
+    expect(evaluateThreshold(100.0)).toBe("critical");
+  });
+
+  it("keeps threshold anchored to usedPercent even when quotaDisplayMode is 'remaining'", () => {
+    const usedMode = resolveDisplayPercentage(88, "used");
+    expect(usedMode.formattedWithVerb).toBe("88% 사용");
+    expect(usedMode.threshold.level).toBe("critical");
+
+    const remainingMode = resolveDisplayPercentage(88, "remaining");
+    expect(remainingMode.formattedWithVerb).toBe("12% 남음");
+    expect(remainingMode.barFillPercent).toBe(12);
+    expect(remainingMode.threshold.level).toBe("critical");
+    expect(remainingMode.threshold.labelKo).toBe("경고");
+  });
+
+  it("calculates Pace Marker position and verdict accurately across used & remaining modes", () => {
+    const nowMs = Date.parse("2026-12-07T05:00:00Z");
+    // 2.5h remaining out of 5h -> 50% elapsed
+    const resetIso = new Date(nowMs + 2.5 * 3600 * 1000).toISOString();
+
+    const overPace = calculatePace(
+      {
+        windowKind: "rolling_5h",
+        cycleDurationSeconds: 18_000,
+        usedPercent: 72,
+        resetsAt: resetIso,
+      },
+      nowMs,
+      "used",
+    );
+    expect(overPace.showPaceMarker).toBe(true);
+    expect(overPace.elapsedPercent).toBeCloseTo(50, 2);
+    expect(overPace.markerPositionPercent).toBeCloseTo(50, 2);
+    expect(overPace.paceDelta).toBeCloseTo(22, 2);
+    expect(overPace.verdict).toBe("over_pace");
+
+    const underPaceRemaining = calculatePace(
+      {
+        windowKind: "rolling_5h",
+        cycleDurationSeconds: 18_000,
+        usedPercent: 20,
+        resetsAt: resetIso,
+      },
+      nowMs,
+      "remaining",
+    );
+    expect(underPaceRemaining.markerPositionPercent).toBeCloseTo(50, 2);
+    expect(underPaceRemaining.verdict).toBe("under_pace");
+  });
+});

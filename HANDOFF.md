@@ -2,23 +2,24 @@
 
 ## Current Relay Status
 - **Last Active Agent**: Gemini 4 Carbon
-- **Current Task**: `T1.2` (READY TO START)
-- **Last Completed Task**: `T1.1` — Scaffolded `apps/windows` (Vite 6 + React 19 + TypeScript 5 + Tailwind CSS 4 + Vitest + `@tauri-apps/api`), verified `pnpm typecheck` and `pnpm build` cleanly.
-- **Working Tree State**: Clean (committed in `T1.1`)
+- **Current Task**: `T1.3` (READY TO START)
+- **Last Completed Task**: `T1.2` — Implemented TypeScript shared core (`src/types/models.ts`, `src/core/resetFormatter.ts`, `src/core/pace.ts`, `src/core/thresholds.ts`) and 7/7 Vitest unit tests covering all `UI_DATA_SPEC.md` vectors.
+- **Working Tree State**: Clean (committed in `T1.2`)
 
 ## Recently Completed History
-- `T1.1` (Gemini 4 Carbon): Windows React + TypeScript + Tailwind workspace scaffolded and production bundle verified.
-- `T0.1` (Gemini 4 Carbon): Git repo, root relay guides, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `shared/pricing.json`, `TASKS.md`, and `HANDOFF.md` initialized.
+- `T1.2` (Gemini 4 Carbon): Windows shared core models, precision Korean reset date/time formatter, Pace Marker math, and 70%/85% threshold evaluator + Vitest suite.
+- `T1.1` (Gemini 4 Carbon): Windows Vite + React 19 + TypeScript + Tailwind workspace scaffolded (`e95b65f`).
+- `T0.1` (Gemini 4 Carbon): Phase 0 shared specs, pricing catalog, and relay infrastructure (`1681210`).
 
 ## Files Currently Being Edited
-- None (`T1.1` complete; ready to mark `T1.2` `[~]`).
+- None (`T1.2` complete; ready to mark `T1.3` `[~]`).
 
 ## Build & Verification Status
-- `apps/windows`: `pnpm typecheck` PASS, `pnpm build` PASS (`dist/` built in 922ms).
+- `apps/windows`: `pnpm typecheck` PASS, `pnpm test` PASS (`7 passed` in `core.test.ts`).
 
 ## Exact Next Step & First Command for Incoming Agent
-1. Mark `T1.2` as `[~]` in `TASKS.md` and update `HANDOFF.md` (`IN_PROGRESS`).
-2. Implement `apps/windows/src/core/` (models, precision Korean reset formatter, Pace Marker calculator, 70%/85% threshold evaluator, `used%` ↔ `remaining%` helper) + Vitest suite.
+1. Mark `T1.3` as `[~]` in `TASKS.md` and update `HANDOFF.md` (`IN_PROGRESS`).
+2. Scaffold Tauri v2 Rust backend (`apps/windows/src-tauri/`): `Cargo.toml`, `tauri.conf.json`, icons, capabilities, Rust domain models (`models.rs`), and `%APPDATA%` JSON state persistence (`storage.rs`) + verify `cargo check` & `cargo test`.
 3. **First command to inspect state**:
    ```powershell
    git status; git log -n 3 --oneline

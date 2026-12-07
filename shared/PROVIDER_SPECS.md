@@ -95,34 +95,70 @@ Used on Windows when an account is auto-imported from `~/.claude/.credentials.js
 
 ---
 
-## 2. Gemini Provider Specification
+## 2. Gemini Provider Specification (Windows-Only)
 
-### 2.1 Authentication Mechanics
-1. **Windows Auto-Discovery (`%USERPROFILE%\.gemini\oauth_creds.json`)**:
-   ```json
-   {
-     "access_token": "ya29.a0...",
-     "refresh_token": "1//0g...",
-     "scope": "https://www.googleapis.com/auth/cloud-platform ...",
-     "token_type": "Bearer",
-     "expiry_date": 1796603600000
-   }
-   ```
-2. **Windows Manual Multi-Account Login**:
-   - System Browser Loopback OAuth 2.0 Authorization Code + PKCE (`http://127.0.0.1:<ephemeral_port>/oauth2callback`) using Google OAuth endpoints (`https://accounts.google.com/o/oauth2/v2/auth` & `https://oauth2.googleapis.com/token`) with `prompt=select_account` so users can add any Google account (`Personal`, `Work`) independent of CLI defaults.
-3. **Android Manual Multi-Account Login (Chrome Custom Tabs + In-App Loopback Receiver)**:
-   - **NEVER use Android `WebView`** for Google sign-in (Google blocks embedded user-agents with `403 disallowed_useragent`).
-   - Open the same authorization URL as Windows (OAuth 2.0 Authorization Code + PKCE `S256`, `prompt=select_account consent`, `access_type=offline`, `state`) in **Chrome Custom Tabs** (`androidx.browser`), with the redirect going to an in-app loopback receiver: `http://127.0.0.1:<ephemeral_port>/oauth2callback` (`ServerSocket` bound to `127.0.0.1`, 180 s timeout, `state` verified before the code exchange). **Do not use a custom URI scheme redirect** (e.g. `com.usagepulse.android:/oauth2redirect`): Google rejects it for the default Desktop client (item 5).
-   - Store each account's token state independently in Android Keystore (`EncryptedSharedPreferences`).
-4. **Token Refresh**:
-   - When `now >= expiry_date - 60_000`, refresh via `POST https://oauth2.googleapis.com/token` (`grant_type=refresh_token` + `client_id` + `client_secret` per item 5) and persist the updated `access_token` + `expiry_date` to the OS Vault.
-5. **OAuth Client Credentials (Default = Gemini CLI Public Installed-App Client)**:
-   - The default `client_id` `681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com` is the Gemini CLI's **Desktop (installed app)** client. Google requires its public `client_secret` (`DEFAULT_GOOGLE_CLIENT_SECRET`, from gemini-cli `packages/core/src/code_assist/oauth2.ts`; not confidential for installed apps per Google's OAuth docs) on **every** token request (`authorization_code` exchange and `refresh_token`); otherwise Google answers `400 invalid_request: client_secret is missing.`
-   - Desktop clients accept **only loopback redirects** (`http://127.0.0.1:<port>/...`, any port); custom URI schemes are rejected with `400 invalid_request: Custom scheme URI not allowed.` Windows (item 2) and Android (item 3) therefore both use the loopback redirect.
-   - Secret resolution: user-entered custom secret → `USAGEPULSE_GOOGLE_CLIENT_SECRET` (Windows) → default public secret **only when `client_id` is the default** (a custom client ID never receives the default secret). Persist only explicitly provided secrets and resolve the default at request time (this also covers CLI-imported `oauth_creds.json` accounts, which carry no client fields, and Android accounts stored before `T6.3`).
-   - On token endpoint failures, surface Google's `error` / `error_description` fields (never token values).
+Android is **Claude-only** and has no Gemini provider. On Windows, UsagePulse reads Gemini quota exclusively from local, user-operated tools without in-app Google sign-in or embedded OAuth client credentials.
 
-### 2.2 Real-Time Quota Polling (`cloudcode-pa.googleapis.com`)
+### 2.1 Local Sources & Authentication Mechanics
+
+#### Source A — Antigravity Local Agent (`antigravity_local`, Preferred on Windows)
+Reads Gemini pool utilization directly from the locally running Antigravity agent (`%USERPROFILE%\.gemini\bin\agy.exe`) over loopback (`127.0.0.1`) with zero Google login and zero stored secrets.
+> Note: This is an undocumented internal interface (`lsVersion` verified on `2.38.0`). Parse defensively and surface a clear error naming `lsVersion` if the response shape changes.
+
+1. **Live Hub Discovery**:
+   - Scan `%USERPROFILE%\.gemini\antigravity\daemon\hub_<httpPort>.json`.
+   - Each hub JSON contains `pid`, `httpPort`, `httpsPort`, `lsVersion`, and `csrfToken`.
+   - Antigravity creates a new hub file on every launch and never deletes old ones. **Never delete hub files** (they belong to Antigravity).
+   - Filter exclusively to files whose `pid` is a currently running `agy.exe` process (using native Windows APIs such as `OpenProcess` + `QueryFullProcessImageNameW`, never spawning `tasklist`).
+   - Sort live hubs by file modified time descending (newest first) and fall back to the next live hub on failure.
+2. **Read-Only Request (`GetUserStatus` ONLY)**:
+   - Request:
+     ```http
+     POST https://127.0.0.1:<httpsPort>/exa.language_server_pb.LanguageServerService/GetUserStatus
+     Content-Type: application/json
+     Connect-Protocol-Version: 1
+     X-Codeium-Csrf-Token: <csrfToken>
+
+     {"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}
+     ```
+   - Without a valid CSRF token, the agent responds `401 {"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}`. On `401`, re-read the hub file on the next poll.
+   - The loopback TLS certificate is self-signed. Disable certificate verification **only** on a dedicated `127.0.0.1`-only HTTP client (`.no_proxy()`, short timeout). If plain-HTTP `httpPort` is confirmed to serve `GetUserStatus`, prefer `httpPort` and omit the TLS verification bypass.
+3. **Response Fields & Gemini-Only Pool Normalization**:
+   - Plan label: `userStatus.userTier.description` (e.g., `Google AI Pro`) and `userStatus.planStatus.planInfo.planName` (e.g., `Pro`).
+   - Account identifier: `userStatus.email` may be stored locally as the account's display `emailOrIdentifier` (never logged or committed in fixtures).
+   - Model configs: `userStatus.cascadeModelConfigData.clientModelConfigs[]` (`label`, `quotaInfo.remainingFraction` in `0.0..1.0`, `quotaInfo.resetTime` RFC 3339 UTC) and `groupedModels` (if present).
+   - **Pool Grouping & Filtering**:
+     - Models share quota pools. Show **one `QuotaWindow` per pool** (using `groupedModels` if it cleanly maps pools, otherwise grouping entries with identical `remainingFraction` + `resetTime`).
+     - **Hide non-Gemini pools** (e.g., Antigravity's Claude model pool is excluded). Only emit pools that contain at least one `Gemini` model.
+   - **Proto3 Zero-Value Edge Case**: Same rule as §2.2 item 3 — if `remainingFraction` is omitted/null while `resetTime` is present, treat as `rem = 0.0` (`usedPercent = 100.0`).
+   - **Unknown Cycle Length**: Until the Antigravity quota cycle duration is confirmed, emit `windowKind: "unknown"` and `cycleDurationSeconds: null` so the Pace Marker is omitted.
+4. **Mandatory Security & Privacy Rules**:
+   - **Never persist, log, display, or include `csrfToken` in error messages or `Debug` output.** Always read it transiently from the live hub file per request.
+   - **Call ONLY `GetUserStatus`**. The same CSRF token authorizes agent-control RPCs; never invoke any other method.
+   - **Exclude `name`, `email`, and `profilePictureUrl`** from logs and test fixtures (use synthetic placeholders in tests).
+   - **Source Not Running**: When no live `agy.exe` hub is found or loopback connection is refused, retain the last snapshot (`isStale = true`), set `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep `authStatus = "active"` (never `auth_expired`), and continue polling at the normal interval without exponential backoff.
+
+#### Source B — Gemini CLI Login File (`cli_oauth`, Read-Only on Windows)
+- Reads `%USERPROFILE%\.gemini\oauth_creds.json` **directly on every poll**:
+  ```json
+  {
+    "access_token": "ya29.a0...",
+    "refresh_token": "1//0g...",
+    "scope": "https://www.googleapis.com/auth/cloud-platform ...",
+    "token_type": "Bearer",
+    "expiry_date": 1796603600000
+  }
+  ```
+- **Strictly Read-Only**:
+  - UsagePulse **never copies** Gemini CLI tokens into Windows Credential Manager and **never refreshes** them (no embedded Google OAuth client ID or client secret). Gemini CLI refreshes the file itself when the user runs it.
+  - Existing `cli_oauth` accounts upgraded from earlier versions switch to direct file reading on their first poll and purge any legacy vault copy.
+  - When `oauth_creds.json` is missing, unreadable, expired (`now >= expiry_date`), or rejected with `401`/`403`, retain the last snapshot (`isStale = true`), set `errorMessage = "Gemini CLI를 실행하면 갱신됩니다"`, keep `authStatus = "active"` (never `auth_expired`), and continue normal polling without exponential backoff.
+
+#### Legacy `oauth_pkce` Accounts (Windows Backward Compatibility Only)
+- In-app browser Google OAuth login is removed; new `oauth_pkce` accounts are never created.
+- Existing `oauth_pkce` accounts remain deserializable so user state is never corrupted. Without token refresh, they cannot renew credentials; when expired or polled, retain the last snapshot (`isStale = true`), mark `authStatus = "auth_expired"`, pause auto-polling, and display `"더 이상 지원하지 않는 연결 방식입니다. 계정을 삭제해 주세요."`.
+
+### 2.2 Real-Time Quota Polling (`cloudcode-pa.googleapis.com` — Gemini CLI Path)
 1. **Optional Tier & Companion Project Lookup** (cached per account):
    - Request: `POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`
    - Headers: `Authorization: Bearer <access_token>`, `Content-Type: application/json`
@@ -177,7 +213,11 @@ Used on Windows when an account is auto-imported from `~/.claude/.credentials.js
 | `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | `max(userIntervalSec, 60)` (default `180s`) |
 | `429 Too Many Requests` (with `Retry-After`) | Keep last snapshot, set status `rate_limited` | `max(retryAfterSec, 60) + jitter(0..10s)` |
 | `429 Too Many Requests` (no header) or `5xx` | Increment `attempt`, keep last snapshot | `min(1800, 60 * 2^attempt) + jitter(0..15s)` |
-| `401` / `403` | Try 1x OAuth refresh if `refreshToken` exists; if still `401`/`403`, set `auth_expired` | Pause auto-poll until user re-authenticates |
+| `401` / `403` (Claude `web_session` / `cli_oauth`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
+| Antigravity not running / loopback refused (`antigravity_local`) | Keep last snapshot (`isStale = true`), `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
+| Antigravity `401` (`antigravity_local`, rotated CSRF token) | Keep last snapshot (`isStale = true`), keep status `active` | Re-read hub file on next normal poll |
+| Gemini CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Gemini CLI를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
+| Legacy Windows `oauth_pkce` Gemini account | Keep last snapshot (`isStale = true`), `errorMessage = "더 이상 지원하지 않는 연결 방식입니다. 계정을 삭제해 주세요."`, set status `auth_expired` | Pause auto-poll (no refresh) |
 | Network Offline / DNS Error | Keep last snapshot (`isStale = true`) | Retry on connectivity restore or `120s` |
 
 ---

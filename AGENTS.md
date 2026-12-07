@@ -45,21 +45,22 @@ Never batch multiple micro-tasks into a single commit. For **every single micro-
 3. **Shared Core Parity + Ecosystem-Specific Extensions**:
    - **100% Identical Shared Core (Windows & Android)**:
      - Real-time quota utilization (`%`):
-       - **Claude**: `5h` rolling session, `7d` weekly all-models, model-specific weekly (`Opus`, `Sonnet` when returned), and `Extra usage` when enabled.
-       - **Gemini**: Real-time per-model / per-tier (`Carbon`, `Pro`, `Flash`, etc.) quota utilization & reset times from `retrieveUserQuota`.
+       - **Claude (Windows & Android)**: `5h` rolling session, `7d` weekly all-models, model-specific weekly (`Opus`, `Sonnet` when returned), and `Extra usage` when enabled.
+       - **Gemini (Windows-only)**: Real-time per-pool / per-tier quota utilization & reset times from the local Antigravity agent (`GetUserStatus`, Gemini pools only) or read-only Gemini CLI (`retrieveUserQuota`).
      - Precision local Reset Date + Reset Time + Countdown formatting (`오늘 오후 4:30 (1h 42m 후)`, `내일 12/08(화) 오전 2:15 (4h 10m 후)`, `12/11(금) 오전 10:00 (3d 22h 후)`, plus compact `12/11(금) 10:00` ↔ `3d 22h` toggle).
      - Global `사용한 %` (Used %) ↔ `남은 %` (Remaining %) display toggle.
-     - **Pace Marker** tick overlaid on every cyclic progress bar (`5h`, `24h`, `7d`) showing elapsed cycle time vs. quota consumed.
+     - **Pace Marker** tick overlaid on every cyclic progress bar with a known cycle (`5h`, `24h`, `7d`) showing elapsed cycle time vs. quota consumed (omitted when `cycleDurationSeconds` is unknown/`null`).
      - Unified color thresholds (always evaluated on **used %**): `< 70%` Stable (Emerald/Blue), `70% – 84.9%` Caution (Amber/Orange), `>= 85%` Critical (Rose/Red).
    - **Windows-Exclusive Extensions (`apps/windows`)**:
+     - Local Gemini sources: live Antigravity agent loopback polling (`GetUserStatus`, no Google login or stored credential) and read-only Gemini CLI (`~/.gemini/oauth_creds.json`) polling.
      - Incremental byte-offset local log parser (`%APPDATA%` cache, zero external DB) for Claude Code (`~/.claude/projects/**/*.jsonl`) & Gemini CLI (`~/.gemini/tmp/**/chats/*.json`, OpenTelemetry `.jsonl`), tracking `input`, `output`, `cache_write`, `cache_read`, and `thinking` tokens per model.
      - Today's total token counter + Usage.day-style 7-day (`WTFSSMT` / rolling 7-day weekday initials) bar chart.
      - API Equivalent Cost (`$ USD` & `₩ KRW` for Day / Week / Month) driven by `shared/pricing.json` (`thinking` billed at output rate, user-editable unit prices & KRW exchange rate) + Subscription **ROI Multiplier** (e.g., `3.4x of $20/mo Pro`).
      - Frameless translucent **Always-on-Top Floating Widget** (`alwaysOnTop: true`, `decorations: false`, `skipTaskbar: true`) with Compact Bar ↔ Expanded Card toggle, opacity slider, **Mouse Click-Through Lock** (`set_ignore_cursor_events` + `Ctrl+Shift+U` global hotkey + Tray menu toggle), and dynamic `%` System Tray icon + dashboard popover.
-   - **Android-Exclusive Extensions (`apps/android`)**:
-     - Clean mobile-focused UI (**no empty/disabled PC local token screens**).
-     - Direct multi-account auth: Secure in-app `WebView` cookie capture for Claude + **Chrome Custom Tabs OAuth 2.0 PKCE with an in-app loopback redirect receiver (`http://127.0.0.1:<port>/oauth2callback`)** for Gemini (avoiding Google's `disallowed_useragent` WebView block; Google rejects custom-scheme redirects for the default Desktop client, see `shared/PROVIDER_SPECS.md` §2.1).
-     - **Persistent Status Bar Header (`ForegroundService`, Android 14+ `specialUse` / `dataSync` compatible)**: Silent ongoing notification rendering live `%` bitmap icons (`IconCompat.createWithBitmap`) directly in the status bar header, supporting **Single Peak `%` Mode** and **Claude + Gemini Dual Icons Mode**, plus rich expanded notification (`5h`/`7d` %, reset date/time, manual Refresh button).
+   - **Android-Exclusive Extensions (`apps/android` — Claude-Only)**:
+     - Clean Claude-only mobile UI (**no Gemini UI and no empty/disabled PC local token screens**).
+     - Direct multi-account auth: Secure in-app `WebView` cookie capture for Claude (`sessionKey`).
+     - **Persistent Status Bar Header (`ForegroundService`, Android 14+ `specialUse` / `dataSync` compatible)**: Silent ongoing notification rendering live `%` bitmap icons (`IconCompat.createWithBitmap`) directly in the status bar header (**Single Peak `%` Mode**; legacy Dual settings map cleanly to Single Peak), plus rich expanded notification (`5h`/`7d` %, reset date/time, manual Refresh button).
      - **Jetpack Glance Home Widgets**: `2x1` Compact Widget & `4x2` Detailed Multi-Account Widget with `MM/DD(요일) HH:mm` ↔ countdown toggle and manual refresh.
      - **Smart Push Alerts**: `70%` caution, `85%` critical threshold notifications (deduplicated per reset cycle), and **Quota Reset Completed** push notifications.
 
@@ -72,8 +73,11 @@ seeUseProject/
 ├── AGENTS.md                     # Master architecture & relay rules
 ├── GEMINI.md                     # Gemini Carbon entry instructions
 ├── CLAUDE.md                     # Claude Opus 5.5 entry instructions
-├── TASKS.md                      # Atomic micro-task checklist (Phase 0 ~ Phase 5)
+├── TASKS.md                      # Atomic micro-task checklist (Phase 0 ~ Phase 7)
 ├── HANDOFF.md                    # Live relay baton state
+├── docs/                         # Phase plans & relay handoff briefs
+│   ├── PHASE7_PLAN.md            # Phase 7 work plan & decisions (Korean)
+│   └── PHASE7_HANDOFF.md         # Phase 7 relay handoff brief (English)
 ├── shared/
 │   ├── UI_DATA_SPEC.md           # Canonical data schema, reset formatting, Pace & threshold math
 │   ├── PROVIDER_SPECS.md         # Claude & Gemini API schemas, auth flows, backoff & local log formats
@@ -93,11 +97,11 @@ seeUseProject/
 │   │           ├── models.rs     # Rust domain models
 │   │           ├── storage.rs    # %APPDATA% atomic JSON persistence
 │   │           ├── vault.rs      # Windows Credential Manager encryption per ProviderAccount
-│   │           ├── auth.rs       # Auto-detect CLI creds + WebView / Loopback PKCE OAuth
-│   │           ├── providers/    # claude.rs & gemini.rs HTTP clients + backoff scheduler
+│   │           ├── auth.rs       # Auto-detect CLI creds + Claude WebView login
+│   │           ├── providers/    # claude.rs, gemini.rs, antigravity.rs + backoff scheduler
 │   │           ├── tokens/       # parser.rs (byte_offset incremental) & pricing.rs (USD/KRW/ROI)
 │   │           └── tray.rs       # Dynamic % icon renderer, popover, click-through hotkey
-│   └── android/                  # Native Kotlin + Jetpack Compose + Jetpack Glance + Custom Tabs
+│   └── android/                  # Native Kotlin + Jetpack Compose + Jetpack Glance (Claude-only)
 │       ├── settings.gradle.kts
 │       ├── build.gradle.kts
 │       └── app/
@@ -105,8 +109,8 @@ seeUseProject/
 │           └── src/
 │               ├── main/java/com/usagepulse/android/
 │               │   ├── core/         # QuotaModels, ResetTimeFormatter, PaceCalculator, Thresholds
-│               │   ├── data/         # SecureAccountStore, ClaudeQuotaClient, GeminiQuotaClient, Repo
-│               │   ├── auth/         # ClaudeLoginWebView, GeminiAppAuthManager (Custom Tabs + loopback PKCE)
+│               │   ├── data/         # SecureAccountStore, ClaudeQuotaClient, QuotaRepository
+│               │   ├── auth/         # ClaudeLoginWebView (Claude sessionKey capture)
 │               │   ├── service/      # QuotaForegroundService, StatusBarBitmapIconFactory
 │               │   ├── widget/       # CompactQuotaWidget (2x1), DetailedQuotaWidget (4x2)
 │               │   ├── notification/ # QuotaAlertEvaluator, ResetAlarmReceiver / WorkManager
@@ -128,7 +132,8 @@ seeUseProject/
 3. **429 / 5xx Exponential Backoff with Full Jitter**:
    - On HTTP `429 Too Many Requests`: honor `Retry-After` header (seconds or HTTP-date) if present; otherwise compute `delay = min(1800s, 60s * 2^attempt) + random(0..15s)`.
    - On HTTP `401` / `403`:
-     - For OAuth accounts (`Gemini` or `Claude OAuth`) with a `refreshToken`, attempt **one** token refresh flow. If refresh fails, mark account status `AUTH_EXPIRED` and stop background polling for that account until user re-authenticates (preventing ban loops).
+     - For Claude accounts (`web_session` or `cli_oauth`), mark account status `auth_expired` and stop background polling for that account until user re-authenticates (preventing ban loops).
+     - For Windows Gemini local sources (`antigravity_local` or read-only `cli_oauth`), **never** run OAuth refresh or mark `auth_expired`: retain the last snapshot (`isStale = true`) with a localized hint (`Antigravity를 실행하면 갱신됩니다` / `Gemini CLI를 실행하면 갱신됩니다`) and keep the normal polling interval (on Antigravity `401`, re-read the hub file on the next poll).
    - Always retain and render `lastKnownSnapshot` with a `stale / backoff until HH:mm` indicator so widgets never go blank.
 
 ---

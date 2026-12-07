@@ -9,10 +9,11 @@ This specification defines the **100% shared core contract** implemented identic
 ## 1. Canonical Domain Models
 
 ### 1.1 `ProviderType` & `AuthMethod`
-- `ProviderType`: `"claude"` | `"gemini"`
+- `ProviderType`: `"claude"` (Windows & Android) | `"gemini"` (Windows-only; enum retained on Android for legacy deserialization compatibility)
 - `AuthMethod`:
   - Claude: `"web_session"` (preferred `claude.ai` cookie) | `"cli_oauth"` (`~/.claude/.credentials.json` on Windows)
-  - Gemini: `"oauth_pkce"` (Loopback PKCE on Windows / Chrome Custom Tabs + in-app loopback PKCE on Android) | `"cli_oauth"` (`~/.gemini/oauth_creds.json` on Windows)
+  - Gemini (Windows-only): `"antigravity_local"` (local Antigravity agent `GetUserStatus`, no stored credential) | `"cli_oauth"` (read-only `~/.gemini/oauth_creds.json`, no stored credential)
+  - Legacy (read-only backward compatibility, never created): `"oauth_pkce"`
 
 ### 1.2 `ProviderAccount`
 Each connected account is strictly independent (`Personal`, `Work`, etc.):
@@ -55,9 +56,11 @@ Every quota bar on both Windows and Android renders from a normalized `QuotaWind
 ```
 - `windowKind`:
   - `"rolling_5h"` (`cycleDurationSeconds = 18000`) — Claude 5-hour session window (or Gemini 5h bucket if applicable)
-  - `"daily_24h"` (`cycleDurationSeconds = 86400`) — Gemini 24-hour rolling/daily quota window (default for Gemini buckets whose remaining reset delta `<= 24h`)
-  - `"weekly_7d"` (`cycleDurationSeconds = 604800`) — Claude `7d` all-models, `7d Opus`, `7d Sonnet` (or Gemini buckets whose reset delta `> 24h`)
+  - `"daily_24h"` (`cycleDurationSeconds = 86400`) — Gemini 24-hour rolling/daily quota window (default for Gemini CLI buckets whose remaining reset delta `<= 24h`)
+  - `"weekly_7d"` (`cycleDurationSeconds = 604800`) — Claude `7d` all-models, `7d Opus`, `7d Sonnet` (or Gemini CLI buckets whose reset delta `> 24h`)
   - `"monthly_extra"` (`cycleDurationSeconds = 2592000`) — Claude Extra Usage monthly spend cap
+  - `"unknown"` (`cycleDurationSeconds = null`) — Sources whose cycle length is not yet known (e.g., Antigravity local pools before cycle length is confirmed); Pace Marker is omitted when `cycleDurationSeconds` is `null` or `<= 0`
+- `cycleDurationSeconds`: positive integer in seconds, or `null` when the cycle length is unknown (`windowKind = "unknown"`).
 - **Percentage invariant**:
   - `usedPercent = clamp(rawUsedPercent, 0.0, 100.0)`
   - `remainingPercent = clamp(100.0 - usedPercent, 0.0, 100.0)`
@@ -75,7 +78,11 @@ Every quota bar on both Windows and Android renders from a normalized `QuotaWind
   "errorMessage": null
 }
 ```
-- `peakUsedPercent`: maximum `usedPercent` across active primary/model windows (`rolling_5h`, `daily_24h`, `weekly_7d`) for this account, used for Tray / Android Status Bar summary icons and threshold alerts.
+- `peakUsedPercent`: maximum `usedPercent` across active primary/model windows (`rolling_5h`, `daily_24h`, `weekly_7d`, `unknown`) for this account, used for Tray / Android Status Bar summary icons and threshold alerts.
+- **Source Not Running / Stale Local Source Rule** (Windows `antigravity_local` when Antigravity is closed, or Windows Gemini `cli_oauth` when `oauth_creds.json` is missing/expired):
+  - Retain the last known `windows` and `peakUsedPercent` with `isStale = true` and a user-facing `errorMessage` (`"Antigravity를 실행하면 갱신됩니다"` or `"Gemini CLI를 실행하면 갱신됩니다"`). If no prior snapshot exists, emit an empty `windows` array with `isStale = true` and `errorMessage`.
+  - Keep `ProviderAccount.authStatus = "active"` (never mark `"auth_expired"`).
+  - Do **not** apply exponential backoff; continue checking on the normal polling interval so recovery is automatic when the local tool runs.
 
 ---
 
@@ -118,7 +125,7 @@ Let:
   - Else: `"${minutes}m"` (e.g., `28m`; full suffix: `"28m 후"`)
 
 ### 3.2 Full Reset Label Rules (`formatResetFull(resetIso, nowIso, windowKind)`)
-1. **Short-term windows (`"rolling_5h"` or `"daily_24h"`)**:
+1. **Short-term & unknown-cycle windows (`"rolling_5h"`, `"daily_24h"`, or `"unknown"`)**:
    - **Same local calendar day** (`resetLocal.date == nowLocal.date`):
      - Format: `오늘 ${meridiemTime} (${countdown} 후)`
      - Example: `오늘 오후 4:30 (1h 42m 후)`
@@ -135,8 +142,8 @@ Let:
 ### 3.3 Compact Widget Toggle Format (`formatResetCompact(resetIso, nowIso, mode)`)
 For narrow surfaces (Windows Compact Floating Bar, Android `2x1` / `4x2` Glance Widgets, compact badges), support toggling `compactResetMode` between `"datetime"` and `"countdown"`:
 - `mode == "datetime"`:
-  - Same calendar day & short-term (`rolling_5h` / `daily_24h`): `오늘 ${time24}` (e.g., `오늘 16:30`)
-  - Otherwise (including all `weekly_7d` windows and midnight rollover): `${dateWithDay} ${time24}` (e.g., `12/11(금) 10:00`, `12/08(화) 02:15`)
+  - Same calendar day & non-multi-day (`"rolling_5h"`, `"daily_24h"`, or `"unknown"`): `오늘 ${time24}` (e.g., `오늘 16:30`)
+  - Otherwise (including all `weekly_7d` / `monthly_extra` windows and midnight rollover): `${dateWithDay} ${time24}` (e.g., `12/11(금) 10:00`, `12/08(화) 02:15`)
 - `mode == "countdown"`:
   - Short countdown without `"후"` (e.g., `3d 22h`, `1h 42m`, `28m`)
 
@@ -155,7 +162,7 @@ Given:
 ### 4.1 Visual Positioning
 - When `quotaDisplayMode == "used"`: Pace Marker tick is positioned at `left = ${elapsedPercent}%` from the start of the bar.
 - When `quotaDisplayMode == "remaining"`: Pace Marker tick is positioned at `left = ${100.0 - elapsedPercent}%` (representing expected remaining budget at linear burn).
-- If `resetsAt == null` or `usedPercent == 0 && remainingMs == 0`, omit the Pace Marker (`showPaceMarker = false`).
+- If `cycleDurationSeconds == null` or `cycleDurationSeconds <= 0` or `resetsAt == null` or (`usedPercent == 0 && remainingMs == 0`), omit the Pace Marker (`showPaceMarker = false`).
 
 ### 4.2 Pace Delta & Verdict (`paceDelta = usedPercent - elapsedPercent`)
 - `paceDelta <= -5.0`: `"under_pace"` (`안정적 여유` — burning slower than clock)

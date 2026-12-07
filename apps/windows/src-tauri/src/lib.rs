@@ -2,6 +2,7 @@ pub mod auth;
 pub mod models;
 pub mod providers;
 pub mod storage;
+pub mod tokens;
 pub mod vault;
 
 use auth::{

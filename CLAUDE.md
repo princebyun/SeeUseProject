@@ -12,6 +12,7 @@ You are **Claude Opus 5.5**, co-lead engineer in an alternating relay with **Gem
 2. Inspect repository state:
    - Run `git status` and `git log -n 5 --oneline`.
    - Check `HANDOFF.md` for the active or next micro-task ID (`T0.x` ~ `T5.x`). If Gemini 4 Carbon hit its usage cap mid-task (`[~]` in `TASKS.md`), review `git diff`, finish that micro-task cleanly, run verification, and commit before advancing.
+   - If `git status` says the branch is ahead of `origin/main`, a previous session committed without pushing: run `git push origin main` first.
 
 ## Mandatory Execution Discipline
 - **Work strictly one micro-task at a time** in `TASKS.md` order.
@@ -23,5 +24,8 @@ You are **Claude Opus 5.5**, co-lead engineer in an alternating relay with **Gem
   2. Set `[~]` -> `[x]` in `TASKS.md`.
   3. Update `HANDOFF.md` (`Current Task: <Next ID> (READY)`, summary of completed task, test status, and exact first command for the next agent).
   4. Immediately create an atomic `git commit`. **Never bundle multiple micro-tasks into one commit.**
+  5. Push right after the commit: `git push origin main` (`origin` = `https://github.com/princebyun/SeeUseProject.git`, user instruction of 2026-12-07). Report whether the push succeeded.
+     - If the push fails, stop and report the error. Never force-push or rewrite pushed history without the user's explicit approval.
+     - If GitHub push protection blocks the push, ask the user. Never obfuscate or split a secret to get past secret scanning.
 - **Cross-Platform Parity Rule**: Any change to quota models, reset date/time formatting, Pace Marker calculation, or 70%/85% thresholds MUST strictly follow `shared/UI_DATA_SPEC.md` so Windows (`apps/windows`) and Android (`apps/android`) behave 100% identically.
 - **Security Rule**: Never log, print, or commit real tokens/cookies from `~/.claude` or `~/.gemini`.

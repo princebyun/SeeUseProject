@@ -42,7 +42,7 @@ Pending user choices. The defaults apply unless `HANDOFF.md` records an override
   3. Verify (§7).
   4. Set `[x]` and update `HANDOFF.md`.
   5. Make one atomic commit.
-- **Push after every commit** with `git push origin main` (also in `GEMINI.md`).
+- **Push after every commit** with `git push origin main` (also in `GEMINI.md` and `CLAUDE.md`).
   - `origin` is `https://github.com/princebyun/SeeUseProject.git`; this is the user's instruction of 2026-12-07.
   - Say in your report whether the push happened.
 - Don't edit the `> **Relay Rule**` line in `TASKS.md`; the user rejected a change to its task range. Only flip checkboxes and append tasks.

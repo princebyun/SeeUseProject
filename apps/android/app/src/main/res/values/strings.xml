@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UsagePulse</string>
+    <string name="widget_compact_desc">UsagePulse 2x1 컴팩트 한도(%) 및 리셋 시각 위젯</string>
+    <string name="widget_detailed_desc">UsagePulse 4x2 다중 계정 5h·7d 게이지 및 정밀 리셋 날짜·시각 위젯</string>
 </resources>

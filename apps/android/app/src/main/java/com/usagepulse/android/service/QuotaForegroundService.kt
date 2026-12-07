@@ -23,6 +23,7 @@ import com.usagepulse.android.core.StatusBarHeaderMode
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
+import com.usagepulse.android.notification.QuotaAlertManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +47,7 @@ class QuotaForegroundService : Service() {
         super.onCreate()
         store = SecureAccountStore.getInstance(this)
         repository = QuotaRepository.getInstance(this)
+        QuotaAlertManager.installRepositoryPostRefreshHook(this)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         ensureSilentChannel()

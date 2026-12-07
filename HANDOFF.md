@@ -2,27 +2,25 @@
 
 ## Current Relay Status
 - **Last Active Agent**: Gemini 4 Carbon
-- **Current Task**: `T5.4` (READY TO START — Final Micro-Task!)
-- **Last Completed Task**: `T5.3` — Implemented Jetpack Glance home screen widgets (`CompactQuotaWidget.kt` `2x1` and `DetailedQuotaWidget.kt` `4x2`, `WidgetActions.kt`, XML `appwidget-provider` definitions, and manifest receivers) supporting multi-account gauges, `MM/DD(요일) HH:mm` ↔ countdown toggle, and manual Refresh button.
-- **Working Tree State**: Clean (committed in `T5.3`)
+- **Current Task**: `ALL COMPLETE` (Phase 0 ~ Phase 5, `T0.1` ~ `T5.4` 100% Completed, Verified & Committed)
+- **Last Completed Task**: `T5.4` — Implemented 70% / 85% cycle-deduplicated threshold push notifications (`QuotaAlertManager.kt`), idle-safe `AlarmManager` exact Quota Reset Completed notifications (`QuotaResetReceiver.kt`), periodic/one-shot `WorkManager` sync (`QuotaSyncWorker.kt`), and verified full monorepo builds & unit test suites across Windows and Android.
+- **Working Tree State**: Clean (`git status` empty)
 
-## Recently Completed History
-- `T5.3` (Gemini 4 Carbon): Jetpack Glance `2x1` Compact & `4x2` Detailed Home Screen Widgets verified.
-- `T5.2` (Gemini 4 Carbon): Android 14+ Status Bar `%` ForegroundService & Single/Dual icon renderer (`ff656c8`).
-- `T5.1` (Gemini 4 Carbon): Android Jetpack Compose Material 3 dashboard & settings (`723b296`).
-- `T4.5` (Gemini 4 Carbon): Android Claude & Gemini quota clients + rate-limit repository (`271cf84`).
+## Completed Phases Summary
+- **Phase 0 (`T0.1`)**: Monorepo architecture, relay guides (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`), `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `shared/pricing.json`, `TASKS.md`, and `HANDOFF.md`.
+- **Phase 1 (`T1.1` ~ `T1.4`)**: Windows React 19 + TypeScript + Tailwind workspace, shared core (`resetFormatter`, `pace`, `thresholds`), Tauri v2 Rust backend, `%APPDATA%` atomic JSON persistence, and Windows Credential Manager (`OsKeyringVault`) multi-account encryption.
+- **Phase 2 (`T2.1` ~ `T2.4`)**: CLI credential auto-import (`~/.claude/.credentials.json` & `~/.gemini/oauth_creds.json`), isolated Claude WebView login, Gemini loopback OAuth 2.0 PKCE, Claude/Gemini quota HTTP pollers with `429 Retry-After` jittered backoff, incremental `byte_offset` local token parser (`WTFSSMT` 7d bars), and `$ USD` / `₩ KRW` API cost + subscription ROI engine.
+- **Phase 3 (`T3.1` ~ `T3.4`)**: Usage.day-style desktop dashboard, custom pricing/exchange-rate editor, Always-on-Top translucent floating widget (Compact Bar ↔ Expanded Card, opacity slider, `Ctrl+Shift+U` click-through lock), and 32x32 RGBA dynamic `%` System Tray icon + menu.
+- **Phase 4 (`T4.1` ~ `T4.5`)**: Android Native Kotlin 2.0 + Jetpack Compose + Jetpack Glance + AppAuth Gradle workspace, 100% parity shared core + JUnit vectors, Android Keystore `EncryptedSharedPreferences` vault, Claude secure WebView login, Gemini AppAuth Chrome Custom Tabs PKCE, and Claude/Gemini quota repository.
+- **Phase 5 (`T5.1` ~ `T5.4`)**: Jetpack Compose mobile dashboard (zero empty PC-token clutter), Android 14+ `QuotaForegroundService` status bar live `%` header (Single Peak `%` & Claude+Gemini Dual Side-by-Side modes), Jetpack Glance `2x1` Compact & `4x2` Detailed Home Widgets, and 70%/85% + Reset Completed push notifications.
 
-## Files Currently Being Edited
-- None (`T5.3` complete; ready to mark `T5.4` `[~]`).
-
-## Build & Verification Status
-- `apps/windows`: `pnpm test` (`9 passed`), `pnpm build` PASS, `cargo test` (`11 passed`).
-- `apps/android`: `.\gradlew.bat compileDebugKotlin testDebugUnitTest` PASS.
-
-## Exact Next Step & First Command for Incoming Agent
-1. Mark `T5.4` as `[~]` in `TASKS.md` and update `HANDOFF.md` (`IN_PROGRESS`).
-2. Implement 70% / 85% threshold push alerts & exact Quota Reset Completed notifications (`notification/QuotaAlertManager.kt`, `notification/QuotaSyncWorker.kt`, `notification/QuotaResetReceiver.kt`) + full end-to-end verification (`:app:assembleDebug`, `:app:testDebugUnitTest`, Windows `pnpm test` & `cargo test`).
-3. **First command to inspect state**:
-   ```powershell
-   git status; git log -n 5 --oneline
-   ```
+## Build & Verification Commands
+- **Windows (`apps/windows`)**:
+  ```powershell
+  Set-Location apps/windows; pnpm typecheck; pnpm test; pnpm build
+  Set-Location src-tauri; cargo check; cargo test
+  ```
+- **Android (`apps/android`)**:
+  ```powershell
+  Set-Location apps/android; .\gradlew.bat assembleDebug testDebugUnitTest
+  ```

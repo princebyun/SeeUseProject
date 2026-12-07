@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod models;
+pub mod providers;
 pub mod storage;
 pub mod vault;
 
@@ -10,18 +11,21 @@ use auth::{
 };
 use chrono::Utc;
 use models::{
-    AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount, ProviderType,
+    AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount,
+    ProviderType,
 };
+use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
 use serde::Deserialize;
 use std::sync::Arc;
 use storage::AppStorage;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault};
 
 pub struct AppServices {
     pub storage: Arc<AppStorage>,
     pub vault: Arc<dyn CredentialVault>,
+    pub scheduler: Arc<QuotaScheduler>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,22 +68,30 @@ fn detect_local_cli_credentials() -> Result<DetectedCliCredentials, String> {
 
 #[tauri::command]
 fn import_claude_cli_account(
+    app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
 ) -> Result<ProviderAccount, String> {
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
-    import_claude_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
-        .map_err(|e| e.to_string())
+    let acct =
+        import_claude_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
+            .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://accounts-updated", &acct);
+    Ok(acct)
 }
 
 #[tauri::command]
 fn import_gemini_cli_account(
+    app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
 ) -> Result<ProviderAccount, String> {
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
-    import_gemini_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
-        .map_err(|e| e.to_string())
+    let acct =
+        import_gemini_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
+            .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://accounts-updated", &acct);
+    Ok(acct)
 }
 
 #[tauri::command]
@@ -99,12 +111,13 @@ fn open_claude_webview_login(
 
 #[tauri::command]
 async fn start_gemini_pkce_login(
+    app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
     client_id: Option<String>,
     client_secret: Option<String>,
 ) -> Result<ProviderAccount, String> {
-    run_gemini_loopback_pkce_login(
+    let acct = run_gemini_loopback_pkce_login(
         alias,
         client_id,
         client_secret,
@@ -112,11 +125,56 @@ async fn start_gemini_pkce_login(
         Arc::clone(&services.vault),
     )
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://accounts-updated", &acct);
+    Ok(acct)
+}
+
+#[tauri::command]
+async fn refresh_all_quotas(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+) -> Result<PersistedState, String> {
+    services
+        .scheduler
+        .poll_all_due(true, services.storage.as_ref(), services.vault.as_ref())
+        .await;
+    let state = services.storage.get_state_snapshot();
+    let _ = app.emit("usagepulse://quotas-updated", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+async fn refresh_account_quota(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    account_id: String,
+) -> Result<Option<AccountQuotaSnapshot>, String> {
+    let account = services
+        .storage
+        .list_accounts()
+        .into_iter()
+        .find(|a| a.account_id == account_id)
+        .ok_or_else(|| format!("Account `{account_id}` not found"))?;
+    let snap = services
+        .scheduler
+        .poll_account(
+            account,
+            true,
+            services.storage.as_ref(),
+            services.vault.as_ref(),
+        )
+        .await;
+    let _ = app.emit(
+        "usagepulse://quotas-updated",
+        services.storage.get_state_snapshot(),
+    );
+    Ok(snap)
 }
 
 #[tauri::command]
 fn add_claude_session_account(
+    app: AppHandle,
     services: State<'_, AppServices>,
     input: AddClaudeSessionInput,
 ) -> Result<ProviderAccount, String> {
@@ -155,14 +213,17 @@ fn add_claude_session_account(
         backoff_until: None,
     };
 
-    services
+    let saved = services
         .storage
         .upsert_account(account)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://accounts-updated", &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
 fn update_account_metadata(
+    app: AppHandle,
     services: State<'_, AppServices>,
     input: UpdateAccountMetadataInput,
 ) -> Result<ProviderAccount, String> {
@@ -186,14 +247,20 @@ fn update_account_metadata(
         ..existing
     };
 
-    services
+    let saved = services
         .storage
         .upsert_account(updated)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://accounts-updated", &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
-fn delete_account(services: State<'_, AppServices>, account_id: String) -> Result<bool, String> {
+fn delete_account(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    account_id: String,
+) -> Result<bool, String> {
     if let Some(existing) = services
         .storage
         .list_accounts()
@@ -205,21 +272,29 @@ fn delete_account(services: State<'_, AppServices>, account_id: String) -> Resul
             .delete_credentials(existing.provider, &account_id)
             .map_err(|e| e.to_string())?;
     }
-    services
+    let removed = services
         .storage
         .remove_account(&account_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "usagepulse://quotas-updated",
+        services.storage.get_state_snapshot(),
+    );
+    Ok(removed)
 }
 
 #[tauri::command]
 fn save_app_settings(
+    app: AppHandle,
     services: State<'_, AppServices>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    services
+    let saved = services
         .storage
         .update_settings(settings)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://settings-updated", &saved);
+    Ok(saved)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -228,10 +303,26 @@ pub fn run() {
         AppStorage::from_default_appdata().expect("failed to initialize %APPDATA% storage"),
     );
     let vault: Arc<dyn CredentialVault> = Arc::new(OsKeyringVault::new());
+    let scheduler = Arc::new(QuotaScheduler::new());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(AppServices { storage, vault })
+        .manage(AppServices {
+            storage: Arc::clone(&storage),
+            vault: Arc::clone(&vault),
+            scheduler: Arc::clone(&scheduler),
+        })
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let svc = app.state::<AppServices>();
+            spawn_background_polling_loop(
+                handle,
+                Arc::clone(&svc.scheduler),
+                Arc::clone(&svc.storage),
+                Arc::clone(&svc.vault),
+            );
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_persisted_state,
             list_accounts,
@@ -240,6 +331,8 @@ pub fn run() {
             import_gemini_cli_account,
             open_claude_webview_login,
             start_gemini_pkce_login,
+            refresh_all_quotas,
+            refresh_account_quota,
             add_claude_session_account,
             update_account_metadata,
             delete_account,

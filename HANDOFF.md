@@ -2,27 +2,28 @@
 
 ## Current Relay Status
 - **Last Active Agent**: Gemini 4 Carbon
-- **Current Task**: `T1.4` (READY TO START)
-- **Last Completed Task**: `T1.3` — Scaffolded Tauri v2 Rust backend (`Cargo.toml`, `.cargo/config.toml` MSRV 1.91 fallback, `tauri.conf.json` dashboard + translucent floating widget windows, capabilities, icons, `models.rs`, atomic `%APPDATA%` `storage.rs`) and verified `cargo check` & `cargo test`.
-- **Working Tree State**: Clean (committed in `T1.3`)
+- **Current Task**: `T2.1` (READY TO START — Phase 1 100% Complete!)
+- **Last Completed Task**: `T1.4` — Implemented Windows Credential Manager vault (`vault.rs`), secret-redacting `AccountCredentials`, multi-account isolation (`Personal`, `Work`), and account CRUD Tauri IPC commands (`list_accounts`, `add_claude_session_account`, `update_account_metadata`, `delete_account`) + 3/3 Rust unit tests passing.
+- **Working Tree State**: Clean (committed in `T1.4`)
 
 ## Recently Completed History
-- `T1.3` (Gemini 4 Carbon): Tauri v2 Rust backend, domain models, and `%APPDATA%` atomic JSON persistence verified.
+- `T1.4` (Gemini 4 Carbon): Windows Credential Manager secure vault & multi-account CRUD verified.
+- `T1.3` (Gemini 4 Carbon): Tauri v2 Rust backend, domain models, and `%APPDATA%` storage (`26d400e`).
 - `T1.2` (Gemini 4 Carbon): Windows TypeScript shared core + Vitest unit tests (`c2f8ce6`).
 - `T1.1` (Gemini 4 Carbon): Windows Vite + React 19 + TypeScript + Tailwind workspace (`e95b65f`).
 - `T0.1` (Gemini 4 Carbon): Phase 0 shared specs, pricing catalog, and relay infrastructure (`1681210`).
 
 ## Files Currently Being Edited
-- None (`T1.3` complete; ready to mark `T1.4` `[~]`).
+- None (`T1.4` complete; ready to mark `T2.1` `[~]`).
 
 ## Build & Verification Status
 - `apps/windows`: `pnpm typecheck` PASS, `pnpm test` PASS (`7 passed`).
-- `apps/windows/src-tauri`: `cargo check` PASS, `cargo test` PASS (`1 passed` in `storage::tests`).
+- `apps/windows/src-tauri`: `cargo check` PASS, `cargo test` PASS (`3 passed`, including live Win32 Credential Manager roundtrip).
 
 ## Exact Next Step & First Command for Incoming Agent
-1. Mark `T1.4` as `[~]` in `TASKS.md` and update `HANDOFF.md` (`IN_PROGRESS`).
-2. Implement `apps/windows/src-tauri/src/vault.rs` (Windows Credential Manager per-`ProviderAccount` secret storage + trait abstraction for testing) and account CRUD Tauri IPC commands (`list_accounts`, `create_manual_account`, `update_account_metadata`, `delete_account`) + Rust unit tests.
+1. Mark `T2.1` as `[~]` in `TASKS.md` and update `HANDOFF.md` (`IN_PROGRESS`).
+2. Implement `apps/windows/src-tauri/src/auth.rs`: auto-discovery/import of `~/.claude/.credentials.json` & `~/.gemini/oauth_creds.json`, embedded WebView `claude.ai` login window helper, and loopback OAuth 2.0 PKCE flow for manual multi-account Gemini login + Rust unit tests.
 3. **First command to inspect state**:
    ```powershell
-   git status; git log -n 3 --oneline
+   git status; git log -n 5 --oneline
    ```

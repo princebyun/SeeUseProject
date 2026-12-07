@@ -1,7 +1,7 @@
 # Phase 7 작업계획서: 배포용 Gemini 사용량 소스 정리
 
 > 작성 2026-12-07 · 작성 Claude Opus 5.5 · 상태: **사용자 검토 대기** (승인 후 `T7.1`부터 진행)
-> 작업 목록: [TASKS.md](../TASKS.md) Phase 7 · 진행 상태: [HANDOFF.md](../HANDOFF.md)
+> 작업 목록: [TASKS.md](../TASKS.md) Phase 7 · 진행 상태: [HANDOFF.md](../HANDOFF.md) · 에이전트용 인수인계서(영문): [PHASE7_HANDOFF.md](PHASE7_HANDOFF.md)
 
 ## 1. 배경
 - Phase 6에서 Gemini 로그인을 고치면서 Gemini CLI의 공개 OAuth 클라이언트 값(클라이언트 ID, `client_secret`)을 소스에 넣었습니다. 본인 사용에는 문제없지만 배포에는 맞지 않습니다.

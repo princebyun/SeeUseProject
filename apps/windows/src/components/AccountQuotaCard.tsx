@@ -108,12 +108,14 @@ export function AccountQuotaCard({
         </div>
       </div>
 
-      {/* Auth expired or rate-limit backoff banner */}
+      {/* Auth expired or legacy unsupported banner */}
       {account.authStatus === "auth_expired" && (
         <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
           <ShieldAlert className="h-4 w-4 shrink-0" />
           <span>
-            인증 세션이 만료되었습니다. 계정 설정에서 다시 로그인해 주세요.
+            {account.authMethod === "oauth_pkce"
+              ? "더 이상 지원하지 않는 연결 방식입니다. 계정 관리에서 삭제한 뒤 Antigravity 또는 Gemini CLI로 연결해 주세요."
+              : "인증 세션이 만료되었습니다. 계정 설정에서 다시 로그인해 주세요."}
           </span>
         </div>
       )}

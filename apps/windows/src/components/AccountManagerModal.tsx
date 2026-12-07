@@ -3,7 +3,6 @@ import {
   Download,
   Globe,
   KeyRound,
-  Plus,
   Trash2,
   X,
 } from "lucide-react";
@@ -15,7 +14,6 @@ import {
   importClaudeCliAccount,
   importGeminiCliAccount,
   openClaudeWebviewLogin,
-  startGeminiPkceLogin,
   updateAccountMetadata,
   type AntigravityDetection,
   type DetectedCliCredentials,
@@ -188,13 +186,15 @@ export function AccountManagerModal({
                     onClick={() =>
                       runAction(async () => {
                         await importGeminiCliAccount("Gemini CLI");
-                        setStatusMessage("~/.gemini/oauth_creds.json 계정을 가져왔습니다.");
+                        setStatusMessage(
+                          "~/.gemini/oauth_creds.json 읽기 전용 연결이 완료되었습니다.",
+                        );
                       })
                     }
                     className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/15 px-3 py-2 text-xs font-medium text-sky-200 hover:bg-sky-500/25"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Gemini CLI 계정 가져오기</span>
+                    <span>Gemini CLI 읽기 전용 연결</span>
                   </button>
                 )}
               </div>
@@ -256,21 +256,6 @@ export function AccountManagerModal({
                 <Globe className="h-3.5 w-3.5" />
                 <span>Claude 내장 WebView 로그인</span>
               </button>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  runAction(async () => {
-                    await startGeminiPkceLogin(alias);
-                    setStatusMessage("Google OAuth 2.0 PKCE 계정 연결이 완료되었습니다.");
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Gemini 브라우저 OAuth PKCE 로그인</span>
-              </button>
             </div>
 
             {/* Direct Claude sessionKey input */}
@@ -323,6 +308,11 @@ export function AccountManagerModal({
                         <span className="font-semibold text-white">
                           {acct.alias}
                         </span>
+                        {acct.authMethod === "oauth_pkce" && (
+                          <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
+                            지원 종료 — 삭제 권장
+                          </span>
+                        )}
                         <span className="text-slate-500">
                           (${acct.monthlySubscriptionUsd}/mo)
                         </span>

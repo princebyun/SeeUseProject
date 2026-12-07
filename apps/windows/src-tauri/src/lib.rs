@@ -10,8 +10,7 @@ pub mod widget;
 
 use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
-    launch_claude_webview_login, resolve_user_home_dir, run_gemini_loopback_pkce_login,
-    DetectedCliCredentials,
+    launch_claude_webview_login, resolve_user_home_dir, DetectedCliCredentials,
 };
 use chrono::{Local, Utc};
 use models::{
@@ -215,8 +214,7 @@ fn import_gemini_cli_account(
 ) -> Result<ProviderAccount, String> {
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     let acct =
-        import_gemini_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
-            .map_err(|e| e.to_string())?;
+        import_gemini_cli_from_home(&home, &alias, &services.storage).map_err(|e| e.to_string())?;
     let _ = app.emit("usagepulse://accounts-updated", &acct);
     Ok(acct)
 }
@@ -234,27 +232,6 @@ fn open_claude_webview_login(
         Arc::clone(&services.vault),
     )
     .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn start_gemini_pkce_login(
-    app: AppHandle,
-    services: State<'_, AppServices>,
-    alias: String,
-    client_id: Option<String>,
-    client_secret: Option<String>,
-) -> Result<ProviderAccount, String> {
-    let acct = run_gemini_loopback_pkce_login(
-        alias,
-        client_id,
-        client_secret,
-        Arc::clone(&services.storage),
-        Arc::clone(&services.vault),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    let _ = app.emit("usagepulse://accounts-updated", &acct);
-    Ok(acct)
 }
 
 #[tauri::command]
@@ -504,7 +481,6 @@ pub fn run() {
             import_claude_cli_account,
             import_gemini_cli_account,
             open_claude_webview_login,
-            start_gemini_pkce_login,
             refresh_all_quotas,
             refresh_account_quota,
             add_claude_session_account,

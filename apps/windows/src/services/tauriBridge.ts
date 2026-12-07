@@ -23,7 +23,6 @@ export interface DetectedCliCredentials {
   claudeSubscriptionType?: string | null;
   claudeRateLimitTier?: string | null;
   geminiCliFound: boolean;
-  geminiHasRefreshToken: boolean;
 }
 
 export interface AntigravityDetection {
@@ -152,7 +151,6 @@ export async function detectCliCredentials(): Promise<DetectedCliCredentials> {
     return {
       claudeCliFound: false,
       geminiCliFound: false,
-      geminiHasRefreshToken: false,
     };
   }
   return invoke<DetectedCliCredentials>("detect_local_cli_credentials");
@@ -191,18 +189,6 @@ export async function importGeminiCliAccount(
 
 export async function openClaudeWebviewLogin(alias: string): Promise<void> {
   return invoke<void>("open_claude_webview_login", { alias });
-}
-
-export async function startGeminiPkceLogin(
-  alias: string,
-  clientId?: string,
-  clientSecret?: string,
-): Promise<ProviderAccount> {
-  return invoke<ProviderAccount>("start_gemini_pkce_login", {
-    alias,
-    clientId: clientId || null,
-    clientSecret: clientSecret || null,
-  });
 }
 
 export async function addClaudeSessionAccount(

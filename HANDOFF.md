@@ -2,19 +2,19 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: `T7.5` (READY) — Phase 7 approved by user on `2026-12-08` with defaults `D1`–`D4`.
+- **Current Task**: `T7.6` (READY) — Phase 7 approved by user on `2026-12-08` with defaults `D1`–`D4`.
 - **Phase 7 Briefing**: before any Phase 7 work, read `docs/PHASE7_HANDOFF.md` (English, self-contained: rules, workstation gotchas, verified Antigravity API facts, per-task code pointers, verification commands). Rationale and design: `docs/PHASE7_PLAN.md` (Korean).
 - **Files Being Edited**: none
-- **Last Completed Task**: `T7.4` — Integrated `antigravity_local` across Windows backend & frontend: added `AuthMethod::AntigravityLocal` (`models.rs`, `types/models.ts`), `detect_antigravity` & `connect_antigravity_account` IPC commands (`lib.rs`, `tauriBridge.ts`, `useUsagePulseState.ts`), scheduler branch before vault lookup keeping `Active` + stale notice without backoff (`providers/scheduler.rs`), TS core parity (`windowKind: "unknown"` / nullable `cycleDurationSeconds` omitting Pace Marker), and Antigravity connect button + stale notice banners in `AccountManagerModal`, `AccountQuotaCard`, and `FloatingWidgetView`. Verified `pnpm typecheck` & `pnpm test` (11/11 passed), `cargo check --offline` & `cargo test --offline` (28 passed, 0 failed, 1 ignored).
+- **Last Completed Task**: `T7.5` — Removed Windows browser Google OAuth PKCE login (`run_gemini_loopback_pkce_login`, `start_gemini_pkce_login` IPC/UI button), all embedded Gemini CLI client ID/secret constants, env overrides, and OAuth token refresh logic (`refresh_google_access_token`); converted Gemini CLI (`cli_oauth`) to strictly read-only per-poll reads of `~/.gemini/oauth_creds.json` (no vault copy, purges legacy vault copy on first poll, shows stale `"Gemini CLI를 실행하면 갱신됩니다"` on expired/missing/401 while keeping `Active`); kept `AccountCredentials::GeminiOauth` decodable and marked legacy Windows `oauth_pkce` accounts `AuthExpired` with unsupported notice (D4). Verified `pnpm typecheck` & `pnpm test` (11/11), `cargo check --offline` & `cargo test --offline` (25 passed, 0 failed, 1 ignored), and `git grep -n -E "GOCSPX-|apps\.googleusercontent\.com|USAGEPULSE_GOOGLE_|start_gemini_pkce_login" -- apps shared` (0 matches).
 - **T7.3 Antigravity Live Observations (2026-12-08, `lsVersion` 2.38.0)**:
   - **`httpPort` (plain HTTP)**: **Confirmed HTTP 200** for `GetUserStatus`; `antigravity.rs` now prefers `http://127.0.0.1:<httpPort>` without TLS bypass and uses `httpsPort` only as fallback.
   - **`groupedModels`**: Maps model families (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) to UI thinking levels (`Low`/`Medium`/`High`/`Extra High`), NOT quota pools. Pool grouping therefore groups `clientModelConfigs` by identical `(resetTime, remainingFraction)` and emits only pools containing a `Gemini` model.
   - **Quota cycle**: At `2026-12-07T23:28:09Z`, active Gemini pool (`9.3%` used) had `resetTime = 2026-12-08T03:52:33Z` (`4h 24m` remaining) and unused Claude pool (`0%` used) had `resetTime = 2026-12-08T04:25:32Z` (`4h 57m` remaining), consistent with a ~5h rolling window starting on first use; because the schema does not declare a cycle length field, `antigravity.rs` keeps `WindowKind::Unknown` / `cycleDurationSeconds: None` (Pace marker omitted) conservatively.
-- **Earlier**: `T7.3` (`d87c54c`) Antigravity provider; `T7.2` (`8314940`) Android Claude-only; `T7.1` (`f859c9a`) Phase 7 specs/architecture docs; `T6.3` (`a2c0611`), `T6.2` (`e59dbf6`), `T6.1` (`e23485e`).
-- **Working Tree State**: clean after `T7.4` commit & push.
+- **Earlier**: `T7.4` (`12bcdd9`) Windows Antigravity integration; `T7.3` (`d87c54c`) Antigravity provider; `T7.2` (`8314940`) Android Claude-only; `T7.1` (`f859c9a`) Phase 7 specs/architecture docs.
+- **Working Tree State**: clean after `T7.5` commit & push.
 - **Releases**: `releases/` v0.1.0 binaries were rebuilt on 2026-12-07 with the Phase 6 fixes (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
-- **Next Command**: `git grep -n -E "GOCSPX-|apps\.googleusercontent\.com" -- apps shared` (after `T7.5` pre-flight `[ ]` → `[~]` in `TASKS.md`).
+- **Next Command**: `Set-Location apps/windows; pnpm tauri build --bundles nsis` (after `T7.6` pre-flight `[ ]` → `[~]` in `TASKS.md`, `README.md` update, and version bump to `0.2.0`).
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

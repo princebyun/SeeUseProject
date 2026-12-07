@@ -1,15 +1,28 @@
-use crate::auth::{
-    describe_google_oauth_failure, google_refresh_form, resolve_google_client_secret,
-    DEFAULT_GOOGLE_CLIENT_ID, GOOGLE_TOKEN_ENDPOINT,
-};
 use crate::models::{AccountQuotaSnapshot, ProviderAccount, ProviderType, QuotaWindow, WindowKind};
 use crate::net_diag::describe_reqwest_error;
 use crate::providers::{clamp_pct, parse_retry_after_header, ProviderFetchError};
-use crate::vault::{AccountCredentials, CredentialVault};
+use crate::vault::CredentialVault;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+pub const GEMINI_CLI_REFRESH_HINT: &str = "Gemini CLI를 실행하면 갱신됩니다";
+pub const LEGACY_OAUTH_PKCE_HINT: &str =
+    "더 이상 지원하지 않는 연결 방식입니다. 계정을 삭제해 주세요.";
+
+const LOAD_CODE_ASSIST_URL: &str =
+    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
+const RETRIEVE_USER_QUOTA_URL: &str =
+    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
+
+#[derive(Debug, Deserialize)]
+struct GeminiCliOauthFile {
+    access_token: Option<String>,
+    expiry_date: Option<i64>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,12 +53,7 @@ struct GeminiTierInfo {
     name: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct GoogleRefreshResponse {
-    access_token: String,
-    expires_in: Option<i64>,
-}
-
+#[derive(Debug)]
 pub struct GeminiFetchOutcome {
     pub snapshot: AccountQuotaSnapshot,
     pub discovered_plan_label: Option<String>,
@@ -88,7 +96,11 @@ fn classify_gemini_tier(model_id: &str) -> (String, String, String) {
         };
         (lower.clone(), label.to_string(), "Flash".to_string())
     } else {
-        (model_id.to_string(), model_id.to_string(), model_id.to_string())
+        (
+            model_id.to_string(),
+            model_id.to_string(),
+            model_id.to_string(),
+        )
     }
 }
 
@@ -179,134 +191,92 @@ pub fn parse_gemini_quota_response(
     })
 }
 
-/// Refreshes a Google access token. CLI-imported accounts carry no client fields, so they
-/// fall back to the default Gemini CLI client and its public secret.
-async fn refresh_google_access_token(
-    http: &reqwest::Client,
-    token_endpoint: &str,
-    refresh_token: &str,
-    client_id: Option<&str>,
-    client_secret: Option<&str>,
-) -> Result<(String, Option<i64>), ProviderFetchError> {
-    let cid = client_id.unwrap_or(DEFAULT_GOOGLE_CLIENT_ID);
-    let secret = resolve_google_client_secret(cid, client_secret);
-    let form = google_refresh_form(cid, secret.as_deref(), refresh_token);
+/// Reads `%USERPROFILE%\.gemini\oauth_creds.json` strictly read-only.
+/// Returns `SourceNotRunning(GEMINI_CLI_REFRESH_HINT)` when missing, unreadable, empty, or expired.
+fn read_valid_gemini_cli_access_token(
+    home_dir: &Path,
+    now_ms: i64,
+) -> Result<String, ProviderFetchError> {
+    let path = home_dir.join(".gemini").join("oauth_creds.json");
+    let raw = fs::read_to_string(&path)
+        .map_err(|_| ProviderFetchError::SourceNotRunning(GEMINI_CLI_REFRESH_HINT.to_string()))?;
+    let parsed: GeminiCliOauthFile = serde_json::from_str(&raw)
+        .map_err(|_| ProviderFetchError::SourceNotRunning(GEMINI_CLI_REFRESH_HINT.to_string()))?;
 
-    let resp = http
-        .post(token_endpoint)
-        .form(&form)
-        .send()
-        .await
-        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
+    let token = parsed
+        .access_token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| ProviderFetchError::SourceNotRunning(GEMINI_CLI_REFRESH_HINT.to_string()))?;
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(ProviderFetchError::AuthExpired(format!(
-            "Google token refresh failed: {}",
-            describe_google_oauth_failure(status, &body)
-        )));
-    }
-
-    let parsed: GoogleRefreshResponse = resp
-        .json()
-        .await
-        .map_err(|e| ProviderFetchError::Parse(describe_reqwest_error(&e)))?;
-    let expiry_ms = parsed
-        .expires_in
-        .map(|sec| Utc::now().timestamp_millis() + sec * 1000);
-    Ok((parsed.access_token, expiry_ms))
-}
-
-pub async fn fetch_gemini_quota(
-    http: &reqwest::Client,
-    account: &ProviderAccount,
-    creds: &AccountCredentials,
-    vault: &dyn CredentialVault,
-) -> Result<GeminiFetchOutcome, ProviderFetchError> {
-    let AccountCredentials::GeminiOauth {
-        mut access_token,
-        refresh_token,
-        mut expiry_date_ms,
-        client_id,
-        client_secret,
-        mut companion_project,
-    } = creds.clone()
-    else {
-        return Err(ProviderFetchError::AuthExpired(
-            "mismatched credential kind for Gemini account".to_string(),
-        ));
-    };
-
-    let now_ms = Utc::now().timestamp_millis();
-    let needs_proactive_refresh = access_token.trim().is_empty()
-        || expiry_date_ms
-            .map(|exp| now_ms >= exp - 60_000)
-            .unwrap_or(false);
-
-    if needs_proactive_refresh {
-        if let Some(rt) = refresh_token.as_deref() {
-            let (new_token, new_exp) = refresh_google_access_token(
-                http,
-                GOOGLE_TOKEN_ENDPOINT,
-                rt,
-                client_id.as_deref(),
-                client_secret.as_deref(),
-            )
-            .await?;
-            access_token = new_token;
-            expiry_date_ms = new_exp;
-            let _ = vault.put_credentials(
-                ProviderType::Gemini,
-                &account.account_id,
-                &AccountCredentials::GeminiOauth {
-                    access_token: access_token.clone(),
-                    refresh_token: refresh_token.clone(),
-                    expiry_date_ms,
-                    client_id: client_id.clone(),
-                    client_secret: client_secret.clone(),
-                    companion_project: companion_project.clone(),
-                },
-            );
+    if let Some(expiry_ms) = parsed.expiry_date {
+        if now_ms >= expiry_ms {
+            return Err(ProviderFetchError::SourceNotRunning(
+                GEMINI_CLI_REFRESH_HINT.to_string(),
+            ));
         }
     }
 
-    let mut discovered_plan_label = None;
-    if companion_project.is_none() {
-        if let Ok(assist_resp) = http
-            .post("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
-            .bearer_auth(&access_token)
-            .json(&json!({
-                "metadata": {
-                    "ideType": "IDE_UNSPECIFIED",
-                    "platform": "PLATFORM_UNSPECIFIED",
-                    "pluginType": "GEMINI"
-                }
-            }))
-            .send()
-            .await
-        {
-            if assist_resp.status().is_success() {
-                if let Ok(assist) = assist_resp.json::<LoadCodeAssistResponse>().await {
-                    if let Some(proj) = assist.cloudaicompanion_project {
-                        if !proj.trim().is_empty() {
-                            companion_project = Some(proj);
-                        }
+    Ok(token)
+}
+
+/// Polls Gemini quota by re-reading `%USERPROFILE%\.gemini\oauth_creds.json` directly on every poll.
+/// Never copies tokens into the vault and never refreshes OAuth tokens. Any legacy vault copy from
+/// earlier versions is removed on first poll.
+pub async fn fetch_gemini_cli_quota_from_home(
+    http: &reqwest::Client,
+    account: &ProviderAccount,
+    home_dir: &Path,
+    vault: &dyn CredentialVault,
+) -> Result<GeminiFetchOutcome, ProviderFetchError> {
+    fetch_gemini_cli_quota_with_endpoints(
+        http,
+        account,
+        home_dir,
+        vault,
+        LOAD_CODE_ASSIST_URL,
+        RETRIEVE_USER_QUOTA_URL,
+    )
+    .await
+}
+
+async fn fetch_gemini_cli_quota_with_endpoints(
+    http: &reqwest::Client,
+    account: &ProviderAccount,
+    home_dir: &Path,
+    vault: &dyn CredentialVault,
+    load_code_assist_url: &str,
+    retrieve_user_quota_url: &str,
+) -> Result<GeminiFetchOutcome, ProviderFetchError> {
+    // Migrate upgraded CLI accounts: remove any legacy copied token from Windows Credential Manager.
+    let _ = vault.delete_credentials(ProviderType::Gemini, &account.account_id);
+
+    let now_ms = Utc::now().timestamp_millis();
+    let access_token = read_valid_gemini_cli_access_token(home_dir, now_ms)?;
+
+    let mut companion_project: Option<String> = None;
+    let mut discovered_plan_label: Option<String> = None;
+    if let Ok(assist_resp) = http
+        .post(load_code_assist_url)
+        .bearer_auth(&access_token)
+        .json(&json!({
+            "metadata": {
+                "ideType": "IDE_UNSPECIFIED",
+                "platform": "PLATFORM_UNSPECIFIED",
+                "pluginType": "GEMINI"
+            }
+        }))
+        .send()
+        .await
+    {
+        if assist_resp.status().is_success() {
+            if let Ok(assist) = assist_resp.json::<LoadCodeAssistResponse>().await {
+                if let Some(proj) = assist.cloudaicompanion_project {
+                    if !proj.trim().is_empty() {
+                        companion_project = Some(proj);
                     }
-                    discovered_plan_label = assist.current_tier.and_then(|t| t.name);
-                    let _ = vault.put_credentials(
-                        ProviderType::Gemini,
-                        &account.account_id,
-                        &AccountCredentials::GeminiOauth {
-                            access_token: access_token.clone(),
-                            refresh_token: refresh_token.clone(),
-                            expiry_date_ms,
-                            client_id: client_id.clone(),
-                            client_secret: client_secret.clone(),
-                            companion_project: companion_project.clone(),
-                        },
-                    );
                 }
+                discovered_plan_label = assist.current_tier.and_then(|t| t.name);
             }
         }
     }
@@ -316,47 +286,13 @@ pub async fn fetch_gemini_quota(
         None => json!({}),
     };
 
-    let mut resp = http
-        .post("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota")
+    let resp = http
+        .post(retrieve_user_quota_url)
         .bearer_auth(&access_token)
         .json(&body)
         .send()
         .await
         .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-
-    // Reactive 1x refresh on HTTP 401/403 if refresh_token exists
-    if (resp.status().as_u16() == 401 || resp.status().as_u16() == 403) && refresh_token.is_some() {
-        let rt = refresh_token.as_deref().unwrap();
-        let (new_token, new_exp) = refresh_google_access_token(
-            http,
-            GOOGLE_TOKEN_ENDPOINT,
-            rt,
-            client_id.as_deref(),
-            client_secret.as_deref(),
-        )
-        .await?;
-        access_token = new_token;
-        expiry_date_ms = new_exp;
-        let _ = vault.put_credentials(
-            ProviderType::Gemini,
-            &account.account_id,
-            &AccountCredentials::GeminiOauth {
-                access_token: access_token.clone(),
-                refresh_token: refresh_token.clone(),
-                expiry_date_ms,
-                client_id: client_id.clone(),
-                client_secret: client_secret.clone(),
-                companion_project: companion_project.clone(),
-            },
-        );
-        resp = http
-            .post("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota")
-            .bearer_auth(&access_token)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-    }
 
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
@@ -366,7 +302,10 @@ pub async fn fetch_gemini_quota(
             });
         }
         if code == 401 || code == 403 {
-            return Err(ProviderFetchError::AuthExpired(format!("HTTP {code}")));
+            // Read-only CLI source: ask user to run Gemini CLI to renew token, never mark AuthExpired.
+            return Err(ProviderFetchError::SourceNotRunning(
+                GEMINI_CLI_REFRESH_HINT.to_string(),
+            ));
         }
         if code >= 500 {
             return Err(ProviderFetchError::ServerError(code));
@@ -391,9 +330,29 @@ pub async fn fetch_gemini_quota(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::DEFAULT_GOOGLE_CLIENT_SECRET;
+    use crate::models::{AuthMethod, AuthStatus};
+    use crate::vault::{AccountCredentials, InMemoryVault, VaultError};
+    use tempfile::tempdir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    fn sample_cli_account() -> ProviderAccount {
+        ProviderAccount {
+            account_id: "acct-g-cli".to_string(),
+            provider: ProviderType::Gemini,
+            alias: "Gemini CLI".to_string(),
+            email_or_identifier: Some("~/.gemini/oauth_creds.json".to_string()),
+            organization_id: None,
+            auth_method: AuthMethod::CliOauth,
+            plan_label: Some("Google AI Pro".to_string()),
+            monthly_subscription_usd: 19.99,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: "2026-12-07T00:00:00Z".to_string(),
+            last_success_at: None,
+            backoff_until: None,
+        }
+    }
 
     #[test]
     fn handles_proto3_omitted_zero_remaining_fraction_and_tiers() {
@@ -425,7 +384,6 @@ mod tests {
         let snap = parse_gemini_quota_response("acct-g1", raw, now, "2026-12-07T03:00:00Z").unwrap();
 
         assert_eq!(snap.windows.len(), 3);
-        // First bucket omitted remainingFraction with active resetTime -> 100% used!
         assert_eq!(snap.windows[0].label, "Gemini 4 Carbon");
         assert_eq!(snap.windows[0].used_percent, 100.0);
         assert_eq!(snap.windows[0].remaining_percent, 0.0);
@@ -435,7 +393,6 @@ mod tests {
         assert!((snap.windows[1].used_percent - 25.0).abs() < 1e-6);
     }
 
-    /// True once `raw` holds the request head plus the body announced by `Content-Length`.
     fn request_complete(raw: &[u8]) -> bool {
         let Some(head_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
             return false;
@@ -449,13 +406,12 @@ mod tests {
         raw.len() >= head_end + 4 + content_length
     }
 
-    /// Fake token endpoint on a loopback port: answers one request and returns its raw text.
-    async fn serve_token_endpoint_once(
+    async fn serve_once(
         status_line: &'static str,
         body: &'static str,
     ) -> (String, tokio::task::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let url = format!("http://{}/rpc", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut raw = Vec::new();
@@ -482,50 +438,99 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refresh_sends_default_client_secret_for_cli_imported_accounts() {
-        let (url, server) = serve_token_endpoint_once(
+    async fn cli_poll_reads_file_directly_and_deletes_legacy_vault_copy() {
+        let fake_home = tempdir().unwrap();
+        let gemini_dir = fake_home.path().join(".gemini");
+        fs::create_dir_all(&gemini_dir).unwrap();
+        let future_expiry = Utc::now().timestamp_millis() + 3_600_000;
+        fs::write(
+            gemini_dir.join("oauth_creds.json"),
+            format!(
+                r#"{{"access_token":"file-token-123","expiry_date":{future_expiry}}}"#
+            ),
+        )
+        .unwrap();
+
+        let acct = sample_cli_account();
+        let vault = InMemoryVault::new();
+        // Seed a legacy copied token in the vault; first poll must remove it and use the file instead.
+        vault
+            .put_credentials(
+                ProviderType::Gemini,
+                &acct.account_id,
+                &AccountCredentials::GeminiOauth {
+                    access_token: "stale-vault-token".to_string(),
+                    refresh_token: Some("stale-refresh".to_string()),
+                    expiry_date_ms: Some(1_000),
+                    client_id: None,
+                    client_secret: None,
+                    companion_project: None,
+                },
+            )
+            .unwrap();
+
+        let (assist_url, assist_srv) = serve_once(
             "HTTP/1.1 200 OK",
-            r#"{"access_token":"fresh-access","expires_in":3599}"#,
+            r#"{"cloudaicompanionProject":"proj-xyz","currentTier":{"name":"Google AI Pro"}}"#,
+        )
+        .await;
+        let (quota_url, quota_srv) = serve_once(
+            "HTTP/1.1 200 OK",
+            r#"{"buckets":[{"modelId":"gemini-3.1-pro","remainingFraction":0.8,"resetTime":"2026-12-08T00:00:00Z"}]}"#,
         )
         .await;
 
-        // CLI-imported accounts carry neither client_id nor client_secret.
-        let (token, expiry) =
-            refresh_google_access_token(&reqwest::Client::new(), &url, "dummy-refresh", None, None)
-                .await
-                .unwrap();
+        let outcome = fetch_gemini_cli_quota_with_endpoints(
+            &reqwest::Client::new(),
+            &acct,
+            fake_home.path(),
+            &vault,
+            &assist_url,
+            &quota_url,
+        )
+        .await
+        .unwrap();
 
-        let request = server.await.unwrap();
-        let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
-        assert!(body.contains(&format!("client_id={DEFAULT_GOOGLE_CLIENT_ID}")), "{body}");
-        assert!(body.contains(&format!("client_secret={DEFAULT_GOOGLE_CLIENT_SECRET}")), "{body}");
-        assert!(body.contains("grant_type=refresh_token"), "{body}");
-        assert!(body.contains("refresh_token=dummy-refresh"), "{body}");
-        assert_eq!(token, "fresh-access");
-        assert!(expiry.is_some());
+        let assist_req = assist_srv.await.unwrap();
+        let quota_req = quota_srv.await.unwrap();
+        assert!(assist_req.contains("Authorization: Bearer file-token-123") || assist_req.contains("authorization: Bearer file-token-123"));
+        assert!(quota_req.contains("Authorization: Bearer file-token-123") || quota_req.contains("authorization: Bearer file-token-123"));
+        assert!(quota_req.contains("proj-xyz"));
+        assert_eq!(outcome.discovered_plan_label.as_deref(), Some("Google AI Pro"));
+        assert_eq!(outcome.snapshot.windows.len(), 1);
+
+        // Legacy vault copy has been purged and NOT re-written.
+        assert!(matches!(
+            vault.get_credentials(ProviderType::Gemini, &acct.account_id),
+            Err(VaultError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
-    async fn refresh_failure_surfaces_google_error_description() {
-        let (url, server) = serve_token_endpoint_once(
-            "HTTP/1.1 400 Bad Request",
-            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
+    async fn expired_cli_token_returns_source_not_running_hint_without_refresh() {
+        let fake_home = tempdir().unwrap();
+        let gemini_dir = fake_home.path().join(".gemini");
+        fs::create_dir_all(&gemini_dir).unwrap();
+        let past_expiry = Utc::now().timestamp_millis() - 10_000;
+        fs::write(
+            gemini_dir.join("oauth_creds.json"),
+            format!(
+                r#"{{"access_token":"expired-token","expiry_date":{past_expiry}}}"#
+            ),
         )
-        .await;
+        .unwrap();
 
-        let err =
-            refresh_google_access_token(&reqwest::Client::new(), &url, "revoked-refresh", None, None)
-                .await
-                .unwrap_err();
-        server.await.unwrap();
+        let acct = sample_cli_account();
+        let vault = InMemoryVault::new();
+        let err = fetch_gemini_cli_quota_from_home(&reqwest::Client::new(), &acct, fake_home.path(), &vault)
+            .await
+            .unwrap_err();
 
         match err {
-            ProviderFetchError::AuthExpired(message) => assert_eq!(
-                message,
-                "Google token refresh failed: HTTP 400 Bad Request: \
-                 invalid_grant (Token has been expired or revoked.)"
-            ),
-            other => panic!("expected AuthExpired, got {other:?}"),
+            ProviderFetchError::SourceNotRunning(msg) => {
+                assert_eq!(msg, GEMINI_CLI_REFRESH_HINT);
+            }
+            other => panic!("expected SourceNotRunning, got {other:?}"),
         }
     }
 }

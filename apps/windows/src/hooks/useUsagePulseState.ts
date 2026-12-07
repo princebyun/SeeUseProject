@@ -45,7 +45,6 @@ export function useUsagePulseState() {
   const [detectedCli, setDetectedCli] = useState<DetectedCliCredentials>({
     claudeCliFound: false,
     geminiCliFound: false,
-    geminiHasRefreshToken: false,
   });
   const [antigravityDetection, setAntigravityDetection] =
     useState<AntigravityDetection>({
@@ -64,7 +63,6 @@ export function useUsagePulseState() {
       detectCliCredentials().catch(() => ({
         claudeCliFound: false,
         geminiCliFound: false,
-        geminiHasRefreshToken: false,
       })),
       detectAntigravity().catch(() => ({
         installed: false,

@@ -18,9 +18,19 @@ use tokio::net::TcpListener;
 use url::Url;
 use uuid::Uuid;
 
-// Public desktop OAuth client defaults (can be overridden by user or env var)
+// Public desktop OAuth client defaults (can be overridden by user or env var): the
+// Gemini CLI's installed-app ("Desktop") client from google-gemini/gemini-cli
+// `packages/core/src/code_assist/oauth2.ts`.
 pub const DEFAULT_GOOGLE_CLIENT_ID: &str =
     "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
+
+/// Public client secret paired with [`DEFAULT_GOOGLE_CLIENT_ID`]. Google rejects token
+/// requests from Desktop clients without it (`400 invalid_request: client_secret is
+/// missing.`), and for installed apps it "is obviously not treated as a secret"
+/// (<https://developers.google.com/identity/protocols/oauth2#installed>).
+pub const DEFAULT_GOOGLE_CLIENT_SECRET: &str = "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";
+
+pub const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -327,6 +337,88 @@ pub fn build_google_pkce_auth_url(
     Ok(url)
 }
 
+/// Chooses the client secret to send with `client_id`. An explicit secret (custom input
+/// or `USAGEPULSE_GOOGLE_CLIENT_SECRET`) wins; otherwise only the default client gets its
+/// public secret, so a custom client is never paired with another client's secret.
+pub fn resolve_google_client_secret(
+    client_id: &str,
+    explicit_secret: Option<&str>,
+) -> Option<String> {
+    match explicit_secret.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(secret) => Some(secret.to_string()),
+        None if client_id == DEFAULT_GOOGLE_CLIENT_ID => {
+            Some(DEFAULT_GOOGLE_CLIENT_SECRET.to_string())
+        }
+        None => None,
+    }
+}
+
+/// Form body for the loopback PKCE `authorization_code` exchange.
+pub fn google_code_exchange_form(
+    client_id: &str,
+    client_secret: Option<&str>,
+    code: &str,
+    code_verifier: &str,
+    redirect_uri: &str,
+) -> Vec<(&'static str, String)> {
+    let mut form = vec![
+        ("client_id", client_id.to_string()),
+        ("code", code.to_string()),
+        ("code_verifier", code_verifier.to_string()),
+        ("grant_type", "authorization_code".to_string()),
+        ("redirect_uri", redirect_uri.to_string()),
+    ];
+    if let Some(secret) = client_secret {
+        form.push(("client_secret", secret.to_string()));
+    }
+    form
+}
+
+/// Form body for the `refresh_token` grant.
+pub fn google_refresh_form(
+    client_id: &str,
+    client_secret: Option<&str>,
+    refresh_token: &str,
+) -> Vec<(&'static str, String)> {
+    let mut form = vec![
+        ("client_id", client_id.to_string()),
+        ("refresh_token", refresh_token.to_string()),
+        ("grant_type", "refresh_token".to_string()),
+    ];
+    if let Some(secret) = client_secret {
+        form.push(("client_secret", secret.to_string()));
+    }
+    form
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleOAuthErrorBody {
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+/// Summarizes a failed Google token response, e.g.
+/// `HTTP 400 Bad Request: invalid_request (client_secret is missing.)`.
+/// Only the standard `error` / `error_description` fields are read, never tokens.
+pub fn describe_google_oauth_failure(status: reqwest::StatusCode, body: &str) -> String {
+    let detail = serde_json::from_str::<GoogleOAuthErrorBody>(body)
+        .ok()
+        .and_then(|parsed| {
+            let error = parsed.error.filter(|s| !s.trim().is_empty());
+            let description = parsed.error_description.filter(|s| !s.trim().is_empty());
+            match (error, description) {
+                (Some(error), Some(description)) => Some(format!("{error} ({description})")),
+                (Some(error), None) => Some(error),
+                (None, Some(description)) => Some(description),
+                (None, None) => None,
+            }
+        });
+    match detail {
+        Some(detail) => format!("HTTP {status}: {detail}"),
+        None => format!("HTTP {status}"),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GoogleTokenResponse {
     access_token: String,
@@ -353,9 +445,14 @@ pub async fn run_gemini_loopback_pkce_login(
         .or_else(|| std::env::var("USAGEPULSE_GOOGLE_CLIENT_ID").ok())
         .unwrap_or_else(|| DEFAULT_GOOGLE_CLIENT_ID.to_string());
 
-    let client_secret = custom_client_secret
+    // Only an explicitly provided secret is persisted; the default client's public secret
+    // is resolved at request time (here and on token refresh).
+    let explicit_client_secret = custom_client_secret
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var("USAGEPULSE_GOOGLE_CLIENT_SECRET").ok());
+        .or_else(|| std::env::var("USAGEPULSE_GOOGLE_CLIENT_SECRET").ok())
+        .filter(|s| !s.trim().is_empty());
+    let client_secret =
+        resolve_google_client_secret(&client_id, explicit_client_secret.as_deref());
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -421,19 +518,16 @@ pub async fn run_gemini_loopback_pkce_login(
         .build()
         .map_err(|e| AuthError::OAuth(describe_reqwest_error(&e)))?;
 
-    let mut form: Vec<(&str, String)> = vec![
-        ("client_id", client_id.clone()),
-        ("code", auth_code),
-        ("code_verifier", pkce.verifier),
-        ("grant_type", "authorization_code".to_string()),
-        ("redirect_uri", redirect_uri),
-    ];
-    if let Some(secret) = &client_secret {
-        form.push(("client_secret", secret.clone()));
-    }
+    let form = google_code_exchange_form(
+        &client_id,
+        client_secret.as_deref(),
+        &auth_code,
+        &pkce.verifier,
+        &redirect_uri,
+    );
 
     let token_resp = http
-        .post("https://oauth2.googleapis.com/token")
+        .post(GOOGLE_TOKEN_ENDPOINT)
         .form(&form)
         .send()
         .await
@@ -441,8 +535,10 @@ pub async fn run_gemini_loopback_pkce_login(
 
     if !token_resp.status().is_success() {
         let status = token_resp.status();
+        let body = token_resp.text().await.unwrap_or_default();
         return Err(AuthError::OAuth(format!(
-            "Google token exchange failed with status {status}"
+            "Google token exchange failed: {}",
+            describe_google_oauth_failure(status, &body)
         )));
     }
 
@@ -475,7 +571,7 @@ pub async fn run_gemini_loopback_pkce_login(
         refresh_token: tokens.refresh_token,
         expiry_date_ms,
         client_id: Some(client_id),
-        client_secret,
+        client_secret: explicit_client_secret,
         companion_project: None,
     };
 
@@ -670,5 +766,80 @@ mod tests {
         assert!(s.contains("code_challenge_method=S256"));
         assert!(s.contains("prompt=select_account+consent"));
         assert!(s.contains(&format!("state={}", pkce.state)));
+    }
+
+    #[test]
+    fn pairs_default_client_with_its_public_secret_only() {
+        assert_eq!(
+            resolve_google_client_secret(DEFAULT_GOOGLE_CLIENT_ID, None).as_deref(),
+            Some(DEFAULT_GOOGLE_CLIENT_SECRET)
+        );
+        assert_eq!(
+            resolve_google_client_secret(DEFAULT_GOOGLE_CLIENT_ID, Some("   ")).as_deref(),
+            Some(DEFAULT_GOOGLE_CLIENT_SECRET)
+        );
+        assert_eq!(
+            resolve_google_client_secret(DEFAULT_GOOGLE_CLIENT_ID, Some("own-secret")).as_deref(),
+            Some("own-secret")
+        );
+
+        let custom_client = "123-custom.apps.googleusercontent.com";
+        assert_eq!(resolve_google_client_secret(custom_client, None), None);
+        assert_eq!(
+            resolve_google_client_secret(custom_client, Some(" own-secret ")).as_deref(),
+            Some("own-secret")
+        );
+    }
+
+    #[test]
+    fn token_request_forms_carry_the_resolved_client_secret() {
+        let secret = resolve_google_client_secret(DEFAULT_GOOGLE_CLIENT_ID, None);
+        let exchange = google_code_exchange_form(
+            DEFAULT_GOOGLE_CLIENT_ID,
+            secret.as_deref(),
+            "4/0-code",
+            "verifier-123",
+            "http://127.0.0.1:53682/oauth2callback",
+        );
+        assert!(exchange.contains(&("client_secret", DEFAULT_GOOGLE_CLIENT_SECRET.to_string())));
+        assert!(exchange.contains(&("grant_type", "authorization_code".to_string())));
+        assert!(exchange.contains(&("code_verifier", "verifier-123".to_string())));
+        assert!(exchange.contains(&(
+            "redirect_uri",
+            "http://127.0.0.1:53682/oauth2callback".to_string()
+        )));
+
+        let refresh = google_refresh_form(DEFAULT_GOOGLE_CLIENT_ID, secret.as_deref(), "refresh-xyz");
+        assert!(refresh.contains(&("client_secret", DEFAULT_GOOGLE_CLIENT_SECRET.to_string())));
+        assert!(refresh.contains(&("grant_type", "refresh_token".to_string())));
+
+        let custom = google_code_exchange_form(
+            "123-custom.apps.googleusercontent.com",
+            None,
+            "code",
+            "verifier",
+            "http://127.0.0.1:1/oauth2callback",
+        );
+        assert!(custom.iter().all(|(key, _)| *key != "client_secret"));
+    }
+
+    #[test]
+    fn describes_google_oauth_error_responses() {
+        use reqwest::StatusCode;
+        assert_eq!(
+            describe_google_oauth_failure(
+                StatusCode::BAD_REQUEST,
+                r#"{"error": "invalid_request", "error_description": "client_secret is missing."}"#
+            ),
+            "HTTP 400 Bad Request: invalid_request (client_secret is missing.)"
+        );
+        assert_eq!(
+            describe_google_oauth_failure(StatusCode::UNAUTHORIZED, r#"{"error":"invalid_client"}"#),
+            "HTTP 401 Unauthorized: invalid_client"
+        );
+        assert_eq!(
+            describe_google_oauth_failure(StatusCode::BAD_GATEWAY, "<html>upstream</html>"),
+            "HTTP 502 Bad Gateway"
+        );
     }
 }

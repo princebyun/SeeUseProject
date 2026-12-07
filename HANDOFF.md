@@ -2,11 +2,12 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: `T6.2` (READY) — Windows Google OAuth `client_secret` fix (target files: `apps/windows/src-tauri/src/auth.rs`, `src-tauri/src/providers/gemini.rs`, `shared/PROVIDER_SPECS.md`)
-- **Last Completed Task**: `T6.1` — New `src-tauri/src/net_diag.rs` (`format_error_chain`, `describe_reqwest_error`) keeps every `reqwest` error cause (`error sending request for url (...): operation timed out`) and appends a Korean connection-failure hint (`CONNECTION_FAILURE_HINT`) on timeout/connect errors. Applied to all 13 `reqwest` error sites in `auth.rs` (Gemini login), `providers/gemini.rs` (refresh + quota) and `providers/claude.rs` (web session + OAuth usage).
-- **Verification (`T6.1`)**: `cargo check` OK; `cargo test` 15/15 passed (4 new loopback-based `net_diag` tests: stalled connection → timeout + hint, refused connection → OS cause + hint, invalid JSON → parser cause without hint, cause-chain dedupe).
-- **Working Tree State**: Clean (`T6.1` committed)
-- **Next Command**: `Set-Location apps/windows/src-tauri; cargo test`
+- **Current Task**: `T6.3` (READY) — Android Gemini OAuth fix (targets: `apps/android/app/src/main/java/com/usagepulse/android/auth/GeminiAppAuthManager.kt` + new loopback/token helpers, `data/GeminiQuotaClient.kt`, `data/SecureAccountStore.kt`, `ui/dashboard/UsagePulseViewModel.kt`, `MainActivity.kt`, `app/build.gradle.kts`, `AGENTS.md`, `shared/PROVIDER_SPECS.md` §2.1 item 3)
+- **Last Completed Task**: `T6.2` — `auth.rs` adds `DEFAULT_GOOGLE_CLIENT_SECRET` (Gemini CLI public installed-app secret), `resolve_google_client_secret` (explicit → env → default only for the default client), `google_code_exchange_form` / `google_refresh_form` and `describe_google_oauth_failure`. The loopback login exchange and `providers/gemini.rs` refresh (incl. CLI-imported accounts) now send `client_secret` and surface Google `error (error_description)`; only explicit secrets are persisted. Rules documented in `shared/PROVIDER_SPECS.md` §2.1 item 5.
+- **Verification (`T6.2`)**: `cargo check` OK; `cargo test` 20/20 passed (5 new: secret resolution, token forms, Google error formatting, loopback fake token endpoint for refresh success + `invalid_grant` failure). Live Google check via `curl.exe` with the app's exact form + dummy grants: `invalid_grant (Malformed auth code.)` / `invalid_grant (Bad Request)` = client auth accepted (was `client_secret is missing.`); control with a wrong secret → `invalid_client`.
+- **Earlier (`T6.1`, `e23485e`)**: `net_diag.rs` keeps full `reqwest` cause chains (`... : operation timed out`) + Korean connection-failure hint at all 13 `reqwest` error sites.
+- **Working Tree State**: Clean (`T6.2` committed)
+- **Next Command**: `Set-Location apps/android; .\gradlew.bat testDebugUnitTest compileDebugKotlin`
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

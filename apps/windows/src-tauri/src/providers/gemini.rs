@@ -1,4 +1,7 @@
-use crate::auth::DEFAULT_GOOGLE_CLIENT_ID;
+use crate::auth::{
+    describe_google_oauth_failure, google_refresh_form, resolve_google_client_secret,
+    DEFAULT_GOOGLE_CLIENT_ID, GOOGLE_TOKEN_ENDPOINT,
+};
 use crate::models::{AccountQuotaSnapshot, ProviderAccount, ProviderType, QuotaWindow, WindowKind};
 use crate::net_diag::describe_reqwest_error;
 use crate::providers::{clamp_pct, parse_retry_after_header, ProviderFetchError};
@@ -176,33 +179,32 @@ pub fn parse_gemini_quota_response(
     })
 }
 
+/// Refreshes a Google access token. CLI-imported accounts carry no client fields, so they
+/// fall back to the default Gemini CLI client and its public secret.
 async fn refresh_google_access_token(
     http: &reqwest::Client,
+    token_endpoint: &str,
     refresh_token: &str,
     client_id: Option<&str>,
     client_secret: Option<&str>,
 ) -> Result<(String, Option<i64>), ProviderFetchError> {
     let cid = client_id.unwrap_or(DEFAULT_GOOGLE_CLIENT_ID);
-    let mut form: Vec<(&str, String)> = vec![
-        ("client_id", cid.to_string()),
-        ("refresh_token", refresh_token.to_string()),
-        ("grant_type", "refresh_token".to_string()),
-    ];
-    if let Some(secret) = client_secret {
-        form.push(("client_secret", secret.to_string()));
-    }
+    let secret = resolve_google_client_secret(cid, client_secret);
+    let form = google_refresh_form(cid, secret.as_deref(), refresh_token);
 
     let resp = http
-        .post("https://oauth2.googleapis.com/token")
+        .post(token_endpoint)
         .form(&form)
         .send()
         .await
         .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
 
     if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
         return Err(ProviderFetchError::AuthExpired(format!(
-            "Google token refresh failed with HTTP {}",
-            resp.status().as_u16()
+            "Google token refresh failed: {}",
+            describe_google_oauth_failure(status, &body)
         )));
     }
 
@@ -246,6 +248,7 @@ pub async fn fetch_gemini_quota(
         if let Some(rt) = refresh_token.as_deref() {
             let (new_token, new_exp) = refresh_google_access_token(
                 http,
+                GOOGLE_TOKEN_ENDPOINT,
                 rt,
                 client_id.as_deref(),
                 client_secret.as_deref(),
@@ -326,6 +329,7 @@ pub async fn fetch_gemini_quota(
         let rt = refresh_token.as_deref().unwrap();
         let (new_token, new_exp) = refresh_google_access_token(
             http,
+            GOOGLE_TOKEN_ENDPOINT,
             rt,
             client_id.as_deref(),
             client_secret.as_deref(),
@@ -387,6 +391,9 @@ pub async fn fetch_gemini_quota(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::DEFAULT_GOOGLE_CLIENT_SECRET;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn handles_proto3_omitted_zero_remaining_fraction_and_tiers() {
@@ -426,5 +433,99 @@ mod tests {
 
         assert_eq!(snap.windows[1].label, "Gemini 3.1 Pro");
         assert!((snap.windows[1].used_percent - 25.0).abs() < 1e-6);
+    }
+
+    /// True once `raw` holds the request head plus the body announced by `Content-Length`.
+    fn request_complete(raw: &[u8]) -> bool {
+        let Some(head_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
+        let head = String::from_utf8_lossy(&raw[..head_end]).to_ascii_lowercase();
+        let content_length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        raw.len() >= head_end + 4 + content_length
+    }
+
+    /// Fake token endpoint on a loopback port: answers one request and returns its raw text.
+    async fn serve_token_endpoint_once(
+        status_line: &'static str,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if request_complete(&raw) {
+                    break;
+                }
+            }
+            let response = format!(
+                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&raw).into_owned()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn refresh_sends_default_client_secret_for_cli_imported_accounts() {
+        let (url, server) = serve_token_endpoint_once(
+            "HTTP/1.1 200 OK",
+            r#"{"access_token":"fresh-access","expires_in":3599}"#,
+        )
+        .await;
+
+        // CLI-imported accounts carry neither client_id nor client_secret.
+        let (token, expiry) =
+            refresh_google_access_token(&reqwest::Client::new(), &url, "dummy-refresh", None, None)
+                .await
+                .unwrap();
+
+        let request = server.await.unwrap();
+        let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
+        assert!(body.contains(&format!("client_id={DEFAULT_GOOGLE_CLIENT_ID}")), "{body}");
+        assert!(body.contains(&format!("client_secret={DEFAULT_GOOGLE_CLIENT_SECRET}")), "{body}");
+        assert!(body.contains("grant_type=refresh_token"), "{body}");
+        assert!(body.contains("refresh_token=dummy-refresh"), "{body}");
+        assert_eq!(token, "fresh-access");
+        assert!(expiry.is_some());
+    }
+
+    #[tokio::test]
+    async fn refresh_failure_surfaces_google_error_description() {
+        let (url, server) = serve_token_endpoint_once(
+            "HTTP/1.1 400 Bad Request",
+            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
+        )
+        .await;
+
+        let err =
+            refresh_google_access_token(&reqwest::Client::new(), &url, "revoked-refresh", None, None)
+                .await
+                .unwrap_err();
+        server.await.unwrap();
+
+        match err {
+            ProviderFetchError::AuthExpired(message) => assert_eq!(
+                message,
+                "Google token refresh failed: HTTP 400 Bad Request: \
+                 invalid_grant (Token has been expired or revoked.)"
+            ),
+            other => panic!("expected AuthExpired, got {other:?}"),
+        }
     }
 }

@@ -1,0 +1,141 @@
+# AGENTS.md — UsagePulse Master Architecture & Relay Engineering Guide
+
+Welcome, Lead Engineer (**Gemini 4 Carbon** or **Claude Opus 5.5**).
+**UsagePulse** (inspired by [usage.day](https://usage.day/)) is a serverless, privacy-first, multi-account AI usage & quota monitor built as a monorepo across **Windows (Tauri v2 + Rust + React)** and **Android (Native Kotlin + Jetpack Compose + Jetpack Glance)**.
+
+Because this project is built via an infinite relay handoff between **Gemini 4 Carbon** and **Claude Opus 5.5** (where either agent's session can terminate abruptly upon reaching its quota cap), **every rule in this document is mandatory**.
+
+---
+
+## 1. Mandatory Relay Startup & Atomic Checkpoint Protocol
+
+### 1.1 Session Startup Sequence (Every Turn / Relay Takeover)
+Before writing or modifying any code in a new session, read in exact order:
+1. `AGENTS.md` (this file)
+2. `shared/UI_DATA_SPEC.md` & `shared/PROVIDER_SPECS.md`
+3. `TASKS.md`
+4. `HANDOFF.md`
+5. Run `git status` and `git log -n 5 --oneline` to verify working tree state against `HANDOFF.md`.
+   - If a previous agent was interrupted mid-task (`[~]` in `TASKS.md` with uncommitted changes), inspect `git diff`, finish or clean up that exact micro-task, verify build/tests pass, and commit before moving on.
+
+### 1.2 Atomic Micro-Task Loop (`[~]` -> Code -> Verify -> `[x]` -> Commit)
+Never batch multiple micro-tasks into a single commit. For **every single micro-task** (`T1.1`, `T1.2`, ...):
+1. **Pre-Flight**: Mark the task `[~]` in `TASKS.md` and update `HANDOFF.md` (`Status: IN_PROGRESS`, active agent name, target files).
+2. **Implement**: Write clean, modular, production-grade code adhering strictly to `shared/UI_DATA_SPEC.md` and `shared/PROVIDER_SPECS.md`.
+3. **Verify**: Execute typecheck, compiler check, and unit tests for the touched workspace (`pnpm test` / `pnpm typecheck`, `cargo test` / `cargo check`, or `./gradlew testDebugUnitTest compileDebugKotlin`). Fix all errors and warnings before proceeding.
+4. **Checkpoint**:
+   - Mark the task `[x]` in `TASKS.md`.
+   - Update `HANDOFF.md` with completed summary, modified files, verification output, and the **exact first shell command** for the next micro-task.
+   - Commit immediately: `git add -A && git commit -m "feat(<scope>): complete <TaskID> - <short summary>"`.
+
+---
+
+## 2. Core Architectural Principles
+
+1. **100% Serverless & Offline-Capable Local Architecture**:
+   - **Zero** custom backend servers, **zero** external cloud databases, and **zero** cross-device sync services.
+   - All polling happens directly from the user's device to official provider endpoints using the user's own authenticated credentials.
+2. **Strict Multi-Account Isolation (`ProviderAccount`)**:
+   - A user's Claude account(s) and Gemini account(s) are completely independent entities.
+   - Multiple accounts per provider are supported with user-defined aliases (e.g., `Personal`, `Work`, `Client A`).
+   - Credentials/cookies/OAuth tokens are encrypted per `accountId` inside the OS native secure enclave:
+     - **Windows**: Windows Credential Manager (`CredWriteW` / `CredReadW` via Rust `keyring` crate or `windows-sys`) — only non-sensitive account metadata lives in `%APPDATA%/com.usagepulse.desktop/accounts.json`.
+     - **Android**: Android Keystore + `EncryptedSharedPreferences` (`androidx.security:security-crypto`) keyed per `accountId`.
+   - **Never** log raw session cookies, `sessionKey`, `accessToken`, or `refreshToken` to stdout, files, or crash logs.
+3. **Shared Core Parity + Ecosystem-Specific Extensions**:
+   - **100% Identical Shared Core (Windows & Android)**:
+     - Real-time quota utilization (`%`):
+       - **Claude**: `5h` rolling session, `7d` weekly all-models, model-specific weekly (`Opus`, `Sonnet` when returned), and `Extra usage` when enabled.
+       - **Gemini**: Real-time per-model / per-tier (`Carbon`, `Pro`, `Flash`, etc.) quota utilization & reset times from `retrieveUserQuota`.
+     - Precision local Reset Date + Reset Time + Countdown formatting (`오늘 오후 4:30 (1h 42m 후)`, `내일 12/08(화) 오전 2:15 (4h 10m 후)`, `12/11(금) 오전 10:00 (3d 22h 후)`, plus compact `12/11(금) 10:00` ↔ `3d 22h` toggle).
+     - Global `사용한 %` (Used %) ↔ `남은 %` (Remaining %) display toggle.
+     - **Pace Marker** tick overlaid on every cyclic progress bar (`5h`, `24h`, `7d`) showing elapsed cycle time vs. quota consumed.
+     - Unified color thresholds (always evaluated on **used %**): `< 70%` Stable (Emerald/Blue), `70% – 84.9%` Caution (Amber/Orange), `>= 85%` Critical (Rose/Red).
+   - **Windows-Exclusive Extensions (`apps/windows`)**:
+     - Incremental byte-offset local log parser (`%APPDATA%` cache, zero external DB) for Claude Code (`~/.claude/projects/**/*.jsonl`) & Gemini CLI (`~/.gemini/tmp/**/chats/*.json`, OpenTelemetry `.jsonl`), tracking `input`, `output`, `cache_write`, `cache_read`, and `thinking` tokens per model.
+     - Today's total token counter + Usage.day-style 7-day (`WTFSSMT` / rolling 7-day weekday initials) bar chart.
+     - API Equivalent Cost (`$ USD` & `₩ KRW` for Day / Week / Month) driven by `shared/pricing.json` (`thinking` billed at output rate, user-editable unit prices & KRW exchange rate) + Subscription **ROI Multiplier** (e.g., `3.4x of $20/mo Pro`).
+     - Frameless translucent **Always-on-Top Floating Widget** (`alwaysOnTop: true`, `decorations: false`, `skipTaskbar: true`) with Compact Bar ↔ Expanded Card toggle, opacity slider, **Mouse Click-Through Lock** (`set_ignore_cursor_events` + `Ctrl+Shift+U` global hotkey + Tray menu toggle), and dynamic `%` System Tray icon + dashboard popover.
+   - **Android-Exclusive Extensions (`apps/android`)**:
+     - Clean mobile-focused UI (**no empty/disabled PC local token screens**).
+     - Direct multi-account auth: Secure in-app `WebView` cookie capture for Claude + **AppAuth (`net.openid:appauth`) Chrome Custom Tabs OAuth 2.0 PKCE** for Gemini (avoiding Google's `disallowed_useragent` WebView block).
+     - **Persistent Status Bar Header (`ForegroundService`, Android 14+ `specialUse` / `dataSync` compatible)**: Silent ongoing notification rendering live `%` bitmap icons (`IconCompat.createWithBitmap`) directly in the status bar header, supporting **Single Peak `%` Mode** and **Claude + Gemini Dual Icons Mode**, plus rich expanded notification (`5h`/`7d` %, reset date/time, manual Refresh button).
+     - **Jetpack Glance Home Widgets**: `2x1` Compact Widget & `4x2` Detailed Multi-Account Widget with `MM/DD(요일) HH:mm` ↔ countdown toggle and manual refresh.
+     - **Smart Push Alerts**: `70%` caution, `85%` critical threshold notifications (deduplicated per reset cycle), and **Quota Reset Completed** push notifications.
+
+---
+
+## 3. Monorepo Directory Structure
+
+```text
+seeUseProject/
+├── AGENTS.md                     # Master architecture & relay rules
+├── GEMINI.md                     # Gemini Carbon entry instructions
+├── CLAUDE.md                     # Claude Opus 5.5 entry instructions
+├── TASKS.md                      # Atomic micro-task checklist (Phase 0 ~ Phase 5)
+├── HANDOFF.md                    # Live relay baton state
+├── shared/
+│   ├── UI_DATA_SPEC.md           # Canonical data schema, reset formatting, Pace & threshold math
+│   ├── PROVIDER_SPECS.md         # Claude & Gemini API schemas, auth flows, backoff & local log formats
+│   └── pricing.json              # Canonical 1M-token USD pricing catalog & default subscription tiers
+├── apps/
+│   ├── windows/                  # Tauri v2 + Rust + React 19 + TypeScript + Tailwind CSS + Vitest
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   ├── core/             # Shared spec implementation (formatters, pace, thresholds, ROI)
+│   │   │   ├── components/       # Dashboard, FloatingWidget, QuotaBarWithPace, TokenChart7d
+│   │   │   ├── hooks/            # Tauri IPC state & live countdown hooks
+│   │   │   └── types/            # TypeScript interfaces matching UI_DATA_SPEC.md
+│   │   └── src-tauri/
+│   │       ├── Cargo.toml
+│   │       ├── tauri.conf.json
+│   │       └── src/
+│   │           ├── models.rs     # Rust domain models
+│   │           ├── storage.rs    # %APPDATA% atomic JSON persistence
+│   │           ├── vault.rs      # Windows Credential Manager encryption per ProviderAccount
+│   │           ├── auth.rs       # Auto-detect CLI creds + WebView / Loopback PKCE OAuth
+│   │           ├── providers/    # claude.rs & gemini.rs HTTP clients + backoff scheduler
+│   │           ├── tokens/       # parser.rs (byte_offset incremental) & pricing.rs (USD/KRW/ROI)
+│   │           └── tray.rs       # Dynamic % icon renderer, popover, click-through hotkey
+│   └── android/                  # Native Kotlin + Jetpack Compose + Jetpack Glance + AppAuth
+│       ├── settings.gradle.kts
+│       ├── build.gradle.kts
+│       └── app/
+│           ├── build.gradle.kts
+│           └── src/
+│               ├── main/java/com/usagepulse/android/
+│               │   ├── core/         # QuotaModels, ResetTimeFormatter, PaceCalculator, Thresholds
+│               │   ├── data/         # SecureAccountStore, ClaudeQuotaClient, GeminiQuotaClient, Repo
+│               │   ├── auth/         # ClaudeLoginWebView, GeminiAppAuthManager (PKCE Custom Tabs)
+│               │   ├── service/      # QuotaForegroundService, StatusBarBitmapIconFactory
+│               │   ├── widget/       # CompactQuotaWidget (2x1), DetailedQuotaWidget (4x2)
+│               │   ├── notification/ # QuotaAlertEvaluator, ResetAlarmReceiver / WorkManager
+│               │   └── ui/           # Jetpack Compose Material 3 Dashboard & Settings
+│               └── test/java/com/usagepulse/android/
+│                   └── ...           # JUnit tests verifying 100% parity with Windows core
+```
+
+---
+
+## 4. Provider API Polling & Rate-Limit Safety Rules
+
+1. **Claude Polling Priority**:
+   - **Primary**: `GET https://claude.ai/api/organizations/{org_id}/usage` authenticated with `Cookie: sessionKey=<key>` (avoids aggressive `429` limits seen on OAuth endpoints). Discover `org_id` once via `GET https://claude.ai/api/organizations` and cache `org_id` on `ProviderAccount`.
+   - **Secondary Fallback**: `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <accessToken>` and `anthropic-beta: oauth-2025-04-20` ONLY when an account is imported from `~/.claude/.credentials.json` without a web `sessionKey`.
+2. **Minimum Polling Intervals & Debounce**:
+   - Background auto-poll default: **180 seconds (3 minutes)**; configurable user floor: **never below 60 seconds**.
+   - Manual refresh cooldown per account: **15 seconds** minimum (serve cached snapshot with subtle toast if clicked faster).
+3. **429 / 5xx Exponential Backoff with Full Jitter**:
+   - On HTTP `429 Too Many Requests`: honor `Retry-After` header (seconds or HTTP-date) if present; otherwise compute `delay = min(1800s, 60s * 2^attempt) + random(0..15s)`.
+   - On HTTP `401` / `403`:
+     - For OAuth accounts (`Gemini` or `Claude OAuth`) with a `refreshToken`, attempt **one** token refresh flow. If refresh fails, mark account status `AUTH_EXPIRED` and stop background polling for that account until user re-authenticates (preventing ban loops).
+   - Always retain and render `lastKnownSnapshot` with a `stale / backoff until HH:mm` indicator so widgets never go blank.
+
+---
+
+## 5. Host Workstation Environment Notes (Windows PowerShell)
+
+- **Shell**: Windows PowerShell 5.1 (`;` statement separator — do **not** use bash `&&` or `||` in PowerShell commands; check `$LASTEXITCODE`).
+- **Installed Toolchains Verified**:
+  - `git` 2.45+, `node` v24+, `pnpm` 10+, `cargo` / `rustc` 1.91+ (MSVC), `java` 17 LTS, Android SDK (`C:\Users\plani\AppData\Local\Android\Sdk`, `platforms/android-36`, `build-tools/36.0.0`).
+- **File Paths in Docs/Commits**: Keep code cross-platform clean (`std::path::PathBuf` in Rust), and handle `%USERPROFILE%\.claude` / `%USERPROFILE%\.gemini` seamlessly on Windows.

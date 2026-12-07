@@ -1,0 +1,50 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.iml
+*.swp
+*.swo
+
+# Node / Web (apps/windows)
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.tsbuildinfo
+.pnpm-store/
+
+# Rust / Tauri (apps/windows/src-tauri)
+target/
+Cargo.lock
+!apps/windows/src-tauri/Cargo.lock
+gen/schemas/
+
+# Android / Gradle (apps/android)
+.gradle/
+build/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Secrets & Environment (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*credentials*.json
+*oauth_creds*.json
+!**/fixtures/**
+!**/testdata/**

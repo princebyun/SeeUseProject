@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-07",
+  "currencyDefaults": {
+    "usdToKrw": 1420.0
+  },
+  "billingRules": {
+    "unitTokens": 1000000,
+    "thinkingBilledAsOutput": true
+  },
+  "subscriptionPresets": [
+    { "id": "claude_pro", "provider": "claude", "label": "Claude Pro", "monthlyUsd": 20.0 },
+    { "id": "claude_max_5x", "provider": "claude", "label": "Claude Max (5x)", "monthlyUsd": 100.0 },
+    { "id": "claude_max_20x", "provider": "claude", "label": "Claude Max (20x)", "monthlyUsd": 200.0 },
+    { "id": "gemini_ai_pro", "provider": "gemini", "label": "Google AI Pro", "monthlyUsd": 19.99 },
+    { "id": "gemini_ai_ultra", "provider": "gemini", "label": "Google AI Ultra", "monthlyUsd": 249.99 }
+  ],
+  "models": [
+    {
+      "id": "gemini-4-carbon",
+      "provider": "gemini",
+      "displayName": "Gemini 4 Carbon",
+      "matchPrefixes": ["gemini-4-carbon", "gemini-carbon", "carbon"],
+      "inputPerMillionUsd": 4.0,
+      "outputPerMillionUsd": 20.0,
+      "cacheWritePerMillionUsd": 4.0,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    {
+      "id": "claude-opus-5-5",
+      "provider": "claude",
+      "displayName": "Claude Opus 5.5",
+      "matchPrefixes": ["claude-opus-5-5", "claude-opus-5.5", "claude-5-5-opus"],
+      "inputPerMillionUsd": 4.0,
+      "outputPerMillionUsd": 20.0,
+      "cacheWritePerMillionUsd": 5.0,
+      "cacheReadPerMillionUsd": 0.40
+    },
+    {
+      "id": "claude-opus-5",
+      "provider": "claude",
+      "displayName": "Claude Opus 5",
+      "matchPrefixes": ["claude-opus-5", "claude-5-opus", "claude-opus-4"],
+      "inputPerMillionUsd": 5.0,
+      "outputPerMillionUsd": 25.0,
+      "cacheWritePerMillionUsd": 6.25,
+      "cacheReadPerMillionUsd": 0.50
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "provider": "claude",
+      "displayName": "Claude Sonnet 5.5",
+      "matchPrefixes": ["claude-sonnet-5-5", "claude-sonnet-5.5", "claude-5-5-sonnet"],
+      "inputPerMillionUsd": 2.0,
+      "outputPerMillionUsd": 10.0,
+      "cacheWritePerMillionUsd": 2.50,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    {
+      "id": "claude-sonnet-5",
+      "provider": "claude",
+      "displayName": "Claude Sonnet 5",
+      "matchPrefixes": ["claude-sonnet-5", "claude-5-sonnet", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet"],
+      "inputPerMillionUsd": 2.0,
+      "outputPerMillionUsd": 10.0,
+      "cacheWritePerMillionUsd": 2.50,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "provider": "claude",
+      "displayName": "Claude Haiku 4.5",
+      "matchPrefixes": ["claude-haiku-4-5", "claude-haiku", "claude-3-5-haiku"],
+      "inputPerMillionUsd": 1.0,
+      "outputPerMillionUsd": 5.0,
+      "cacheWritePerMillionUsd": 1.25,
+      "cacheReadPerMillionUsd": 0.10
+    },
+    {
+      "id": "gemini-3.1-pro",
+      "provider": "gemini",
+      "displayName": "Gemini 3.1 Pro",
+      "matchPrefixes": ["gemini-3.1-pro", "gemini-3-pro", "gemini-2.5-pro", "gemini-pro"],
+      "inputPerMillionUsd": 2.0,
+      "outputPerMillionUsd": 12.0,
+      "cacheWritePerMillionUsd": 2.0,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    {
+      "id": "gemini-3-flash",
+      "provider": "gemini",
+      "displayName": "Gemini 3 Flash",
+      "matchPrefixes": ["gemini-3-flash", "gemini-3.1-flash", "gemini-2.5-flash", "gemini-flash"],
+      "inputPerMillionUsd": 0.50,
+      "outputPerMillionUsd": 3.0,
+      "cacheWritePerMillionUsd": 0.50,
+      "cacheReadPerMillionUsd": 0.05
+    }
+  ],
+  "fallbackPricing": {
+    "claude": {
+      "inputPerMillionUsd": 2.0,
+      "outputPerMillionUsd": 10.0,
+      "cacheWritePerMillionUsd": 2.50,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    "gemini": {
+      "inputPerMillionUsd": 2.0,
+      "outputPerMillionUsd": 12.0,
+      "cacheWritePerMillionUsd": 2.0,
+      "cacheReadPerMillionUsd": 0.20
+    }
+  }
+}

@@ -1,0 +1,195 @@
+# shared/UI_DATA_SPEC.md — Common Core Data, Reset Formatting, Pace & Threshold Spec
+
+This specification defines the **100% shared core contract** implemented identically in:
+- **Windows**: `apps/windows/src/core/` (TypeScript) & `apps/windows/src-tauri/src/models.rs` (Rust)
+- **Android**: `apps/android/app/src/main/java/com/usagepulse/android/core/` (Kotlin)
+
+---
+
+## 1. Canonical Domain Models
+
+### 1.1 `ProviderType` & `AuthMethod`
+- `ProviderType`: `"claude"` | `"gemini"`
+- `AuthMethod`:
+  - Claude: `"web_session"` (preferred `claude.ai` cookie) | `"cli_oauth"` (`~/.claude/.credentials.json` on Windows)
+  - Gemini: `"oauth_pkce"` (Loopback PKCE on Windows / AppAuth Custom Tabs PKCE on Android) | `"cli_oauth"` (`~/.gemini/oauth_creds.json` on Windows)
+
+### 1.2 `ProviderAccount`
+Each connected account is strictly independent (`Personal`, `Work`, etc.):
+```json
+{
+  "accountId": "uuid-v4",
+  "provider": "claude",
+  "alias": "Personal",
+  "emailOrIdentifier": "user@example.com",
+  "organizationId": "org-uuid-optional",
+  "authMethod": "web_session",
+  "planLabel": "Max 5x",
+  "monthlySubscriptionUsd": 100.0,
+  "enabled": true,
+  "authStatus": "active",
+  "createdAt": "2026-12-07T02:00:00Z",
+  "lastSuccessAt": "2026-12-07T02:55:00Z",
+  "backoffUntil": null
+}
+```
+- `authStatus`: `"active"` | `"rate_limited"` | `"auth_expired"` | `"error"`
+- Secret credentials (`sessionKey`, `accessToken`, `refreshToken`) are **NEVER** stored in `ProviderAccount` JSON; they are stored exclusively in Windows Credential Manager or Android Keystore indexed by `usagepulse:<provider>:<accountId>`.
+
+### 1.3 `QuotaWindow` (Normalized Limit Entry)
+Every quota bar on both Windows and Android renders from a normalized `QuotaWindow`:
+```json
+{
+  "windowId": "five_hour",
+  "label": "5h 세션 한도",
+  "shortLabel": "5h",
+  "windowKind": "rolling_5h",
+  "cycleDurationSeconds": 18000,
+  "usedPercent": 64.5,
+  "remainingPercent": 35.5,
+  "resetsAt": "2026-12-07T07:30:00Z",
+  "modelTag": null,
+  "extraCreditsUsedUsd": null,
+  "extraCreditsLimitUsd": null
+}
+```
+- `windowKind`:
+  - `"rolling_5h"` (`cycleDurationSeconds = 18000`) — Claude 5-hour session window (or Gemini 5h bucket if applicable)
+  - `"daily_24h"` (`cycleDurationSeconds = 86400`) — Gemini 24-hour rolling/daily quota window (default for Gemini buckets whose remaining reset delta `<= 24h`)
+  - `"weekly_7d"` (`cycleDurationSeconds = 604800`) — Claude `7d` all-models, `7d Opus`, `7d Sonnet` (or Gemini buckets whose reset delta `> 24h`)
+  - `"monthly_extra"` (`cycleDurationSeconds = 2592000`) — Claude Extra Usage monthly spend cap
+- **Percentage invariant**:
+  - `usedPercent = clamp(rawUsedPercent, 0.0, 100.0)`
+  - `remainingPercent = clamp(100.0 - usedPercent, 0.0, 100.0)`
+  - Display rounding: integer (`Math.round(val)`) in compact badges/status bar icons, `0` or `1` decimal place (`64.5%` or `65%`) in detailed cards.
+
+### 1.4 `AccountQuotaSnapshot`
+```json
+{
+  "accountId": "uuid-v4",
+  "provider": "claude",
+  "fetchedAt": "2026-12-07T02:56:00Z",
+  "windows": [],
+  "peakUsedPercent": 64.5,
+  "isStale": false,
+  "errorMessage": null
+}
+```
+- `peakUsedPercent`: maximum `usedPercent` across active primary/model windows (`rolling_5h`, `daily_24h`, `weekly_7d`) for this account, used for Tray / Android Status Bar summary icons and threshold alerts.
+
+---
+
+## 2. Global Display Mode (`사용한 %` ↔ `남은 %`)
+
+Users can toggle `quotaDisplayMode` globally between:
+1. **`"used"` (`사용한 %`, Default)**:
+   - Numeric text shows `usedPercent` (e.g., `65% 사용` / `65%`).
+   - Progress bar fill width = `usedPercent%`.
+2. **`"remaining"` (`남은 %`)**:
+   - Numeric text shows `remainingPercent` (e.g., `35% 남음` / `35%`).
+   - Progress bar fill width = `remainingPercent%` (or visually distinct remaining gauge), **while keeping the color threshold strictly anchored to `usedPercent`**!
+   - Example: `88% used` (`12% remaining`) MUST still render in **Critical Red (`>= 85% used`)** even when displaying `12% 남음`, so low remaining quota immediately signals danger.
+
+---
+
+## 3. Precision Local Reset Date + Time + Countdown Formatting (Mandatory)
+
+All provider timestamps (`resets_at`, `resetTime`) arrive in UTC ISO-8601 (e.g., `2026-12-07T07:30:00Z` or `+00:00`) and MUST be converted to the device's local timezone before formatting.
+
+Let:
+- `nowLocal`: current local date-time
+- `resetLocal`: target reset local date-time
+- `diffMs = max(0, resetEpochMs - nowEpochMs)`
+- Korean weekday map: `일`, `월`, `화`, `수`, `목`, `금`, `토`
+- 12-hour Korean meridiem time (`meridiemTime`):
+  - `hour24 == 0` -> `오전 12:MM`
+  - `1 <= hour24 < 12` -> `오전 H:MM` (hour without leading zero, minute zero-padded 2 digits)
+  - `hour24 == 12` -> `오후 12:MM`
+  - `13 <= hour24 <= 23` -> `오후 (H-12):MM`
+- 24-hour compact time (`time24`): `HH:MM` (both zero-padded to 2 digits, e.g., `10:00`, `02:15`, `16:30`)
+- Date with weekday (`dateWithDay`): `MM/DD(요일)` (zero-padded 2-digit month and day, e.g., `12/08(화)`, `12/11(금)`)
+
+### 3.1 Countdown Formatting (`formatCountdown(diffMs)`)
+- If `diffMs <= 0`: `"곧 리셋"` (compact: `"0m"`)
+- Total minutes: `totalMinutes = floor(diffMs / 60000)` (if `0 < diffMs < 60000`, treat as `<1m` -> `"1m 미만 후"`, compact `"<1m"`)
+- Let `days = floor(totalMinutes / 1440)`, `hours = floor((totalMinutes % 1440) / 60)`, `minutes = totalMinutes % 60`:
+  - If `days >= 1`: `"${days}d ${hours}h"` (e.g., `3d 22h`; full suffix: `"3d 22h 후"`)
+  - Else if `hours >= 1`: `"${hours}h ${minutes}m"` (e.g., `1h 42m`; full suffix: `"1h 42m 후"`)
+  - Else: `"${minutes}m"` (e.g., `28m`; full suffix: `"28m 후"`)
+
+### 3.2 Full Reset Label Rules (`formatResetFull(resetIso, nowIso, windowKind)`)
+1. **Short-term windows (`"rolling_5h"` or `"daily_24h"`)**:
+   - **Same local calendar day** (`resetLocal.date == nowLocal.date`):
+     - Format: `오늘 ${meridiemTime} (${countdown} 후)`
+     - Example: `오늘 오후 4:30 (1h 42m 후)`
+   - **Next local calendar day** (`resetLocal.date == nowLocal.date + 1 day`):
+     - Format: `내일 ${dateWithDay} ${meridiemTime} (${countdown} 후)`
+     - Example: `내일 12/08(화) 오전 2:15 (4h 10m 후)`
+   - **Any other date** (e.g., clock skew or >1 day):
+     - Format: `${dateWithDay} ${meridiemTime} (${countdown} 후)`
+2. **Weekly / Multi-day windows (`"weekly_7d"` or `"monthly_extra"`)**:
+   - Always include `MM/DD(요일)` + meridiem time + countdown so exact date, weekday, and clock time are unmistakable:
+     - Format: `${dateWithDay} ${meridiemTime} (${countdown} 후)`
+     - Example: `12/11(금) 오전 10:00 (3d 22h 후)`
+
+### 3.3 Compact Widget Toggle Format (`formatResetCompact(resetIso, nowIso, mode)`)
+For narrow surfaces (Windows Compact Floating Bar, Android `2x1` / `4x2` Glance Widgets, compact badges), support toggling `compactResetMode` between `"datetime"` and `"countdown"`:
+- `mode == "datetime"`:
+  - Same calendar day & short-term (`rolling_5h` / `daily_24h`): `오늘 ${time24}` (e.g., `오늘 16:30`)
+  - Otherwise (including all `weekly_7d` windows and midnight rollover): `${dateWithDay} ${time24}` (e.g., `12/11(금) 10:00`, `12/08(화) 02:15`)
+- `mode == "countdown"`:
+  - Short countdown without `"후"` (e.g., `3d 22h`, `1h 42m`, `28m`)
+
+---
+
+## 4. Pace Marker Calculation (Usage.day Style)
+
+Every cyclic quota bar (`rolling_5h`, `daily_24h`, `weekly_7d`) displays a vertical **Pace Marker tick** on the progress track representing how much of the current time window has elapsed.
+
+Given:
+- `cycleMs = cycleDurationSeconds * 1000` (`5h = 18,000,000`, `24h = 86,400,000`, `7d = 604,800,000`)
+- `remainingMs = clamp(resetEpochMs - nowEpochMs, 0, cycleMs)`
+- `elapsedMs = cycleMs - remainingMs`
+- `elapsedPercent = clamp((elapsedMs / cycleMs) * 100.0, 0.0, 100.0)`
+
+### 4.1 Visual Positioning
+- When `quotaDisplayMode == "used"`: Pace Marker tick is positioned at `left = ${elapsedPercent}%` from the start of the bar.
+- When `quotaDisplayMode == "remaining"`: Pace Marker tick is positioned at `left = ${100.0 - elapsedPercent}%` (representing expected remaining budget at linear burn).
+- If `resetsAt == null` or `usedPercent == 0 && remainingMs == 0`, omit the Pace Marker (`showPaceMarker = false`).
+
+### 4.2 Pace Delta & Verdict (`paceDelta = usedPercent - elapsedPercent`)
+- `paceDelta <= -5.0`: `"under_pace"` (`안정적 여유` — burning slower than clock)
+- `-5.0 < paceDelta <= +10.0`: `"on_pace"` (`적정 속도` — tracking close to linear pace)
+- `paceDelta > +10.0`: `"over_pace"` (`소진 빠름` — burning significantly faster than elapsed time; highlight Pace Marker in amber/red)
+
+---
+
+## 5. Unified Color Thresholds
+
+Thresholds are **strictly evaluated against `usedPercent`**:
+
+| Level | Condition (`usedPercent`) | Korean Label | Dark UI Hex | Light UI Hex | Meaning |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `"normal"` | `0.0 <= used < 70.0` | `안정` | `#10B981` (Emerald) / `#3B82F6` (Blue) | `#059669` / `#2563EB` | Safe consumption zone |
+| `"warning"` | `70.0 <= used < 85.0` | `주의` | `#F59E0B` (Amber) | `#D97706` | Approaching cap (triggers 70% alert) |
+| `"critical"` | `85.0 <= used <= 100.0` | `경고` | `#EF4444` (Rose/Red) | `#DC2626` | Imminent lockout (triggers 85% alert) |
+
+- Provider accent tints when in `"normal"` state (optional subtle distinction while staying within Green/Blue safe palette):
+  - Safe Emerald `#10B981` or Provider Safe Blue `#3B82F6`; at `>= 70%` and `>= 85%`, **both providers strictly switch to Warning Orange (`#F59E0B`) and Critical Red (`#EF4444`)**.
+
+---
+
+## 6. Canonical Cross-Platform Test Vectors (KST `UTC+09:00`)
+
+Both Windows (`Vitest` / `cargo test`) and Android (`JUnit`) MUST pass these exact test cases (assuming timezone `Asia/Seoul`, `now = 2026-12-07T14:48:00+09:00` [Monday]):
+1. **Same-day 5h reset**: `reset = 2026-12-07T16:30:00+09:00` (`diff = 1h 42m`)
+   - Full (`rolling_5h`): `"오늘 오후 4:30 (1h 42m 후)"`
+   - Compact datetime: `"오늘 16:30"` | Compact countdown: `"1h 42m"`
+2. **Midnight-crossing 5h reset**: `now = 2026-12-07T22:05:00+09:00`, `reset = 2026-12-08T02:15:00+09:00` (`diff = 4h 10m`)
+   - Full (`rolling_5h`): `"내일 12/08(화) 오전 2:15 (4h 10m 후)"`
+   - Compact datetime: `"12/08(화) 02:15"` | Compact countdown: `"4h 10m"`
+3. **Weekly 7d reset**: `now = 2026-12-07T12:00:00+09:00`, `reset = 2026-12-11T10:00:00+09:00` (`diff = 3d 22h`)
+   - Full (`weekly_7d`): `"12/11(금) 오전 10:00 (3d 22h 후)"`
+   - Compact datetime: `"12/11(금) 10:00"` | Compact countdown: `"3d 22h"`
+4. **Thresholds**:
+   - `69.9%` -> `"normal"`, `70.0%` -> `"warning"`, `84.9%` -> `"warning"`, `85.0%` -> `"critical"`, `100.0%` -> `"critical"`.

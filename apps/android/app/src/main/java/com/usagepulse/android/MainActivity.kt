@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import com.usagepulse.android.service.QuotaForegroundService
 import com.usagepulse.android.ui.UsagePulseTheme
 import com.usagepulse.android.ui.dashboard.UsagePulseDashboardScreen
 import com.usagepulse.android.ui.dashboard.UsagePulseViewModel
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        QuotaForegroundService.syncWithSettings(this, viewModel.settingsFlow.value)
 
         setContent {
             UsagePulseTheme {
@@ -40,7 +42,9 @@ class MainActivity : ComponentActivity() {
                         val intent = viewModel.prepareGeminiPkceIntent(alias)
                         geminiAuthLauncher.launch(intent)
                     },
-                    onSyncForegroundService = { /* wired in T5.2 QuotaForegroundService */ }
+                    onSyncForegroundService = { updatedSettings ->
+                        QuotaForegroundService.syncWithSettings(this, updatedSettings)
+                    }
                 )
             }
         }

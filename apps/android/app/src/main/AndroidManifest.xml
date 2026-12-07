@@ -22,5 +22,14 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".service.QuotaForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Real-time AI usage quota percentage status bar header" />
+        </service>
+
     </application>
 </manifest>

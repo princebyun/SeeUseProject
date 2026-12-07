@@ -1,0 +1,194 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderType {
+    Claude,
+    Gemini,
+}
+
+impl ProviderType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProviderType::Claude => "claude",
+            ProviderType::Gemini => "gemini",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMethod {
+    WebSession,
+    CliOauth,
+    OauthPkce,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthStatus {
+    Active,
+    RateLimited,
+    AuthExpired,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowKind {
+    #[serde(rename = "rolling_5h")]
+    Rolling5h,
+    #[serde(rename = "daily_24h")]
+    Daily24h,
+    #[serde(rename = "weekly_7d")]
+    Weekly7d,
+    #[serde(rename = "monthly_extra")]
+    MonthlyExtra,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaDisplayMode {
+    Used,
+    Remaining,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactResetMode {
+    Datetime,
+    Countdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAccount {
+    pub account_id: String,
+    pub provider: ProviderType,
+    pub alias: String,
+    pub email_or_identifier: Option<String>,
+    pub organization_id: Option<String>,
+    pub auth_method: AuthMethod,
+    pub plan_label: Option<String>,
+    pub monthly_subscription_usd: f64,
+    pub enabled: bool,
+    pub auth_status: AuthStatus,
+    pub created_at: String,
+    pub last_success_at: Option<String>,
+    pub backoff_until: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaWindow {
+    pub window_id: String,
+    pub label: String,
+    pub short_label: String,
+    pub window_kind: WindowKind,
+    pub cycle_duration_seconds: u64,
+    pub used_percent: f64,
+    pub remaining_percent: f64,
+    pub resets_at: Option<String>,
+    pub model_tag: Option<String>,
+    pub extra_credits_used_usd: Option<f64>,
+    pub extra_credits_limit_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountQuotaSnapshot {
+    pub account_id: String,
+    pub provider: ProviderType,
+    pub fetched_at: String,
+    pub windows: Vec<QuotaWindow>,
+    pub peak_used_percent: f64,
+    pub is_stale: bool,
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenBucket {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub thinking_tokens: u64,
+    pub total_tokens: u64,
+}
+
+impl TokenBucket {
+    pub fn add_assign(&mut self, other: &TokenBucket) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(other.cache_write_tokens);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(other.cache_read_tokens);
+        self.thinking_tokens = self.thinking_tokens.saturating_add(other.thinking_tokens);
+        self.recompute_total();
+    }
+
+    pub fn recompute_total(&mut self) {
+        self.total_tokens = self
+            .input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_write_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.thinking_tokens);
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPricingOverride {
+    pub input_per_million_usd: Option<f64>,
+    pub output_per_million_usd: Option<f64>,
+    pub cache_write_per_million_usd: Option<f64>,
+    pub cache_read_per_million_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub quota_display_mode: QuotaDisplayMode,
+    pub compact_reset_mode: CompactResetMode,
+    pub polling_interval_seconds: u64,
+    pub usd_to_krw_rate: f64,
+    pub widget_always_on_top: bool,
+    pub widget_expanded: bool,
+    pub widget_opacity: f64,
+    pub widget_click_through: bool,
+    #[serde(default)]
+    pub custom_model_pricing: HashMap<String, ModelPricingOverride>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            quota_display_mode: QuotaDisplayMode::Used,
+            compact_reset_mode: CompactResetMode::Datetime,
+            polling_interval_seconds: 180,
+            usd_to_krw_rate: 1420.0,
+            widget_always_on_top: true,
+            widget_expanded: false,
+            widget_opacity: 0.92,
+            widget_click_through: false,
+            custom_model_pricing: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedState {
+    #[serde(default)]
+    pub accounts: Vec<ProviderAccount>,
+    #[serde(default)]
+    pub snapshots: HashMap<String, AccountQuotaSnapshot>,
+    #[serde(default)]
+    pub settings: AppSettings,
+}

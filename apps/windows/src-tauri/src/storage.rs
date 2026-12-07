@@ -1,0 +1,207 @@
+use crate::models::{AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use thiserror::Error;
+
+const APP_DIR_NAME: &str = "com.usagepulse.desktop";
+const ACCOUNTS_FILE: &str = "accounts.json";
+const SNAPSHOTS_FILE: &str = "snapshots.json";
+const SETTINGS_FILE: &str = "settings.json";
+
+#[derive(Debug, Error)]
+pub enum StorageError {
+    #[error("failed to resolve %APPDATA% directory")]
+    MissingAppDataDir,
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+pub struct AppStorage {
+    base_dir: PathBuf,
+    state: Mutex<PersistedState>,
+}
+
+impl AppStorage {
+    pub fn from_default_appdata() -> Result<Self, StorageError> {
+        let appdata = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
+            })
+            .ok_or(StorageError::MissingAppDataDir)?;
+        Self::with_base_dir(appdata.join(APP_DIR_NAME))
+    }
+
+    pub fn with_base_dir(base_dir: PathBuf) -> Result<Self, StorageError> {
+        fs::create_dir_all(&base_dir)?;
+
+        let accounts: Vec<ProviderAccount> =
+            read_json_or_default(&base_dir.join(ACCOUNTS_FILE))?;
+        let snapshots: HashMap<String, AccountQuotaSnapshot> =
+            read_json_or_default(&base_dir.join(SNAPSHOTS_FILE))?;
+        let mut settings: AppSettings = read_json_or_default(&base_dir.join(SETTINGS_FILE))?;
+        if settings.polling_interval_seconds < 60 {
+            settings.polling_interval_seconds = 60;
+        }
+        settings.widget_opacity = settings.widget_opacity.clamp(0.25, 1.0);
+
+        Ok(Self {
+            base_dir,
+            state: Mutex::new(PersistedState {
+                accounts,
+                snapshots,
+                settings,
+            }),
+        })
+    }
+
+    pub fn base_dir(&self) -> &Path {
+        &self.base_dir
+    }
+
+    pub fn get_state_snapshot(&self) -> PersistedState {
+        self.state.lock().expect("storage mutex poisoned").clone()
+    }
+
+    pub fn list_accounts(&self) -> Vec<ProviderAccount> {
+        self.state
+            .lock()
+            .expect("storage mutex poisoned")
+            .accounts
+            .clone()
+    }
+
+    pub fn upsert_account(&self, account: ProviderAccount) -> Result<ProviderAccount, StorageError> {
+        let mut guard = self.state.lock().expect("storage mutex poisoned");
+        if let Some(existing) = guard
+            .accounts
+            .iter_mut()
+            .find(|a| a.account_id == account.account_id)
+        {
+            *existing = account.clone();
+        } else {
+            guard.accounts.push(account.clone());
+        }
+        write_json_atomic(&self.base_dir.join(ACCOUNTS_FILE), &guard.accounts)?;
+        Ok(account)
+    }
+
+    pub fn remove_account(&self, account_id: &str) -> Result<bool, StorageError> {
+        let mut guard = self.state.lock().expect("storage mutex poisoned");
+        let before = guard.accounts.len();
+        guard.accounts.retain(|a| a.account_id != account_id);
+        let removed = guard.accounts.len() != before;
+        if removed {
+            guard.snapshots.remove(account_id);
+            write_json_atomic(&self.base_dir.join(ACCOUNTS_FILE), &guard.accounts)?;
+            write_json_atomic(&self.base_dir.join(SNAPSHOTS_FILE), &guard.snapshots)?;
+        }
+        Ok(removed)
+    }
+
+    pub fn save_snapshot(&self, snapshot: AccountQuotaSnapshot) -> Result<(), StorageError> {
+        let mut guard = self.state.lock().expect("storage mutex poisoned");
+        guard
+            .snapshots
+            .insert(snapshot.account_id.clone(), snapshot);
+        write_json_atomic(&self.base_dir.join(SNAPSHOTS_FILE), &guard.snapshots)?;
+        Ok(())
+    }
+
+    pub fn update_settings(&self, mut settings: AppSettings) -> Result<AppSettings, StorageError> {
+        // Enforce minimum polling interval safety floor (>= 60s)
+        if settings.polling_interval_seconds < 60 {
+            settings.polling_interval_seconds = 60;
+        }
+        settings.widget_opacity = settings.widget_opacity.clamp(0.25, 1.0);
+
+        let mut guard = self.state.lock().expect("storage mutex poisoned");
+        guard.settings = settings.clone();
+        write_json_atomic(&self.base_dir.join(SETTINGS_FILE), &guard.settings)?;
+        Ok(settings)
+    }
+}
+
+pub fn read_json_or_default<T>(path: &Path) -> Result<T, StorageError>
+where
+    T: DeserializeOwned + Default,
+{
+    if !path.exists() {
+        return Ok(T::default());
+    }
+    let content = fs::read_to_string(path)?;
+    if content.trim().is_empty() {
+        return Ok(T::default());
+    }
+    Ok(serde_json::from_str(&content)?)
+}
+
+pub fn write_json_atomic<T>(path: &Path, value: &T) -> Result<(), StorageError>
+where
+    T: Serialize + ?Sized,
+{
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    let serialized = serde_json::to_vec_pretty(value)?;
+    {
+        let mut file = fs::File::create(&tmp_path)?;
+        file.write_all(&serialized)?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp_path, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AuthMethod, AuthStatus, ProviderType};
+    use tempfile::tempdir;
+
+    #[test]
+    fn persists_accounts_and_enforces_polling_floor() {
+        let dir = tempdir().expect("tempdir");
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init store");
+
+        let acct = ProviderAccount {
+            account_id: "acct-1".to_string(),
+            provider: ProviderType::Claude,
+            alias: "Personal".to_string(),
+            email_or_identifier: Some("dev@example.com".to_string()),
+            organization_id: Some("org-123".to_string()),
+            auth_method: AuthMethod::WebSession,
+            plan_label: Some("Max 5x".to_string()),
+            monthly_subscription_usd: 100.0,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: "2026-12-07T03:00:00Z".to_string(),
+            last_success_at: None,
+            backoff_until: None,
+        };
+        store.upsert_account(acct).expect("upsert");
+
+        let mut custom_settings = AppSettings::default();
+        custom_settings.polling_interval_seconds = 10; // below 60s floor
+        let saved = store.update_settings(custom_settings).expect("settings");
+        assert_eq!(saved.polling_interval_seconds, 60);
+
+        // Reload from disk to verify atomic persistence
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        assert_eq!(reloaded.list_accounts().len(), 1);
+        assert_eq!(reloaded.list_accounts()[0].alias, "Personal");
+        assert_eq!(
+            reloaded.get_state_snapshot().settings.polling_interval_seconds,
+            60
+        );
+    }
+}

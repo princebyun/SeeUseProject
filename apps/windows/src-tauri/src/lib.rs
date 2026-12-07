@@ -10,7 +10,7 @@ use auth::{
     launch_claude_webview_login, resolve_user_home_dir, run_gemini_loopback_pkce_login,
     DetectedCliCredentials,
 };
-use chrono::Utc;
+use chrono::{Local, Utc};
 use models::{
     AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount,
     ProviderType,
@@ -20,6 +20,10 @@ use serde::Deserialize;
 use std::sync::Arc;
 use storage::AppStorage;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokens::parser::scan_and_aggregate_local_tokens;
+use tokens::pricing::{
+    build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics, PricingCatalog,
+};
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault};
 
@@ -27,6 +31,7 @@ pub struct AppServices {
     pub storage: Arc<AppStorage>,
     pub vault: Arc<dyn CredentialVault>,
     pub scheduler: Arc<QuotaScheduler>,
+    pub pricing_catalog: Arc<PricingCatalog>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +59,35 @@ pub struct UpdateAccountMetadataInput {
 #[tauri::command]
 fn get_persisted_state(services: State<'_, AppServices>) -> PersistedState {
     services.storage.get_state_snapshot()
+}
+
+#[tauri::command]
+fn get_pricing_catalog(services: State<'_, AppServices>) -> PricingCatalog {
+    (*services.pricing_catalog).clone()
+}
+
+#[tauri::command]
+async fn get_local_token_analytics(
+    services: State<'_, AppServices>,
+) -> Result<LocalTokenAnalytics, String> {
+    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+    let storage = Arc::clone(&services.storage);
+    let catalog = Arc::clone(&services.pricing_catalog);
+
+    tokio::task::spawn_blocking(move || {
+        let today_local = Local::now().date_naive();
+        let usage = scan_and_aggregate_local_tokens(&home, storage.base_dir(), today_local)
+            .map_err(|e| e.to_string())?;
+        let state = storage.get_state_snapshot();
+        Ok(build_local_token_analytics(
+            usage,
+            &state.accounts,
+            &state.settings,
+            &catalog,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -305,6 +339,7 @@ pub fn run() {
     );
     let vault: Arc<dyn CredentialVault> = Arc::new(OsKeyringVault::new());
     let scheduler = Arc::new(QuotaScheduler::new());
+    let pricing_catalog = Arc::new(load_embedded_pricing_catalog());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -312,6 +347,7 @@ pub fn run() {
             storage: Arc::clone(&storage),
             vault: Arc::clone(&vault),
             scheduler: Arc::clone(&scheduler),
+            pricing_catalog,
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -326,6 +362,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_persisted_state,
+            get_pricing_catalog,
+            get_local_token_analytics,
             list_accounts,
             detect_local_cli_credentials,
             import_claude_cli_account,

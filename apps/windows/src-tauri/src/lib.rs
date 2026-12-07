@@ -4,6 +4,7 @@ pub mod providers;
 pub mod storage;
 pub mod tokens;
 pub mod vault;
+pub mod widget;
 
 use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
@@ -26,6 +27,10 @@ use tokens::pricing::{
 };
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault};
+use widget::{
+    apply_widget_window_state, register_click_through_hotkey, set_click_through_state,
+    set_expanded_state, show_and_focus_dashboard,
+};
 
 pub struct AppServices {
     pub storage: Arc<AppStorage>,
@@ -328,8 +333,32 @@ fn save_app_settings(
         .storage
         .update_settings(settings)
         .map_err(|e| e.to_string())?;
+    apply_widget_window_state(&app, &saved);
     let _ = app.emit("usagepulse://settings-updated", &saved);
     Ok(saved)
+}
+
+#[tauri::command]
+fn set_widget_click_through(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    enabled: bool,
+) -> Result<AppSettings, String> {
+    set_click_through_state(&app, services.storage.as_ref(), enabled)
+}
+
+#[tauri::command]
+fn set_widget_expanded(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    expanded: bool,
+) -> Result<AppSettings, String> {
+    set_expanded_state(&app, services.storage.as_ref(), expanded)
+}
+
+#[tauri::command]
+fn open_dashboard_window(app: AppHandle) {
+    show_and_focus_dashboard(&app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -352,6 +381,9 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let svc = app.state::<AppServices>();
+            let initial_settings = svc.storage.get_state_snapshot().settings;
+            apply_widget_window_state(&handle, &initial_settings);
+            register_click_through_hotkey(&handle, Arc::clone(&svc.storage));
             spawn_background_polling_loop(
                 handle,
                 Arc::clone(&svc.scheduler),
@@ -375,7 +407,10 @@ pub fn run() {
             add_claude_session_account,
             update_account_metadata,
             delete_account,
-            save_app_settings
+            save_app_settings,
+            set_widget_click_through,
+            set_widget_expanded,
+            open_dashboard_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running UsagePulse Windows application");

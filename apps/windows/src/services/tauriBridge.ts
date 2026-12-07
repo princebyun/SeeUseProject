@@ -221,7 +221,21 @@ export async function saveAppSettings(
 
 export async function setWidgetClickThrough(enabled: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return enabled;
-  return invoke<boolean>("set_widget_click_through", { enabled });
+  const saved = await invoke<AppSettings>("set_widget_click_through", {
+    enabled,
+  });
+  return saved.widgetClickThrough;
+}
+
+export async function setWidgetExpanded(expanded: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return expanded;
+  const saved = await invoke<AppSettings>("set_widget_expanded", { expanded });
+  return saved.widgetExpanded;
+}
+
+export async function openDashboardWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("open_dashboard_window");
 }
 
 export async function subscribeTauriEvent<T>(

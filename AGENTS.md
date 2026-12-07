@@ -58,7 +58,7 @@ Never batch multiple micro-tasks into a single commit. For **every single micro-
      - Frameless translucent **Always-on-Top Floating Widget** (`alwaysOnTop: true`, `decorations: false`, `skipTaskbar: true`) with Compact Bar ↔ Expanded Card toggle, opacity slider, **Mouse Click-Through Lock** (`set_ignore_cursor_events` + `Ctrl+Shift+U` global hotkey + Tray menu toggle), and dynamic `%` System Tray icon + dashboard popover.
    - **Android-Exclusive Extensions (`apps/android`)**:
      - Clean mobile-focused UI (**no empty/disabled PC local token screens**).
-     - Direct multi-account auth: Secure in-app `WebView` cookie capture for Claude + **AppAuth (`net.openid:appauth`) Chrome Custom Tabs OAuth 2.0 PKCE** for Gemini (avoiding Google's `disallowed_useragent` WebView block).
+     - Direct multi-account auth: Secure in-app `WebView` cookie capture for Claude + **Chrome Custom Tabs OAuth 2.0 PKCE with an in-app loopback redirect receiver (`http://127.0.0.1:<port>/oauth2callback`)** for Gemini (avoiding Google's `disallowed_useragent` WebView block; Google rejects custom-scheme redirects for the default Desktop client, see `shared/PROVIDER_SPECS.md` §2.1).
      - **Persistent Status Bar Header (`ForegroundService`, Android 14+ `specialUse` / `dataSync` compatible)**: Silent ongoing notification rendering live `%` bitmap icons (`IconCompat.createWithBitmap`) directly in the status bar header, supporting **Single Peak `%` Mode** and **Claude + Gemini Dual Icons Mode**, plus rich expanded notification (`5h`/`7d` %, reset date/time, manual Refresh button).
      - **Jetpack Glance Home Widgets**: `2x1` Compact Widget & `4x2` Detailed Multi-Account Widget with `MM/DD(요일) HH:mm` ↔ countdown toggle and manual refresh.
      - **Smart Push Alerts**: `70%` caution, `85%` critical threshold notifications (deduplicated per reset cycle), and **Quota Reset Completed** push notifications.
@@ -97,7 +97,7 @@ seeUseProject/
 │   │           ├── providers/    # claude.rs & gemini.rs HTTP clients + backoff scheduler
 │   │           ├── tokens/       # parser.rs (byte_offset incremental) & pricing.rs (USD/KRW/ROI)
 │   │           └── tray.rs       # Dynamic % icon renderer, popover, click-through hotkey
-│   └── android/                  # Native Kotlin + Jetpack Compose + Jetpack Glance + AppAuth
+│   └── android/                  # Native Kotlin + Jetpack Compose + Jetpack Glance + Custom Tabs
 │       ├── settings.gradle.kts
 │       ├── build.gradle.kts
 │       └── app/
@@ -106,7 +106,7 @@ seeUseProject/
 │               ├── main/java/com/usagepulse/android/
 │               │   ├── core/         # QuotaModels, ResetTimeFormatter, PaceCalculator, Thresholds
 │               │   ├── data/         # SecureAccountStore, ClaudeQuotaClient, GeminiQuotaClient, Repo
-│               │   ├── auth/         # ClaudeLoginWebView, GeminiAppAuthManager (PKCE Custom Tabs)
+│               │   ├── auth/         # ClaudeLoginWebView, GeminiAppAuthManager (Custom Tabs + loopback PKCE)
 │               │   ├── service/      # QuotaForegroundService, StatusBarBitmapIconFactory
 │               │   ├── widget/       # CompactQuotaWidget (2x1), DetailedQuotaWidget (4x2)
 │               │   ├── notification/ # QuotaAlertEvaluator, ResetAlarmReceiver / WorkManager

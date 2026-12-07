@@ -35,7 +35,9 @@ sealed interface StoredCredential {
         val refreshToken: String? = null,
         val expiryEpochMs: Long? = null,
         val clientId: String? = null,
-        val companionProject: String? = null
+        val companionProject: String? = null,
+        /** Only an explicitly provided secret; the default client's public one is never stored. */
+        val clientSecret: String? = null
     ) : StoredCredential {
         override fun toString(): String =
             "GeminiPkceCredential(accessToken=[REDACTED], refreshToken=[REDACTED], expiryEpochMs=$expiryEpochMs)"

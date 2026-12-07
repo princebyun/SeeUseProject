@@ -110,14 +110,16 @@ Used on Windows when an account is auto-imported from `~/.claude/.credentials.js
    ```
 2. **Windows Manual Multi-Account Login**:
    - System Browser Loopback OAuth 2.0 Authorization Code + PKCE (`http://127.0.0.1:<ephemeral_port>/oauth2callback`) using Google OAuth endpoints (`https://accounts.google.com/o/oauth2/v2/auth` & `https://oauth2.googleapis.com/token`) with `prompt=select_account` so users can add any Google account (`Personal`, `Work`) independent of CLI defaults.
-3. **Android Manual Multi-Account Login (`net.openid:appauth`)**:
+3. **Android Manual Multi-Account Login (Chrome Custom Tabs + In-App Loopback Receiver)**:
    - **NEVER use Android `WebView`** for Google sign-in (Google blocks embedded user-agents with `403 disallowed_useragent`).
-   - Use **AppAuth (`AuthorizationService` + Chrome Custom Tabs + OAuth 2.0 PKCE)** with `prompt=select_account` and custom redirect scheme (`com.usagepulse.android:/oauth2redirect`), storing each account's token state independently in Android Keystore (`EncryptedSharedPreferences`).
+   - Open the same authorization URL as Windows (OAuth 2.0 Authorization Code + PKCE `S256`, `prompt=select_account consent`, `access_type=offline`, `state`) in **Chrome Custom Tabs** (`androidx.browser`), with the redirect going to an in-app loopback receiver: `http://127.0.0.1:<ephemeral_port>/oauth2callback` (`ServerSocket` bound to `127.0.0.1`, 180 s timeout, `state` verified before the code exchange). **Do not use a custom URI scheme redirect** (e.g. `com.usagepulse.android:/oauth2redirect`): Google rejects it for the default Desktop client (item 5).
+   - Store each account's token state independently in Android Keystore (`EncryptedSharedPreferences`).
 4. **Token Refresh**:
    - When `now >= expiry_date - 60_000`, refresh via `POST https://oauth2.googleapis.com/token` (`grant_type=refresh_token` + `client_id` + `client_secret` per item 5) and persist the updated `access_token` + `expiry_date` to the OS Vault.
 5. **OAuth Client Credentials (Default = Gemini CLI Public Installed-App Client)**:
    - The default `client_id` `681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com` is the Gemini CLI's **Desktop (installed app)** client. Google requires its public `client_secret` (`DEFAULT_GOOGLE_CLIENT_SECRET`, from gemini-cli `packages/core/src/code_assist/oauth2.ts`; not confidential for installed apps per Google's OAuth docs) on **every** token request (`authorization_code` exchange and `refresh_token`); otherwise Google answers `400 invalid_request: client_secret is missing.`
-   - Secret resolution: user-entered custom secret → `USAGEPULSE_GOOGLE_CLIENT_SECRET` (Windows) → default public secret **only when `client_id` is the default** (a custom client ID never receives the default secret). Persist only explicitly provided secrets and resolve the default at request time (this also covers CLI-imported `oauth_creds.json` accounts, which carry no client fields).
+   - Desktop clients accept **only loopback redirects** (`http://127.0.0.1:<port>/...`, any port); custom URI schemes are rejected with `400 invalid_request: Custom scheme URI not allowed.` Windows (item 2) and Android (item 3) therefore both use the loopback redirect.
+   - Secret resolution: user-entered custom secret → `USAGEPULSE_GOOGLE_CLIENT_SECRET` (Windows) → default public secret **only when `client_id` is the default** (a custom client ID never receives the default secret). Persist only explicitly provided secrets and resolve the default at request time (this also covers CLI-imported `oauth_creds.json` accounts, which carry no client fields, and Android accounts stored before `T6.3`).
    - On token endpoint failures, surface Google's `error` / `error_description` fields (never token values).
 
 ### 2.2 Real-Time Quota Polling (`cloudcode-pa.googleapis.com`)

@@ -296,7 +296,7 @@ private fun EmptyAccountsCard(onAddClick: () -> Unit) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Claude 웹 보안 로그인과 Google AppAuth(Chrome Custom Tabs PKCE)로 기기 기본 계정과 무관하게 Personal · Work 다중 계정을 연결하세요.",
+                text = "Claude 웹 보안 로그인과 Google 로그인(Chrome Custom Tabs PKCE)으로 기기 기본 계정과 무관하게 Personal · Work 다중 계정을 연결하세요.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -468,7 +468,7 @@ private fun AddAccountDialog(
                     onClick = { onChooseGeminiAppAuth(alias) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Gemini AppAuth (Custom Tabs PKCE)")
+                    Text("Gemini Google 로그인 (Custom Tabs PKCE)")
                 }
             }
         },

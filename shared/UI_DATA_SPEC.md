@@ -12,7 +12,7 @@ This specification defines the **100% shared core contract** implemented identic
 - `ProviderType`: `"claude"` | `"gemini"`
 - `AuthMethod`:
   - Claude: `"web_session"` (preferred `claude.ai` cookie) | `"cli_oauth"` (`~/.claude/.credentials.json` on Windows)
-  - Gemini: `"oauth_pkce"` (Loopback PKCE on Windows / AppAuth Custom Tabs PKCE on Android) | `"cli_oauth"` (`~/.gemini/oauth_creds.json` on Windows)
+  - Gemini: `"oauth_pkce"` (Loopback PKCE on Windows / Chrome Custom Tabs + in-app loopback PKCE on Android) | `"cli_oauth"` (`~/.gemini/oauth_creds.json` on Windows)
 
 ### 1.2 `ProviderAccount`
 Each connected account is strictly independent (`Personal`, `Work`, etc.):

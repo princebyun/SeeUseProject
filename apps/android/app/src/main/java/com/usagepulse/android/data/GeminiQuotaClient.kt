@@ -1,6 +1,8 @@
 package com.usagepulse.android.data
 
-import com.usagepulse.android.auth.GeminiAppAuthManager
+import com.usagepulse.android.auth.GoogleOAuthConfig
+import com.usagepulse.android.auth.GoogleOAuthException
+import com.usagepulse.android.auth.GoogleTokenClient
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
@@ -10,14 +12,14 @@ import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.WindowKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.time.Instant
 import java.util.Locale
 
@@ -27,9 +29,11 @@ data class GeminiFetchResult(
 )
 
 class GeminiQuotaClient(
-    private val httpClient: OkHttpClient = OkHttpClient()
+    private val httpClient: OkHttpClient = OkHttpClient(),
+    tokenEndpoint: String = GoogleOAuthConfig.TOKEN_ENDPOINT
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val tokenClient = GoogleTokenClient(httpClient, tokenEndpoint)
 
     suspend fun fetchQuota(
         account: ProviderAccount,
@@ -140,33 +144,31 @@ class GeminiQuotaClient(
     private fun refreshAccessToken(
         cred: StoredCredential.GeminiPkceCredential
     ): StoredCredential.GeminiPkceCredential {
-        val rt = cred.refreshToken ?: throw QuotaFetchException.AuthExpired("리프레시 토큰 없음")
-        val clientId = cred.clientId ?: GeminiAppAuthManager.DEFAULT_ANDROID_GOOGLE_CLIENT_ID
-        val form = FormBody.Builder()
-            .add("client_id", clientId)
-            .add("refresh_token", rt)
-            .add("grant_type", "refresh_token")
-            .build()
-
-        val req = Request.Builder()
-            .url(GeminiAppAuthManager.GOOGLE_TOKEN_ENDPOINT)
-            .post(form)
-            .build()
-
-        val resp = try {
-            httpClient.newCall(req).execute()
-        } catch (e: Exception) {
-            throw QuotaFetchException.NetworkError(e.message ?: "토큰 갱신 네트워크 오류")
-        }
-        resp.use { r ->
-            if (!r.isSuccessful) {
-                throw QuotaFetchException.AuthExpired("Google 토큰 갱신 실패 (HTTP ${r.code})")
+        val refreshToken = cred.refreshToken
+            ?: throw QuotaFetchException.AuthExpired("리프레시 토큰 없음")
+        val clientId = cred.clientId ?: GoogleOAuthConfig.DEFAULT_CLIENT_ID
+        val tokens = try {
+            tokenClient.refreshAccessToken(
+                clientId = clientId,
+                clientSecret = GoogleOAuthConfig.resolveClientSecret(clientId, cred.clientSecret),
+                refreshToken = refreshToken
+            )
+        } catch (e: GoogleOAuthException) {
+            throw when {
+                e.httpStatus >= 500 -> QuotaFetchException.ServerError(e.httpStatus)
+                e.httpStatus == 429 -> QuotaFetchException.RateLimited(null)
+                else -> QuotaFetchException.AuthExpired("Google 토큰 갱신 실패: ${e.message}")
             }
-            val raw = r.body?.string() ?: throw QuotaFetchException.ParseError("빈 토큰 응답")
-            val dto = json.decodeFromString<GoogleRefreshDto>(raw)
-            val expiry = dto.expiresIn?.let { System.currentTimeMillis() + it * 1000L }
-            return cred.copy(accessToken = dto.accessToken, expiryEpochMs = expiry)
+        } catch (e: IOException) {
+            throw QuotaFetchException.NetworkError(e.message ?: "토큰 갱신 네트워크 오류")
+        } catch (_: SerializationException) {
+            // The parser message may quote the response body, so it is not shown.
+            throw QuotaFetchException.ParseError("Google 토큰 갱신 응답을 해석할 수 없습니다.")
         }
+        return cred.copy(
+            accessToken = tokens.accessToken,
+            expiryEpochMs = tokens.expiresInSeconds?.let { System.currentTimeMillis() + it * 1000L }
+        )
     }
 
     companion object {
@@ -294,10 +296,4 @@ class GeminiQuotaClient(
 
     @Serializable
     private data class TierDto(val name: String? = null)
-
-    @Serializable
-    private data class GoogleRefreshDto(
-        @SerialName("access_token") val accessToken: String,
-        @SerialName("expires_in") val expiresIn: Long? = null
-    )
 }

@@ -15,8 +15,6 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-
-        manifestPlaceholders["appAuthRedirectScheme"] = "com.usagepulse.android"
     }
 
     buildTypes {
@@ -69,8 +67,8 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")
 
-    // OAuth 2.0 PKCE via Chrome Custom Tabs (avoids Google disallowed_useragent WebView block)
-    implementation("net.openid:appauth:0.11.1")
+    // Google OAuth 2.0 PKCE in Chrome Custom Tabs (avoids Google's disallowed_useragent WebView
+    // block) with an in-app loopback redirect receiver (auth/GoogleOAuthLoopback.kt)
     implementation("androidx.browser:browser:1.8.0")
 
     // Android Keystore + EncryptedSharedPreferences for isolated ProviderAccount secrets

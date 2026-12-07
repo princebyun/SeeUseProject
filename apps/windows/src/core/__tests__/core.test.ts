@@ -126,4 +126,27 @@ describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
     expect(underPaceRemaining.markerPositionPercent).toBeCloseTo(50, 2);
     expect(underPaceRemaining.verdict).toBe("under_pace");
   });
+
+  it("omits Pace Marker for unknown cycle length and uses short-term reset formatting", () => {
+    const now = "2026-12-07T05:48:00Z"; // 14:48 KST Mon
+    const reset = "2026-12-07T07:30:00Z"; // 16:30 KST Mon
+
+    const pace = calculatePace(
+      {
+        windowKind: "unknown",
+        cycleDurationSeconds: null,
+        usedPercent: 67.5,
+        resetsAt: reset,
+      },
+      Date.parse(now),
+      "used",
+    );
+    expect(pace.showPaceMarker).toBe(false);
+    expect(formatResetFull(reset, "unknown", now, TZ)).toBe(
+      "오늘 오후 4:30 (1h 42m 후)",
+    );
+    expect(formatResetCompact(reset, "unknown", "datetime", now, TZ)).toBe(
+      "오늘 16:30",
+    );
+  });
 });

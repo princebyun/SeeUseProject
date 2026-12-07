@@ -35,6 +35,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     tokenAnalytics,
     pricingCatalog,
     detectedCli,
+    antigravityDetection,
     isRefreshing,
     nowMs,
     reloadAll,
@@ -185,6 +186,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
         open={accountModalOpen}
         accounts={accounts}
         detectedCli={detectedCli}
+        antigravityDetection={antigravityDetection}
         catalog={pricingCatalog}
         initialEditingAccount={editingAccount}
         onChanged={reloadAll}

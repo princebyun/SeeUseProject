@@ -193,4 +193,73 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     });
     container.remove();
   });
+
+  it("renders Antigravity stale snapshot with last known Gemini pool, notice banner, and no Pace Marker", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+    const nowMs = Date.parse("2026-12-07T05:48:00Z");
+
+    const agyAccount: ProviderAccount = {
+      accountId: "agy-1",
+      provider: "gemini",
+      alias: "Antigravity",
+      emailOrIdentifier: "user@example.com",
+      authMethod: "antigravity_local",
+      planLabel: "Google AI Pro",
+      monthlySubscriptionUsd: 20,
+      enabled: true,
+      authStatus: "active",
+      createdAt: "2026-12-07T00:00:00Z",
+    };
+
+    const agyStaleSnap: AccountQuotaSnapshot = {
+      accountId: "agy-1",
+      provider: "gemini",
+      fetchedAt: "2026-12-07T05:30:00Z",
+      peakUsedPercent: 67.5,
+      isStale: true,
+      errorMessage: "Antigravity를 실행하면 갱신됩니다",
+      windows: [
+        {
+          windowId: "antigravity_gemini_pool_1",
+          label: "Gemini 통합 한도",
+          shortLabel: "Gemini",
+          windowKind: "unknown",
+          cycleDurationSeconds: null,
+          usedPercent: 67.5,
+          remainingPercent: 32.5,
+          resetsAt: "2026-12-07T07:30:00Z",
+        },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        <AccountQuotaCard
+          account={agyAccount}
+          snapshot={agyStaleSnap}
+          displayMode="used"
+          compactResetMode="datetime"
+          onToggleCompactResetMode={() => {}}
+          nowMs={nowMs}
+          timeZone="Asia/Seoul"
+        />,
+      );
+    });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Antigravity");
+    expect(text).toContain("Gemini 통합 한도");
+    expect(text).toContain("67.5% 사용");
+    expect(text).toContain("Antigravity를 실행하면 갱신됩니다");
+    expect(
+      container.querySelector('[data-testid^="pace-marker-"]'),
+    ).toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

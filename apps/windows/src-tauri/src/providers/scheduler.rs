@@ -1,4 +1,6 @@
-use crate::models::{AccountQuotaSnapshot, AuthStatus, ProviderAccount, ProviderType};
+use crate::auth::resolve_user_home_dir;
+use crate::models::{AccountQuotaSnapshot, AuthMethod, AuthStatus, ProviderAccount, ProviderType};
+use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::fetch_claude_quota;
 use crate::providers::gemini::fetch_gemini_quota;
 use crate::providers::{compute_backoff_delay_seconds, ProviderFetchError};
@@ -6,6 +8,7 @@ use crate::storage::AppStorage;
 use crate::vault::CredentialVault;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -42,6 +45,19 @@ impl QuotaScheduler {
         is_manual: bool,
         storage: &AppStorage,
         vault: &dyn CredentialVault,
+    ) -> Option<AccountQuotaSnapshot> {
+        let home = resolve_user_home_dir().ok();
+        self.poll_account_with_home(account, is_manual, storage, vault, home.as_deref())
+            .await
+    }
+
+    pub async fn poll_account_with_home(
+        &self,
+        account: ProviderAccount,
+        is_manual: bool,
+        storage: &AppStorage,
+        vault: &dyn CredentialVault,
+        home_dir: Option<&Path>,
     ) -> Option<AccountQuotaSnapshot> {
         if !account.enabled {
             return None;
@@ -86,31 +102,55 @@ impl QuotaScheduler {
             entry.last_attempt_at = Some(now);
         }
 
-        let creds = match vault.get_credentials(account.provider, &account.account_id) {
-            Ok(c) => c,
-            Err(e) => {
-                let mut updated = account.clone();
-                updated.auth_status = AuthStatus::AuthExpired;
-                let _ = storage.upsert_account(updated);
-                return self.mark_stale_snapshot(
-                    storage,
-                    &account,
-                    format!("저장된 인증 정보가 없습니다: {e}"),
-                );
+        // Local Antigravity source reads live hub files directly with NO stored vault credential.
+        let fetch_result: Result<
+            (AccountQuotaSnapshot, Option<String>, Option<String>, Option<String>),
+            ProviderFetchError,
+        > = if account.provider == ProviderType::Gemini
+            && account.auth_method == AuthMethod::AntigravityLocal
+        {
+            match home_dir {
+                Some(dir) => fetch_antigravity_quota_from_home(&account.account_id, dir)
+                    .await
+                    .map(|o| {
+                        (
+                            o.snapshot,
+                            None,
+                            o.discovered_plan_label,
+                            o.discovered_email,
+                        )
+                    }),
+                None => Err(ProviderFetchError::SourceNotRunning(
+                    crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT.to_string(),
+                )),
+            }
+        } else {
+            let creds = match vault.get_credentials(account.provider, &account.account_id) {
+                Ok(c) => c,
+                Err(e) => {
+                    let mut updated = account.clone();
+                    updated.auth_status = AuthStatus::AuthExpired;
+                    let _ = storage.upsert_account(updated);
+                    return self.mark_stale_snapshot(
+                        storage,
+                        &account,
+                        format!("저장된 인증 정보가 없습니다: {e}"),
+                    );
+                }
+            };
+
+            match account.provider {
+                ProviderType::Claude => fetch_claude_quota(&self.http, &account, &creds)
+                    .await
+                    .map(|o| (o.snapshot, o.discovered_org_id, o.discovered_plan_label, None)),
+                ProviderType::Gemini => fetch_gemini_quota(&self.http, &account, &creds, vault)
+                    .await
+                    .map(|o| (o.snapshot, None, o.discovered_plan_label, None)),
             }
         };
 
-        let fetch_result = match account.provider {
-            ProviderType::Claude => fetch_claude_quota(&self.http, &account, &creds)
-                .await
-                .map(|o| (o.snapshot, o.discovered_org_id, o.discovered_plan_label)),
-            ProviderType::Gemini => fetch_gemini_quota(&self.http, &account, &creds, vault)
-                .await
-                .map(|o| (o.snapshot, None, o.discovered_plan_label)),
-        };
-
         match fetch_result {
-            Ok((snapshot, discovered_org, discovered_plan)) => {
+            Ok((snapshot, discovered_org, discovered_plan, discovered_email)) => {
                 {
                     let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
                     if let Some(entry) = guard.get_mut(&account.account_id) {
@@ -124,7 +164,14 @@ impl QuotaScheduler {
                 if let Some(org) = discovered_org {
                     updated.organization_id = Some(org);
                 }
-                if updated.plan_label.is_none() {
+                if account.auth_method == AuthMethod::AntigravityLocal {
+                    if let Some(plan) = discovered_plan {
+                        updated.plan_label = Some(plan);
+                    }
+                    if let Some(email) = discovered_email {
+                        updated.email_or_identifier = Some(email);
+                    }
+                } else if updated.plan_label.is_none() {
                     updated.plan_label = discovered_plan;
                 }
                 let _ = storage.upsert_account(updated);
@@ -296,4 +343,86 @@ pub fn spawn_background_polling_loop(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{QuotaWindow, WindowKind};
+    use crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT;
+    use crate::vault::InMemoryVault;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn antigravity_not_running_keeps_last_snapshot_active_without_vault_or_backoff() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        let acct = ProviderAccount {
+            account_id: "agy-local-1".to_string(),
+            provider: ProviderType::Gemini,
+            alias: "Antigravity".to_string(),
+            email_or_identifier: None,
+            organization_id: None,
+            auth_method: AuthMethod::AntigravityLocal,
+            plan_label: Some("Google AI Pro".to_string()),
+            monthly_subscription_usd: 20.0,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: Utc::now().to_rfc3339(),
+            last_success_at: Some("2026-12-08T00:00:00Z".to_string()),
+            backoff_until: None,
+        };
+        storage.upsert_account(acct.clone()).unwrap();
+        storage
+            .save_snapshot(AccountQuotaSnapshot {
+                account_id: acct.account_id.clone(),
+                provider: ProviderType::Gemini,
+                fetched_at: "2026-12-08T00:00:00Z".to_string(),
+                windows: vec![QuotaWindow {
+                    window_id: "antigravity_gemini_pool_1".to_string(),
+                    label: "Gemini 통합 한도".to_string(),
+                    short_label: "Gemini".to_string(),
+                    window_kind: WindowKind::Unknown,
+                    cycle_duration_seconds: None,
+                    used_percent: 33.0,
+                    remaining_percent: 67.0,
+                    resets_at: Some("2026-12-08T04:00:00Z".to_string()),
+                    model_tag: Some("Gemini".to_string()),
+                    extra_credits_used_usd: None,
+                    extra_credits_limit_usd: None,
+                }],
+                peak_used_percent: 33.0,
+                is_stale: false,
+                error_message: None,
+            })
+            .unwrap();
+
+        let snap = scheduler
+            .poll_account_with_home(acct.clone(), true, &storage, &vault, Some(fake_home.path()))
+            .await
+            .unwrap();
+
+        // Retains previous window data, marks stale with notice
+        assert!(snap.is_stale);
+        assert_eq!(
+            snap.error_message.as_deref(),
+            Some(ANTIGRAVITY_NOT_RUNNING_HINT)
+        );
+        assert_eq!(snap.windows.len(), 1);
+        assert_eq!(snap.peak_used_percent, 33.0);
+
+        // Account stays Active with NO backoff (never AuthExpired!)
+        let persisted = storage.get_state_snapshot();
+        let saved_acct = persisted
+            .accounts
+            .iter()
+            .find(|a| a.account_id == "agy-local-1")
+            .unwrap();
+        assert_eq!(saved_acct.auth_status, AuthStatus::Active);
+        assert_eq!(saved_acct.backoff_until, None);
+    }
 }

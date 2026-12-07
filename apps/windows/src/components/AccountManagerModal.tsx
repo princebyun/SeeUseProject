@@ -1,4 +1,5 @@
 import {
+  Cpu,
   Download,
   Globe,
   KeyRound,
@@ -9,12 +10,14 @@ import {
 import { useState } from "react";
 import {
   addClaudeSessionAccount,
+  connectAntigravityAccount,
   deleteAccount,
   importClaudeCliAccount,
   importGeminiCliAccount,
   openClaudeWebviewLogin,
   startGeminiPkceLogin,
   updateAccountMetadata,
+  type AntigravityDetection,
   type DetectedCliCredentials,
   type PricingCatalogPayload,
 } from "../services/tauriBridge";
@@ -24,6 +27,7 @@ interface AccountManagerModalProps {
   open: boolean;
   accounts: ProviderAccount[];
   detectedCli: DetectedCliCredentials;
+  antigravityDetection: AntigravityDetection;
   catalog: PricingCatalogPayload | null;
   initialEditingAccount?: ProviderAccount | null;
   onChanged: () => Promise<void>;
@@ -34,6 +38,7 @@ export function AccountManagerModal({
   open,
   accounts,
   detectedCli,
+  antigravityDetection,
   catalog,
   initialEditingAccount,
   onChanged,
@@ -118,13 +123,44 @@ export function AccountManagerModal({
             </div>
           )}
 
-          {/* 1. Local CLI Auto-Discovery */}
-          {(detectedCli.claudeCliFound || detectedCli.geminiCliFound) && (
+          {/* 1. Local CLI & Antigravity Auto-Discovery */}
+          {(antigravityDetection.installed ||
+            antigravityDetection.running ||
+            detectedCli.claudeCliFound ||
+            detectedCli.geminiCliFound) && (
             <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
               <div className="text-xs font-semibold text-slate-200">
-                자동 감지된 PC 로컬 CLI 인증 세션
+                자동 감지된 PC 로컬 AI 도구 (비밀값 저장 없음)
               </div>
               <div className="flex flex-wrap gap-2">
+                {(antigravityDetection.installed ||
+                  antigravityDetection.running) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction(async () => {
+                        await connectAntigravityAccount("Antigravity");
+                        setStatusMessage(
+                          antigravityDetection.running
+                            ? "로컬 Antigravity Gemini 사용량 연결이 완료되었습니다."
+                            : "Antigravity 연결이 등록되었습니다. Antigravity를 실행하면 자동으로 갱신됩니다.",
+                        );
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                    <span>
+                      Antigravity 사용량 연결 (
+                      {antigravityDetection.running
+                        ? `실행 중${antigravityDetection.lsVersion ? ` · v${antigravityDetection.lsVersion}` : ""}`
+                        : "설치됨"}
+                      )
+                    </span>
+                  </button>
+                )}
+
                 {detectedCli.claudeCliFound && (
                   <button
                     type="button"

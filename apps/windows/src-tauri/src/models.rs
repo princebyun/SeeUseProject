@@ -22,6 +22,7 @@ impl ProviderType {
 pub enum AuthMethod {
     WebSession,
     CliOauth,
+    AntigravityLocal,
     OauthPkce,
 }
 

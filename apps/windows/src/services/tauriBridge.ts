@@ -26,6 +26,12 @@ export interface DetectedCliCredentials {
   geminiHasRefreshToken: boolean;
 }
 
+export interface AntigravityDetection {
+  installed: boolean;
+  running: boolean;
+  lsVersion?: string | null;
+}
+
 export interface PricingCatalogPayload {
   schemaVersion: number;
   updatedAt: string;
@@ -150,6 +156,25 @@ export async function detectCliCredentials(): Promise<DetectedCliCredentials> {
     };
   }
   return invoke<DetectedCliCredentials>("detect_local_cli_credentials");
+}
+
+export async function detectAntigravity(): Promise<AntigravityDetection> {
+  if (!isTauriRuntime()) {
+    return {
+      installed: false,
+      running: false,
+      lsVersion: null,
+    };
+  }
+  return invoke<AntigravityDetection>("detect_antigravity");
+}
+
+export async function connectAntigravityAccount(
+  alias?: string,
+): Promise<ProviderAccount> {
+  return invoke<ProviderAccount>("connect_antigravity_account", {
+    alias: alias || null,
+  });
 }
 
 export async function importClaudeCliAccount(

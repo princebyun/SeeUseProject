@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import pricingFallback from "../../../../shared/pricing.json";
 import {
+  detectAntigravity,
   detectCliCredentials,
   fetchLocalTokenAnalytics,
   fetchPersistedState,
@@ -9,6 +10,7 @@ import {
   refreshAllQuotas,
   saveAppSettings,
   subscribeTauriEvent,
+  type AntigravityDetection,
   type DetectedCliCredentials,
   type PersistedStatePayload,
   type PricingCatalogPayload,
@@ -45,11 +47,17 @@ export function useUsagePulseState() {
     geminiCliFound: false,
     geminiHasRefreshToken: false,
   });
+  const [antigravityDetection, setAntigravityDetection] =
+    useState<AntigravityDetection>({
+      installed: false,
+      running: false,
+      lsVersion: null,
+    });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const reloadAll = useCallback(async () => {
-    const [persisted, catalog, tokens, cli] = await Promise.all([
+    const [persisted, catalog, tokens, cli, agy] = await Promise.all([
       fetchPersistedState(),
       fetchPricingCatalog(),
       fetchLocalTokenAnalytics().catch(() => null),
@@ -58,6 +66,11 @@ export function useUsagePulseState() {
         geminiCliFound: false,
         geminiHasRefreshToken: false,
       })),
+      detectAntigravity().catch(() => ({
+        installed: false,
+        running: false,
+        lsVersion: null,
+      })),
     ]);
     setAccounts(persisted.accounts);
     setSnapshots(persisted.snapshots);
@@ -65,6 +78,7 @@ export function useUsagePulseState() {
     setPricingCatalog(catalog);
     if (tokens) setTokenAnalytics(tokens);
     setDetectedCli(cli);
+    setAntigravityDetection(agy);
   }, []);
 
   useEffect(() => {
@@ -173,6 +187,7 @@ export function useUsagePulseState() {
     tokenAnalytics,
     pricingCatalog,
     detectedCli,
+    antigravityDetection,
     isRefreshing,
     nowMs,
     reloadAll,

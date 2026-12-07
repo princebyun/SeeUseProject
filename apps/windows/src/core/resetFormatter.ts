@@ -127,7 +127,11 @@ export function formatCountdown(diffMs: number): CountdownStrings {
 }
 
 function isShortTermWindow(windowKind: WindowKind): boolean {
-  return windowKind === "rolling_5h" || windowKind === "daily_24h";
+  return (
+    windowKind === "rolling_5h" ||
+    windowKind === "daily_24h" ||
+    windowKind === "unknown"
+  );
 }
 
 /**

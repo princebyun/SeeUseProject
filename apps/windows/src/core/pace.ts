@@ -16,7 +16,7 @@ export interface PaceInfo {
 
 export function getDefaultCycleSeconds(
   windowKind: QuotaWindow["windowKind"],
-): number {
+): number | null {
   switch (windowKind) {
     case "rolling_5h":
       return 18_000;
@@ -26,6 +26,8 @@ export function getDefaultCycleSeconds(
       return 604_800;
     case "monthly_extra":
       return 2_592_000;
+    case "unknown":
+      return null;
   }
 }
 
@@ -41,7 +43,11 @@ export function calculatePace(
   nowEpochMs: number = Date.now(),
   displayMode: QuotaDisplayMode = "used",
 ): PaceInfo {
-  if (!window.resetsAt || window.windowKind === "monthly_extra") {
+  if (
+    !window.resetsAt ||
+    window.windowKind === "monthly_extra" ||
+    window.windowKind === "unknown"
+  ) {
     return {
       showPaceMarker: false,
       elapsedPercent: 0,
@@ -65,9 +71,19 @@ export function calculatePace(
   }
 
   const cycleSec =
-    window.cycleDurationSeconds > 0
+    window.cycleDurationSeconds != null && window.cycleDurationSeconds > 0
       ? window.cycleDurationSeconds
       : getDefaultCycleSeconds(window.windowKind);
+  if (cycleSec == null || cycleSec <= 0) {
+    return {
+      showPaceMarker: false,
+      elapsedPercent: 0,
+      markerPositionPercent: 0,
+      paceDelta: 0,
+      verdict: "on_pace",
+      verdictLabelKo: "적정 속도",
+    };
+  }
   const cycleMs = cycleSec * 1000;
   const rawRemainingMs = resetMs - nowEpochMs;
 

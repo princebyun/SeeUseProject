@@ -1,4 +1,4 @@
-import { AlertTriangle, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
 import { getThresholdStyle } from "../core";
 import type {
   AccountQuotaSnapshot,
@@ -54,6 +54,11 @@ export function AccountQuotaCard({
             >
               {providerTitle}
             </span>
+            {account.authMethod === "antigravity_local" && (
+              <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                Antigravity
+              </span>
+            )}
             <h3 className="truncate text-base font-semibold text-white">
               {account.alias}
             </h3>
@@ -121,6 +126,16 @@ export function AccountQuotaCard({
           </span>
         </div>
       )}
+
+      {/* Local source stale notice (Antigravity / Gemini CLI not running) while retaining last known values */}
+      {account.authStatus === "active" &&
+        snapshot?.isStale &&
+        snapshot.errorMessage && (
+          <div className="mb-3 flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+            <Info className="h-4 w-4 shrink-0" />
+            <span>{snapshot.errorMessage}</span>
+          </div>
+        )}
 
       {/* Quota Windows */}
       {snapshot && snapshot.windows.length > 0 ? (

@@ -165,6 +165,11 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                 return (
                   <div
                     key={acct.accountId}
+                    title={
+                      snap?.isStale && snap.errorMessage
+                        ? snap.errorMessage
+                        : undefined
+                    }
                     className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] shrink-0"
                   >
                     <span
@@ -240,6 +245,14 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                         {acct.planLabel}
                       </span>
                     </div>
+
+                    {snap?.isStale &&
+                      snap.errorMessage &&
+                      acct.authStatus === "active" && (
+                        <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-200">
+                          {snap.errorMessage}
+                        </div>
+                      )}
 
                     {snap?.windows.slice(0, 3).map((win) => (
                       <QuotaBarWithPace

@@ -18,6 +18,7 @@ use models::{
     AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount,
     ProviderType,
 };
+use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -107,6 +108,89 @@ fn list_accounts(services: State<'_, AppServices>) -> Vec<ProviderAccount> {
 fn detect_local_cli_credentials() -> Result<DetectedCliCredentials, String> {
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     Ok(detect_cli_credentials_in(&home))
+}
+
+#[tauri::command]
+fn detect_antigravity() -> Result<AntigravityDetection, String> {
+    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+    Ok(detect_antigravity_in_home(&home))
+}
+
+#[tauri::command]
+async fn connect_antigravity_account(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    alias: Option<String>,
+) -> Result<ProviderAccount, String> {
+    let chosen_alias = alias
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Antigravity")
+        .to_string();
+
+    // Maintain a single local Antigravity account (display metadata updates automatically on poll).
+    let existing = services
+        .storage
+        .list_accounts()
+        .into_iter()
+        .find(|a| {
+            a.provider == ProviderType::Gemini && a.auth_method == AuthMethod::AntigravityLocal
+        });
+
+    let account = match existing {
+        Some(mut acct) => {
+            acct.alias = chosen_alias;
+            acct.enabled = true;
+            acct.auth_status = AuthStatus::Active;
+            acct.backoff_until = None;
+            acct
+        }
+        None => ProviderAccount {
+            account_id: Uuid::new_v4().to_string(),
+            provider: ProviderType::Gemini,
+            alias: chosen_alias,
+            email_or_identifier: None,
+            organization_id: None,
+            auth_method: AuthMethod::AntigravityLocal,
+            plan_label: Some("Google AI Pro".to_string()),
+            monthly_subscription_usd: 20.0,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: Utc::now().to_rfc3339(),
+            last_success_at: None,
+            backoff_until: None,
+        },
+    };
+
+    let saved = services
+        .storage
+        .upsert_account(account)
+        .map_err(|e| e.to_string())?;
+
+    // Immediately poll so Gemini usage & plan metadata populate right away when Antigravity is running.
+    let _ = services
+        .scheduler
+        .poll_account(
+            saved.clone(),
+            true,
+            services.storage.as_ref(),
+            services.vault.as_ref(),
+        )
+        .await;
+
+    let refreshed_state = services.storage.get_state_snapshot();
+    let final_acct = refreshed_state
+        .accounts
+        .iter()
+        .find(|a| a.account_id == saved.account_id)
+        .cloned()
+        .unwrap_or(saved);
+
+    refresh_tray_from_state(&app, &refreshed_state);
+    let _ = app.emit("usagepulse://accounts-updated", &final_acct);
+    let _ = app.emit("usagepulse://quotas-updated", &refreshed_state);
+    Ok(final_acct)
 }
 
 #[tauri::command]
@@ -415,6 +499,8 @@ pub fn run() {
             get_local_token_analytics,
             list_accounts,
             detect_local_cli_credentials,
+            detect_antigravity,
+            connect_antigravity_account,
             import_claude_cli_account,
             import_gemini_cli_account,
             open_claude_webview_login,

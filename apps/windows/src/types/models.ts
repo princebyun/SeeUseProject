@@ -1,6 +1,10 @@
 export type ProviderType = "claude" | "gemini";
 
-export type AuthMethod = "web_session" | "cli_oauth" | "oauth_pkce";
+export type AuthMethod =
+  | "web_session"
+  | "cli_oauth"
+  | "antigravity_local"
+  | "oauth_pkce";
 
 export type AuthStatus = "active" | "rate_limited" | "auth_expired" | "error";
 
@@ -8,7 +12,8 @@ export type WindowKind =
   | "rolling_5h"
   | "daily_24h"
   | "weekly_7d"
-  | "monthly_extra";
+  | "monthly_extra"
+  | "unknown";
 
 export type QuotaDisplayMode = "used" | "remaining";
 
@@ -39,7 +44,7 @@ export interface QuotaWindow {
   label: string;
   shortLabel: string;
   windowKind: WindowKind;
-  cycleDurationSeconds: number;
+  cycleDurationSeconds?: number | null;
   usedPercent: number;
   remainingPercent: number;
   resetsAt?: string | null;

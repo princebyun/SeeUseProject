@@ -1,27 +1,47 @@
 package com.usagepulse.android
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import com.usagepulse.android.ui.UsagePulseTheme
+import com.usagepulse.android.ui.dashboard.UsagePulseDashboardScreen
+import com.usagepulse.android.ui.dashboard.UsagePulseViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private val viewModel: UsagePulseViewModel by viewModels()
+
+    private val geminiAuthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.completeGeminiPkceCallback(result.data)
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* handled gracefully */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("UsagePulse Android")
-                    }
-                }
+            UsagePulseTheme {
+                UsagePulseDashboardScreen(
+                    viewModel = viewModel,
+                    onLaunchGeminiPkce = { alias ->
+                        val intent = viewModel.prepareGeminiPkceIntent(alias)
+                        geminiAuthLauncher.launch(intent)
+                    },
+                    onSyncForegroundService = { /* wired in T5.2 QuotaForegroundService */ }
+                )
             }
         }
     }

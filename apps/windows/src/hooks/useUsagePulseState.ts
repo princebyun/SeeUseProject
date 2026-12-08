@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   detectAntigravity,
@@ -42,6 +42,10 @@ export function useUsagePulseState() {
   const [tokenAnalyticsError, setTokenAnalyticsError] = useState<string | null>(
     null,
   );
+  const [selectedTokenMonth, setSelectedTokenMonthState] = useState<
+    string | null
+  >(null);
+  const selectedTokenMonthRef = useRef<string | null>(null);
   const [pricingCatalog, setPricingCatalog] =
     useState<PricingCatalogPayload | null>(null);
   const [detectedCli, setDetectedCli] = useState<DetectedCliCredentials>({
@@ -57,17 +61,33 @@ export function useUsagePulseState() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const refreshTokenAnalytics = useCallback(async () => {
-    try {
-      const res = await fetchLocalTokenAnalytics();
-      setTokenAnalytics(res);
-      setTokenAnalyticsError(null);
-      return res;
-    } catch (err) {
-      setTokenAnalyticsError(extractErrorMessage(err));
-      return null;
-    }
-  }, []);
+  const refreshTokenAnalytics = useCallback(
+    async (monthKeyOverride?: string | null) => {
+      const targetMonth =
+        monthKeyOverride !== undefined
+          ? monthKeyOverride
+          : selectedTokenMonthRef.current;
+      try {
+        const res = await fetchLocalTokenAnalytics(targetMonth);
+        setTokenAnalytics(res);
+        setTokenAnalyticsError(null);
+        return res;
+      } catch (err) {
+        setTokenAnalyticsError(extractErrorMessage(err));
+        return null;
+      }
+    },
+    [],
+  );
+
+  const selectTokenMonth = useCallback(
+    (monthKey: string | null) => {
+      selectedTokenMonthRef.current = monthKey;
+      setSelectedTokenMonthState(monthKey);
+      void refreshTokenAnalytics(monthKey);
+    },
+    [refreshTokenAnalytics],
+  );
 
   const reloadAll = useCallback(async () => {
     const [persisted, catalog, cli, agy] = await Promise.all([
@@ -202,6 +222,8 @@ export function useUsagePulseState() {
     settings,
     tokenAnalytics,
     tokenAnalyticsError,
+    selectedTokenMonth,
+    selectTokenMonth,
     pricingCatalog,
     detectedCli,
     antigravityDetection,

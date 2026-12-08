@@ -64,6 +64,21 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   const isLocked = settings.widgetClickThrough;
   const opacity = Math.min(1, Math.max(0.25, settings.widgetOpacity || 0.92));
 
+  // Widget always displays the current calendar month's token cost & ROI (never switched by Dashboard).
+  const currentMonthSummary =
+    tokenAnalytics?.currentMonth ?? tokenAnalytics?.month30d;
+  const currentMonthRoi =
+    tokenAnalytics?.currentMonthRoiMultiplier !== undefined
+      ? tokenAnalytics.currentMonthRoiMultiplier
+      : tokenAnalytics?.roiMultiplier;
+  const currentMonthLabel = (() => {
+    const key = tokenAnalytics?.currentMonthKey;
+    if (!key) return "당월";
+    const parts = key.split("-");
+    const m = Number(parts[1]);
+    return Number.isFinite(m) ? `${m}월` : "당월";
+  })();
+
   useEffect(() => {
     if (isLocked) return;
     let timerId: number | undefined;
@@ -333,19 +348,19 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
               })}
             </div>
 
-            {/* Footer: Token Cost + Opacity Slider + Quick Actions */}
+            {/* Footer: Current-Month Fixed Token Cost + Opacity Slider + Quick Actions */}
             <div className="mt-2 space-y-1.5 border-t border-slate-800/90 pt-2 text-[11px]">
               <div className="flex items-center justify-between text-slate-300">
                 <span>
-                  월 누적 API 환산:{" "}
+                  {currentMonthLabel} 누적 API 환산:{" "}
                   <strong className="text-white">
-                    {formatUsd(tokenAnalytics?.month30d.costUsd ?? 0)}
+                    {formatUsd(currentMonthSummary?.costUsd ?? 0)}
                   </strong>{" "}
-                  ({formatKrw(tokenAnalytics?.month30d.costKrw ?? 0)})
+                  ({formatKrw(currentMonthSummary?.costKrw ?? 0)})
                 </span>
-                {tokenAnalytics?.roiMultiplier != null && (
+                {currentMonthRoi != null && (
                   <span className="font-semibold text-emerald-400">
-                    ROI {tokenAnalytics.roiMultiplier.toFixed(2)}x
+                    ROI {currentMonthRoi.toFixed(2)}x
                   </span>
                 )}
               </div>

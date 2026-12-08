@@ -45,6 +45,8 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     settings,
     tokenAnalytics,
     tokenAnalyticsError,
+    selectedTokenMonth,
+    selectTokenMonth,
     pricingCatalog,
     detectedCli,
     antigravityDetection,
@@ -238,6 +240,8 @@ export function DashboardView({ pulse }: DashboardViewProps) {
         <TokenAnalyticsPanel
           analytics={tokenAnalytics}
           errorMessage={tokenAnalyticsError}
+          selectedMonthKey={selectedTokenMonth}
+          onSelectMonth={selectTokenMonth}
           usdToKrwRate={settings.usdToKrwRate}
           onOpenPricingModal={() => setPricingModalOpen(true)}
         />

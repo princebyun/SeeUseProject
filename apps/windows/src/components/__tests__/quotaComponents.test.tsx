@@ -366,6 +366,8 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       settings: { ...DEFAULT_SETTINGS, widgetClickThrough: locked },
       tokenAnalytics: null,
       tokenAnalyticsError: null,
+      selectedTokenMonth: null,
+      selectTokenMonth: () => {},
       pricingCatalog: null,
       detectedCli: { claudeCliFound: false, geminiCliFound: false },
       antigravityDetection: {
@@ -436,6 +438,8 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       settings: { ...DEFAULT_SETTINGS },
       tokenAnalytics: null,
       tokenAnalyticsError: null,
+      selectedTokenMonth: null,
+      selectTokenMonth: () => {},
       pricingCatalog: null,
       detectedCli: { claudeCliFound: false, geminiCliFound: false },
       antigravityDetection: {
@@ -482,6 +486,157 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(updates).toEqual([
       { pollingIntervalSeconds: 15, pollingIntervalCustomized: true },
     ]);
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("supports switching calendar months in TokenAnalyticsPanel while FloatingWidgetView stays pinned to currentMonth", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+    const selectedMonths: Array<string | null> = [];
+
+    const octAnalytics: LocalTokenAnalytics = {
+      scannedAt: "2026-12-08T03:00:00Z",
+      todayDateKey: "2026-12-08",
+      weekStartDateKey: "2026-12-07",
+      currentMonthKey: "2026-12",
+      selectedMonthKey: "2026-10",
+      availableMonths: ["2026-12", "2026-11", "2026-10", "2026-09"],
+      today: {
+        tokens: {
+          inputTokens: 1000,
+          outputTokens: 200,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+          thinkingTokens: 0,
+          totalTokens: 1200,
+        },
+        costUsd: 1.5,
+        costKrw: 2_130,
+      },
+      week7d: {
+        tokens: {
+          inputTokens: 5000,
+          outputTokens: 1000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+          thinkingTokens: 0,
+          totalTokens: 6000,
+        },
+        costUsd: 7.25,
+        costKrw: 10_295,
+      },
+      // Selected month = October ($50)
+      month30d: {
+        tokens: {
+          inputTokens: 100_000,
+          outputTokens: 20_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+          thinkingTokens: 0,
+          totalTokens: 120_000,
+        },
+        costUsd: 50.0,
+        costKrw: 71_000,
+      },
+      // Current month = December ($342) — widget MUST pin to this!
+      currentMonth: {
+        tokens: {
+          inputTokens: 900_000,
+          outputTokens: 200_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+          thinkingTokens: 0,
+          totalTokens: 1_100_000,
+        },
+        costUsd: 342.0,
+        costKrw: 485_640,
+      },
+      dailyBars7d: [],
+      byModel30d: [],
+      monthlySubscriptionTotalUsd: 100,
+      roiMultiplier: 0.5,
+      currentMonthRoiMultiplier: 3.42,
+    };
+
+    act(() => {
+      root.render(
+        <TokenAnalyticsPanel
+          analytics={octAnalytics}
+          selectedMonthKey="2026-10"
+          onSelectMonth={(m) => selectedMonths.push(m)}
+          usdToKrwRate={1420}
+          onOpenPricingModal={() => {}}
+        />,
+      );
+    });
+
+    const panelText = container.textContent ?? "";
+    expect(panelText).toContain("오늘 (12/08)");
+    expect(panelText).toContain("이번 주 (12/07~)");
+    expect(panelText).toContain("2026년 10월");
+    expect(panelText).toContain("10월 구독 ROI 0.50x");
+    expect(panelText).toContain("$50.00");
+
+    const monthSelect = container.querySelector(
+      '[data-testid="token-month-select"]',
+    ) as HTMLSelectElement | null;
+    expect(monthSelect).not.toBeNull();
+    expect(monthSelect?.value).toBe("2026-10");
+    expect(
+      Array.from(monthSelect?.options ?? []).map((o) => o.textContent),
+    ).toEqual(["2026년 12월 (당월)", "2026년 11월", "2026년 10월", "2026년 9월"]);
+
+    // Switching back to current month ("2026-12") passes null (default current month)
+    act(() => {
+      if (monthSelect) {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLSelectElement.prototype,
+          "value",
+        )?.set;
+        setter?.call(monthSelect, "2026-12");
+        monthSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    expect(selectedMonths).toEqual([null]);
+
+    // Expanded FloatingWidgetView MUST display December's currentMonth ($342.00 / ROI 3.42x), NOT October ($50.00)
+    const widgetPulse: ReturnType<typeof useUsagePulseState> = {
+      accounts: [mockAccount],
+      snapshots: { [mockAccount.accountId]: mockSnapshot },
+      settings: { ...DEFAULT_SETTINGS, widgetExpanded: true },
+      tokenAnalytics: octAnalytics,
+      tokenAnalyticsError: null,
+      selectedTokenMonth: "2026-10",
+      selectTokenMonth: () => {},
+      pricingCatalog: null,
+      detectedCli: { claudeCliFound: false, geminiCliFound: false },
+      antigravityDetection: {
+        installed: false,
+        running: false,
+        lsVersion: null,
+      },
+      isRefreshing: false,
+      nowMs: Date.parse("2026-12-08T03:00:00Z"),
+      reloadAll: async () => {},
+      applySettingsFromBackend: () => {},
+      updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+      triggerRefreshAll: async () => {},
+      triggerRefreshAccount: async () => {},
+    };
+
+    act(() => {
+      root.render(<FloatingWidgetView pulse={widgetPulse} />);
+    });
+    const widgetText = container.textContent ?? "";
+    expect(widgetText).toContain("12월 누적 API 환산:");
+    expect(widgetText).toContain("$342.00");
+    expect(widgetText).toContain("ROI 3.42x");
+    expect(widgetText).not.toContain("$50.00");
 
     act(() => {
       root.unmount();

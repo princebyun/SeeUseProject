@@ -126,8 +126,16 @@ export function normalizeSettings(
   };
 }
 
+const nowMonthKey = new Date().toISOString().slice(0, 7);
+const nowDateKey = new Date().toISOString().slice(0, 10);
+
 const EMPTY_TOKEN_ANALYTICS: LocalTokenAnalytics = {
   scannedAt: new Date().toISOString(),
+  todayDateKey: nowDateKey,
+  weekStartDateKey: nowDateKey,
+  currentMonthKey: nowMonthKey,
+  selectedMonthKey: nowMonthKey,
+  availableMonths: [nowMonthKey],
   today: {
     tokens: {
       inputTokens: 0,
@@ -164,10 +172,23 @@ const EMPTY_TOKEN_ANALYTICS: LocalTokenAnalytics = {
     costUsd: 0,
     costKrw: 0,
   },
+  currentMonth: {
+    tokens: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadTokens: 0,
+      thinkingTokens: 0,
+      totalTokens: 0,
+    },
+    costUsd: 0,
+    costKrw: 0,
+  },
   dailyBars7d: [],
   byModel30d: [],
   monthlySubscriptionTotalUsd: 0,
   roiMultiplier: null,
+  currentMonthRoiMultiplier: null,
 };
 
 export async function fetchPersistedState(): Promise<PersistedStatePayload> {
@@ -184,11 +205,18 @@ export async function fetchPricingCatalog(): Promise<PricingCatalogPayload> {
   return invoke<PricingCatalogPayload>("get_pricing_catalog");
 }
 
-export async function fetchLocalTokenAnalytics(): Promise<LocalTokenAnalytics> {
+export async function fetchLocalTokenAnalytics(
+  monthKey?: string | null,
+): Promise<LocalTokenAnalytics> {
   if (!isTauriRuntime()) {
-    return EMPTY_TOKEN_ANALYTICS;
+    return {
+      ...EMPTY_TOKEN_ANALYTICS,
+      selectedMonthKey: monthKey ?? EMPTY_TOKEN_ANALYTICS.currentMonthKey,
+    };
   }
-  return invoke<LocalTokenAnalytics>("get_local_token_analytics");
+  return invoke<LocalTokenAnalytics>("get_local_token_analytics", {
+    monthKey: monthKey ?? null,
+  });
 }
 
 export async function detectCliCredentials(): Promise<DetectedCliCredentials> {

@@ -1,5 +1,5 @@
 use crate::models::{AppSettings, ModelPricingOverride, ProviderAccount, ProviderType, TokenBucket};
-use crate::tokens::parser::AggregatedTokenUsage;
+use crate::tokens::parser::{AggregatedTokenUsage, MonthlyTokenUsage};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -96,13 +96,25 @@ pub struct ModelTokenCostSummary {
 #[serde(rename_all = "camelCase")]
 pub struct LocalTokenAnalytics {
     pub scanned_at: String,
+    pub today_date_key: String,
+    pub week_start_date_key: String,
+    pub current_month_key: String,
+    pub selected_month_key: String,
+    pub available_months: Vec<String>,
     pub today: PeriodCostSummary,
     pub week7d: PeriodCostSummary,
+    /// Selected calendar month summary (`selected_month_key`, defaults to current month).
     pub month30d: PeriodCostSummary,
+    /// Current calendar month summary (`current_month_key`), always fixed for the floating widget.
+    pub current_month: PeriodCostSummary,
     pub daily_bars7d: Vec<DailyTokenBar>,
+    /// Per-model breakdown for `selected_month_key`.
     pub by_model30d: Vec<ModelTokenCostSummary>,
     pub monthly_subscription_total_usd: f64,
+    /// ROI multiplier for `selected_month_key`.
     pub roi_multiplier: Option<f64>,
+    /// ROI multiplier fixed to `current_month_key` for the floating widget.
+    pub current_month_roi_multiplier: Option<f64>,
 }
 
 pub fn load_embedded_pricing_catalog() -> PricingCatalog {
@@ -217,16 +229,58 @@ fn sum_map_cost_usd(
         .sum()
 }
 
+fn is_valid_month_key(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() == 7
+        && bytes[4] == b'-'
+        && bytes[0..4].iter().all(|b| b.is_ascii_digit())
+        && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+}
+
 pub fn build_local_token_analytics(
     usage: AggregatedTokenUsage,
     accounts: &[ProviderAccount],
     settings: &AppSettings,
     catalog: &PricingCatalog,
+    requested_month_key: Option<&str>,
 ) -> LocalTokenAnalytics {
     let krw_rate = if settings.usd_to_krw_rate > 0.0 {
         settings.usd_to_krw_rate
     } else {
         catalog.currency_defaults.usd_to_krw
+    };
+
+    let current_month_key = usage.current_month_key.clone();
+    let selected_month_key = requested_month_key
+        .map(str::trim)
+        .filter(|m| is_valid_month_key(m))
+        .map(str::to_string)
+        .unwrap_or_else(|| current_month_key.clone());
+
+    let mut available_months: Vec<String> = usage.monthly_buckets.keys().cloned().collect();
+    if !available_months.contains(&current_month_key) {
+        available_months.push(current_month_key.clone());
+    }
+    available_months.sort();
+    available_months.reverse(); // newest month first (e.g. 2026-12, 2026-11, 2026-10)
+
+    let current_month_usage: MonthlyTokenUsage = usage
+        .monthly_buckets
+        .get(&current_month_key)
+        .cloned()
+        .unwrap_or_else(|| MonthlyTokenUsage {
+            tokens: usage.month_30d_tokens.clone(),
+            by_model: usage.month_30d_by_model.clone(),
+        });
+
+    let selected_month_usage: MonthlyTokenUsage = if selected_month_key == current_month_key {
+        current_month_usage.clone()
+    } else {
+        usage
+            .monthly_buckets
+            .get(&selected_month_key)
+            .cloned()
+            .unwrap_or_default()
     };
 
     let today_usd = sum_map_cost_usd(
@@ -239,8 +293,13 @@ pub fn build_local_token_analytics(
         catalog,
         &settings.custom_model_pricing,
     );
-    let month_usd = sum_map_cost_usd(
-        &usage.month_30d_by_model,
+    let selected_month_usd = sum_map_cost_usd(
+        &selected_month_usage.by_model,
+        catalog,
+        &settings.custom_model_pricing,
+    );
+    let current_month_usd = sum_map_cost_usd(
+        &current_month_usage.by_model,
         catalog,
         &settings.custom_model_pricing,
     );
@@ -262,9 +321,9 @@ pub fn build_local_token_analytics(
         })
         .collect();
 
-    // Group 30d breakdown by canonical model ID so versioned snapshots (e.g. `claude-opus-5-5-20261001`) roll up cleanly
+    // Group selected-month breakdown by canonical model ID so versioned snapshots roll up cleanly
     let mut grouped_models: HashMap<String, ModelTokenCostSummary> = HashMap::new();
-    for (raw_model_id, (provider, bucket)) in usage.month_30d_by_model {
+    for (raw_model_id, (provider, bucket)) in selected_month_usage.by_model {
         let rates = resolve_effective_rates(
             catalog,
             &settings.custom_model_pricing,
@@ -301,13 +360,24 @@ pub fn build_local_token_analytics(
         .sum();
 
     let roi_multiplier = if monthly_subscription_total_usd > 0.0 {
-        Some(month_usd / monthly_subscription_total_usd)
+        Some(selected_month_usd / monthly_subscription_total_usd)
+    } else {
+        None
+    };
+
+    let current_month_roi_multiplier = if monthly_subscription_total_usd > 0.0 {
+        Some(current_month_usd / monthly_subscription_total_usd)
     } else {
         None
     };
 
     LocalTokenAnalytics {
         scanned_at: Utc::now().to_rfc3339(),
+        today_date_key: usage.today_date_key,
+        week_start_date_key: usage.week_start_date_key,
+        current_month_key,
+        selected_month_key,
+        available_months,
         today: PeriodCostSummary {
             tokens: usage.today_tokens,
             cost_usd: today_usd,
@@ -319,14 +389,20 @@ pub fn build_local_token_analytics(
             cost_krw: week_usd * krw_rate,
         },
         month30d: PeriodCostSummary {
-            tokens: usage.month_30d_tokens,
-            cost_usd: month_usd,
-            cost_krw: month_usd * krw_rate,
+            tokens: selected_month_usage.tokens,
+            cost_usd: selected_month_usd,
+            cost_krw: selected_month_usd * krw_rate,
+        },
+        current_month: PeriodCostSummary {
+            tokens: current_month_usage.tokens,
+            cost_usd: current_month_usd,
+            cost_krw: current_month_usd * krw_rate,
         },
         daily_bars7d,
         by_model30d,
         monthly_subscription_total_usd,
         roi_multiplier,
+        current_month_roi_multiplier,
     }
 }
 
@@ -417,8 +493,31 @@ mod tests {
             (ProviderType::Gemini, b10.clone()),
         );
 
+        let mut monthly_buckets = BTreeMap::new();
+        monthly_buckets.insert(
+            "2026-12".to_string(),
+            MonthlyTokenUsage {
+                tokens: b10.clone(),
+                by_model: m30.clone(),
+            },
+        );
+        let mut oct_models = BTreeMap::new();
+        oct_models.insert(
+            "gemini-4-carbon".to_string(),
+            (ProviderType::Gemini, bucket.clone()),
+        );
+        monthly_buckets.insert(
+            "2026-10".to_string(),
+            MonthlyTokenUsage {
+                tokens: bucket.clone(),
+                by_model: oct_models,
+            },
+        );
+
         let usage = AggregatedTokenUsage {
             today_date_key: "2026-12-07".to_string(),
+            week_start_date_key: "2026-12-07".to_string(),
+            current_month_key: "2026-12".to_string(),
             today_tokens: bucket.clone(),
             week_7d_tokens: b10.clone(),
             month_30d_tokens: b10,
@@ -426,6 +525,7 @@ mod tests {
             week_7d_by_model: BTreeMap::new(),
             month_30d_by_model: m30,
             daily_7d: Vec::new(),
+            monthly_buckets,
         };
 
         let accounts = vec![ProviderAccount {
@@ -446,9 +546,29 @@ mod tests {
 
         let mut settings = AppSettings::default();
         settings.usd_to_krw_rate = 1400.0;
-        let analytics = build_local_token_analytics(usage, &accounts, &settings, &catalog);
+        let analytics =
+            build_local_token_analytics(usage.clone(), &accounts, &settings, &catalog, None);
+        assert_eq!(analytics.current_month_key, "2026-12");
+        assert_eq!(analytics.selected_month_key, "2026-12");
+        assert_eq!(analytics.available_months, vec!["2026-12", "2026-10"]);
         assert!((analytics.month30d.cost_usd - 260.0).abs() < 1e-4);
         assert!((analytics.month30d.cost_krw - 364_000.0).abs() < 1e-2);
         assert!((analytics.roi_multiplier.unwrap() - 2.6).abs() < 1e-4);
+        assert!((analytics.current_month.cost_usd - 260.0).abs() < 1e-4);
+
+        // Switching Dashboard to 2026-10 returns October's totals while current_month stays fixed to 2026-12
+        let oct_analytics = build_local_token_analytics(
+            usage,
+            &accounts,
+            &settings,
+            &catalog,
+            Some("2026-10"),
+        );
+        assert_eq!(oct_analytics.selected_month_key, "2026-10");
+        assert_eq!(oct_analytics.current_month_key, "2026-12");
+        assert!((oct_analytics.month30d.cost_usd - 26.0).abs() < 1e-4);
+        assert!((oct_analytics.roi_multiplier.unwrap() - 0.26).abs() < 1e-4);
+        assert!((oct_analytics.current_month.cost_usd - 260.0).abs() < 1e-4);
+        assert!((oct_analytics.current_month_roi_multiplier.unwrap() - 2.6).abs() < 1e-4);
     }
 }

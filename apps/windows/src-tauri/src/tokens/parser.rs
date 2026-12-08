@@ -13,7 +13,8 @@ use walkdir::{DirEntry, WalkDir};
 
 const TOKEN_INDEX_FILENAME: &str = "token_index.json";
 const TOKEN_INDEX_CORRUPT_FILENAME: &str = "token_index.json.corrupt";
-const RETENTION_DAYS: i64 = 45;
+const CURRENT_INDEX_VERSION: u32 = 2;
+const RETENTION_DAYS: i64 = 400;
 
 static TOKEN_SCAN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -48,9 +49,17 @@ pub struct JsonSessionCursor {
 #[serde(rename_all = "camelCase")]
 pub struct TokenScanIndex {
     #[serde(default)]
+    pub index_version: u32,
+    #[serde(default)]
     pub jsonl_files: HashMap<String, JsonlFileCursor>,
     #[serde(default)]
     pub session_json_files: HashMap<String, JsonSessionCursor>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MonthlyTokenUsage {
+    pub tokens: TokenBucket,
+    pub by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +77,8 @@ pub struct RawDailyTokenSummary {
 #[derive(Debug, Clone)]
 pub struct AggregatedTokenUsage {
     pub today_date_key: String,
+    pub week_start_date_key: String,
+    pub current_month_key: String,
     pub today_tokens: TokenBucket,
     pub week_7d_tokens: TokenBucket,
     pub month_30d_tokens: TokenBucket,
@@ -75,6 +86,7 @@ pub struct AggregatedTokenUsage {
     pub week_7d_by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
     pub month_30d_by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
     pub daily_7d: Vec<RawDailyTokenSummary>,
+    pub monthly_buckets: BTreeMap<String, MonthlyTokenUsage>,
 }
 
 pub fn weekday_labels(weekday: Weekday) -> (&'static str, &'static str) {
@@ -471,16 +483,29 @@ fn should_prune_gemini_entry(entry: &DirEntry) -> bool {
     name.starts_with("antigravity") || name == "bin"
 }
 
+fn fresh_token_index() -> TokenScanIndex {
+    TokenScanIndex {
+        index_version: CURRENT_INDEX_VERSION,
+        ..TokenScanIndex::default()
+    }
+}
+
 fn load_token_index_or_recover(index_path: &Path) -> Result<(TokenScanIndex, bool), StorageError> {
     if !index_path.exists() {
-        return Ok((TokenScanIndex::default(), false));
+        return Ok((fresh_token_index(), false));
     }
     let raw = fs::read(index_path)?;
     if raw.iter().all(|b| b.is_ascii_whitespace()) {
-        return Ok((TokenScanIndex::default(), false));
+        return Ok((fresh_token_index(), false));
     }
     match serde_json::from_slice::<TokenScanIndex>(&raw) {
-        Ok(index) => Ok((index, false)),
+        Ok(index) => {
+            if index.index_version < CURRENT_INDEX_VERSION {
+                // Rebuild once so older 45-day-pruned caches backfill historical calendar months.
+                return Ok((fresh_token_index(), true));
+            }
+            Ok((index, false))
+        }
         Err(parse_err) => {
             let corrupt_path = index_path.with_file_name(TOKEN_INDEX_CORRUPT_FILENAME);
             if corrupt_path.exists() {
@@ -498,7 +523,7 @@ fn load_token_index_or_recover(index_path: &Path) -> Result<(TokenScanIndex, boo
                     "[UsagePulse] token_index.json parse failed ({parse_err}); moved aside to {TOKEN_INDEX_CORRUPT_FILENAME} and rebuilding cache"
                 );
             }
-            Ok((TokenScanIndex::default(), true))
+            Ok((fresh_token_index(), true))
         }
     }
 }
@@ -592,22 +617,25 @@ pub fn scan_and_aggregate_local_tokens(
         write_json_atomic(&index_path, &index)?;
     }
 
-    // Aggregate across Today, Rolling 7d (`WTFSSMT`), and Rolling 30d
+    // Aggregate across Calendar Today, Calendar Week (Mon..=Sun), Calendar Months (`YYYY-MM`),
+    // and Rolling 7d (`WTFSSMT`) daily bars.
     let today_key = today_local.format("%Y-%m-%d").to_string();
-    let start_7d_key = (today_local - ChronoDuration::days(6))
+    let days_from_monday = today_local.weekday().num_days_from_monday() as i64;
+    let week_start_date_key = (today_local - ChronoDuration::days(days_from_monday))
         .format("%Y-%m-%d")
         .to_string();
-    let start_30d_key = (today_local - ChronoDuration::days(29))
+    let current_month_key = today_local.format("%Y-%m").to_string();
+    let start_7d_key = (today_local - ChronoDuration::days(6))
         .format("%Y-%m-%d")
         .to_string();
 
     let mut today_tokens = TokenBucket::default();
     let mut week_7d_tokens = TokenBucket::default();
-    let mut month_30d_tokens = TokenBucket::default();
 
     let mut today_by_model: BTreeMap<String, (ProviderType, TokenBucket)> = BTreeMap::new();
     let mut week_7d_by_model: BTreeMap<String, (ProviderType, TokenBucket)> = BTreeMap::new();
-    let mut month_30d_by_model: BTreeMap<String, (ProviderType, TokenBucket)> = BTreeMap::new();
+    let mut monthly_buckets: BTreeMap<String, MonthlyTokenUsage> = BTreeMap::new();
+    monthly_buckets.entry(current_month_key.clone()).or_default();
 
     let mut daily_map: BTreeMap<String, RawDailyTokenSummary> = BTreeMap::new();
     for offset in (0..7).rev() {
@@ -632,20 +660,26 @@ pub fn scan_and_aggregate_local_tokens(
         if turn.date_key > today_key {
             return;
         }
-        if turn.date_key >= start_30d_key {
-            month_30d_tokens.add_assign(&turn.tokens);
-            let entry = month_30d_by_model
+        if turn.date_key.len() >= 7 {
+            let month_key = &turn.date_key[..7];
+            let month_entry = monthly_buckets
+                .entry(month_key.to_string())
+                .or_default();
+            month_entry.tokens.add_assign(&turn.tokens);
+            let m_model = month_entry
+                .by_model
                 .entry(turn.model_id.clone())
                 .or_insert_with(|| (turn.provider, TokenBucket::default()));
-            entry.1.add_assign(&turn.tokens);
+            m_model.1.add_assign(&turn.tokens);
         }
-        if turn.date_key >= start_7d_key {
+        if turn.date_key >= week_start_date_key {
             week_7d_tokens.add_assign(&turn.tokens);
             let entry = week_7d_by_model
                 .entry(turn.model_id.clone())
                 .or_insert_with(|| (turn.provider, TokenBucket::default()));
             entry.1.add_assign(&turn.tokens);
-
+        }
+        if turn.date_key >= start_7d_key {
             if let Some(day_bar) = daily_map.get_mut(&turn.date_key) {
                 match turn.provider {
                     ProviderType::Claude => {
@@ -689,19 +723,27 @@ pub fn scan_and_aggregate_local_tokens(
         }
     }
 
+    let current_month_usage = monthly_buckets
+        .get(&current_month_key)
+        .cloned()
+        .unwrap_or_default();
+
     let daily_7d: Vec<RawDailyTokenSummary> = daily_map.into_values().collect();
     let _ = PathBuf::from(&today_key); // silence unused warning if any
     let _ = Local.from_utc_datetime(&today_local.and_hms_opt(0, 0, 0).unwrap());
 
     Ok(AggregatedTokenUsage {
         today_date_key: today_key,
+        week_start_date_key,
+        current_month_key,
         today_tokens,
         week_7d_tokens,
-        month_30d_tokens,
+        month_30d_tokens: current_month_usage.tokens,
         today_by_model,
         week_7d_by_model,
-        month_30d_by_model,
+        month_30d_by_model: current_month_usage.by_model,
         daily_7d,
+        monthly_buckets,
     })
 }
 
@@ -993,6 +1035,80 @@ mod tests {
             index.jsonl_files.keys().collect::<Vec<_>>()
         );
         assert_eq!(index.session_json_files.len(), 1);
+    }
+
+    #[test]
+    fn aggregates_calendar_week_and_multiple_calendar_months_and_backfills_legacy_v1_index() {
+        let home = tempdir().unwrap();
+        let cache = tempdir().unwrap();
+
+        let claude_proj = home.path().join(".claude").join("projects").join("proj-cal");
+        fs::create_dir_all(&claude_proj).unwrap();
+
+        // Today = Tuesday 2026-12-08 (Calendar week starts Monday 2026-12-07; current month = 2026-12)
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let mk_iso = |y: i32, m: u32, d: u32| {
+            Local
+                .with_ymd_and_hms(y, m, d, 12, 0, 0)
+                .single()
+                .unwrap()
+                .to_rfc3339()
+        };
+
+        let jsonl_path = claude_proj.join("history.jsonl");
+        {
+            let mut f = File::create(&jsonl_path).unwrap();
+            for (id, iso, tokens) in [
+                ("m_sep", mk_iso(2026, 9, 15), 1000u64),
+                ("m_oct", mk_iso(2026, 10, 20), 2000u64),
+                ("m_nov", mk_iso(2026, 11, 30), 3000u64), // prev month
+                ("m_dec_sun", mk_iso(2026, 12, 6), 4000u64), // prev week (Sunday) but Dec
+                ("m_dec_mon", mk_iso(2026, 12, 7), 5000u64), // current week (Monday) & Dec
+                ("m_dec_tue", mk_iso(2026, 12, 8), 6000u64), // today (Tuesday) & Dec
+            ] {
+                writeln!(
+                    f,
+                    r#"{{"type":"assistant","timestamp":"{iso}","message":{{"id":"{id}","model":"claude-opus-5-5","usage":{{"input_tokens":{tokens},"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}}}}"#
+                )
+                .unwrap();
+            }
+        }
+
+        // Seed a legacy v1 index (indexVersion absent, byteOffset already at EOF with old months pruned)
+        let file_len = fs::metadata(&jsonl_path).unwrap().len();
+        let legacy_index = serde_json::json!({
+            "jsonlFiles": {
+                jsonl_path.to_string_lossy().to_string(): {
+                    "byteOffset": file_len,
+                    "lastSize": file_len,
+                    "turns": {}
+                }
+            },
+            "sessionJsonFiles": {}
+        });
+        fs::write(
+            cache.path().join(TOKEN_INDEX_FILENAME),
+            serde_json::to_string(&legacy_index).unwrap(),
+        )
+        .unwrap();
+
+        let res = scan_and_aggregate_local_tokens(home.path(), cache.path(), today).unwrap();
+        assert_eq!(res.today_date_key, "2026-12-08");
+        assert_eq!(res.week_start_date_key, "2026-12-07");
+        assert_eq!(res.current_month_key, "2026-12");
+
+        // Today = 6000 only
+        assert_eq!(res.today_tokens.total_tokens, 6000);
+        // Calendar week (Mon 12-07 + Tue 12-08) = 5000 + 6000 = 11000 (excludes Sun 12-06!)
+        assert_eq!(res.week_7d_tokens.total_tokens, 11000);
+        // Current calendar month (Dec = 12-06 + 12-07 + 12-08) = 4000 + 5000 + 6000 = 15000 (excludes Nov 11-30!)
+        assert_eq!(res.month_30d_tokens.total_tokens, 15000);
+
+        // Historical months backfilled from v1 cache upgrade
+        assert_eq!(res.monthly_buckets["2026-09"].tokens.total_tokens, 1000);
+        assert_eq!(res.monthly_buckets["2026-10"].tokens.total_tokens, 2000);
+        assert_eq!(res.monthly_buckets["2026-11"].tokens.total_tokens, 3000);
+        assert_eq!(res.monthly_buckets["2026-12"].tokens.total_tokens, 15000);
     }
 
     #[test]

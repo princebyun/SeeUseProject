@@ -1,17 +1,46 @@
-import { Coins, Cpu, SlidersHorizontal, TrendingUp } from "lucide-react";
+import { Calendar, Coins, Cpu, SlidersHorizontal, TrendingUp } from "lucide-react";
 import { formatKrw, formatTokenCount, formatUsd } from "../core";
 import type { LocalTokenAnalytics } from "../types/models";
 
 interface TokenAnalyticsPanelProps {
   analytics: LocalTokenAnalytics | null;
   errorMessage?: string | null;
+  selectedMonthKey?: string | null;
+  onSelectMonth?: (monthKey: string | null) => void;
   usdToKrwRate: number;
   onOpenPricingModal: () => void;
+}
+
+function formatKoreanYearMonth(monthKey?: string | null): string {
+  if (!monthKey) return "당월";
+  const parts = monthKey.split("-");
+  if (parts.length !== 2) return monthKey;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return monthKey;
+  return `${year}년 ${month}월`;
+}
+
+function formatKoreanMonthOnly(monthKey?: string | null): string {
+  if (!monthKey) return "당월";
+  const parts = monthKey.split("-");
+  if (parts.length !== 2) return monthKey;
+  const month = Number(parts[1]);
+  return Number.isFinite(month) ? `${month}월` : monthKey;
+}
+
+function formatShortMonthDay(dateKey?: string | null): string | null {
+  if (!dateKey) return null;
+  const parts = dateKey.split("-");
+  if (parts.length !== 3) return null;
+  return `${parts[1]}/${parts[2]}`;
 }
 
 export function TokenAnalyticsPanel({
   analytics,
   errorMessage,
+  selectedMonthKey,
+  onSelectMonth,
   usdToKrwRate,
   onOpenPricingModal,
 }: TokenAnalyticsPanelProps) {
@@ -21,6 +50,26 @@ export function TokenAnalyticsPanel({
   const bars = analytics?.dailyBars7d ?? [];
   const maxBarTokens = Math.max(1, ...bars.map((b) => b.totalTokens));
   const roi = analytics?.roiMultiplier ?? null;
+
+  const currentMonthKey = analytics?.currentMonthKey ?? null;
+  const effectiveSelectedMonthKey =
+    analytics?.selectedMonthKey ?? selectedMonthKey ?? currentMonthKey;
+  const isCurrentMonth =
+    !effectiveSelectedMonthKey ||
+    !currentMonthKey ||
+    effectiveSelectedMonthKey === currentMonthKey;
+  const availableMonths =
+    analytics?.availableMonths && analytics.availableMonths.length > 0
+      ? analytics.availableMonths
+      : effectiveSelectedMonthKey
+        ? [effectiveSelectedMonthKey]
+        : [];
+  const todayShort = formatShortMonthDay(analytics?.todayDateKey);
+  const weekStartShort = formatShortMonthDay(analytics?.weekStartDateKey);
+  const selectedYearMonthLabel = formatKoreanYearMonth(effectiveSelectedMonthKey);
+  const selectedMonthShortLabel = formatKoreanMonthOnly(
+    effectiveSelectedMonthKey,
+  );
 
   return (
     <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-xl">
@@ -44,12 +93,38 @@ export function TokenAnalyticsPanel({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {availableMonths.length > 0 && effectiveSelectedMonthKey && (
+            <label
+              title="대시보드에서 조회할 월 선택 (플로팅 위젯은 항상 당월 고정)"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs text-slate-200"
+            >
+              <Calendar className="h-3.5 w-3.5 text-amber-400" />
+              <select
+                aria-label="조회 월 선택"
+                data-testid="token-month-select"
+                value={effectiveSelectedMonthKey}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  onSelectMonth?.(next === currentMonthKey ? null : next);
+                }}
+                className="cursor-pointer bg-transparent font-medium text-white outline-none"
+              >
+                {availableMonths.map((m) => (
+                  <option key={m} value={m} className="bg-slate-900 text-white">
+                    {formatKoreanYearMonth(m)}
+                    {m === currentMonthKey ? " (당월)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           {roi != null && analytics && analytics.monthlySubscriptionTotalUsd > 0 && (
             <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300">
               <TrendingUp className="h-3.5 w-3.5" />
               <span>
-                구독 ROI {roi.toFixed(2)}x (월 구독 $
+                {selectedMonthShortLabel} 구독 ROI {roi.toFixed(2)}x (월 구독 $
                 {analytics.monthlySubscriptionTotalUsd.toFixed(0)} 대비)
               </span>
             </div>
@@ -76,11 +151,11 @@ export function TokenAnalyticsPanel({
         </div>
       )}
 
-      {/* Period API Equivalent Cost Cards (Today / 7d / 30d) */}
+      {/* Period API Equivalent Cost Cards (Today / Calendar Week / Selected Calendar Month) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>오늘 (Today)</span>
+            <span>오늘 {todayShort ? `(${todayShort})` : "(Today)"}</span>
             <span className="font-medium tabular-nums text-emerald-400">
               {formatTokenCount(today?.tokens.totalTokens ?? 0)} tok
             </span>
@@ -107,7 +182,9 @@ export function TokenAnalyticsPanel({
 
         <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>최근 7일 (Week)</span>
+            <span>
+              이번 주 {weekStartShort ? `(${weekStartShort}~)` : "(월~일)"}
+            </span>
             <span className="font-medium tabular-nums text-sky-400">
               {formatTokenCount(week?.tokens.totalTokens ?? 0)} tok
             </span>
@@ -134,7 +211,10 @@ export function TokenAnalyticsPanel({
 
         <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>최근 30일 (Month)</span>
+            <span>
+              {selectedYearMonthLabel}
+              {isCurrentMonth ? " (당월)" : ""}
+            </span>
             <span className="font-medium tabular-nums text-amber-400">
               {formatTokenCount(month?.tokens.totalTokens ?? 0)} tok
             </span>
@@ -232,11 +312,11 @@ export function TokenAnalyticsPanel({
           </div>
         </div>
 
-        {/* 30d Per-Model Breakdown */}
+        {/* Selected-Month Per-Model Breakdown */}
         <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-4 lg:col-span-7">
           <div className="mb-2.5 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-200">
-              모델별 토큰 & API 환산 금액 (최근 30일)
+              모델별 토큰 & API 환산 금액 ({selectedYearMonthLabel})
             </span>
             <span className="text-[11px] text-slate-500">
               Input / Output+Think / Cache Read
@@ -293,7 +373,9 @@ export function TokenAnalyticsPanel({
             </div>
           ) : (
             <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
-              아직 감지된 로컬 Claude Code / Gemini CLI 토큰 로그가 없습니다.
+              {isCurrentMonth
+                ? "아직 감지된 로컬 Claude Code / Gemini CLI 토큰 로그가 없습니다."
+                : `${selectedYearMonthLabel}에 기록된 로컬 토큰 로그가 없습니다.`}
             </div>
           )}
         </div>

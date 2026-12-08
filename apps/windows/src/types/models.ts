@@ -99,13 +99,20 @@ export interface PeriodCostSummary {
 
 export interface LocalTokenAnalytics {
   scannedAt: string;
+  todayDateKey?: string;
+  weekStartDateKey?: string;
+  currentMonthKey?: string;
+  selectedMonthKey?: string;
+  availableMonths?: string[];
   today: PeriodCostSummary;
   week7d: PeriodCostSummary;
   month30d: PeriodCostSummary;
+  currentMonth?: PeriodCostSummary;
   dailyBars7d: DailyTokenBar[];
   byModel30d: ModelTokenCostSummary[];
   monthlySubscriptionTotalUsd: number;
   roiMultiplier?: number | null;
+  currentMonthRoiMultiplier?: number | null;
 }
 
 export interface ModelPricingEntry {

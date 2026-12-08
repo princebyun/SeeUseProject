@@ -87,6 +87,7 @@ fn get_pricing_catalog(services: State<'_, AppServices>) -> PricingCatalog {
 #[tauri::command]
 async fn get_local_token_analytics(
     services: State<'_, AppServices>,
+    month_key: Option<String>,
 ) -> Result<LocalTokenAnalytics, String> {
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     let storage = Arc::clone(&services.storage);
@@ -133,6 +134,7 @@ async fn get_local_token_analytics(
             &state.accounts,
             &state.settings,
             &catalog,
+            month_key.as_deref(),
         ))
     })
     .await

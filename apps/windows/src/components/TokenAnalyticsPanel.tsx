@@ -4,12 +4,14 @@ import type { LocalTokenAnalytics } from "../types/models";
 
 interface TokenAnalyticsPanelProps {
   analytics: LocalTokenAnalytics | null;
+  errorMessage?: string | null;
   usdToKrwRate: number;
   onOpenPricingModal: () => void;
 }
 
 export function TokenAnalyticsPanel({
   analytics,
+  errorMessage,
   usdToKrwRate,
   onOpenPricingModal,
 }: TokenAnalyticsPanelProps) {
@@ -60,6 +62,16 @@ export function TokenAnalyticsPanel({
           </button>
         </div>
       </div>
+
+      {errorMessage && analytics && analytics.byModel30d.length > 0 && (
+        <div
+          data-testid="token-analytics-error"
+          role="alert"
+          className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200"
+        >
+          로컬 토큰 집계 실패: {errorMessage}
+        </div>
+      )}
 
       {/* Period API Equivalent Cost Cards (Today / 7d / 30d) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -267,6 +279,14 @@ export function TokenAnalyticsPanel({
                   </div>
                 </div>
               ))}
+            </div>
+          ) : errorMessage ? (
+            <div
+              data-testid="token-analytics-error"
+              role="alert"
+              className="flex h-32 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 text-center text-xs text-rose-200"
+            >
+              로컬 토큰 집계 실패: {errorMessage}
             </div>
           ) : (
             <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">

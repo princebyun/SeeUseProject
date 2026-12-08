@@ -12,7 +12,7 @@ use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
     launch_claude_webview_login, resolve_user_home_dir, DetectedCliCredentials,
 };
-use chrono::{Local, Utc};
+use chrono::{Local, NaiveDate, Utc};
 use models::{
     AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount,
     ProviderType,
@@ -20,10 +20,11 @@ use models::{
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
 use serde::Deserialize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use storage::AppStorage;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
-use tokens::parser::scan_and_aggregate_local_tokens;
+use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
     build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics, PricingCatalog,
 };
@@ -35,11 +36,20 @@ use widget::{
     set_expanded_state, show_and_focus_dashboard,
 };
 
+const TOKEN_SCAN_CACHE_TTL: Duration = Duration::from_secs(5);
+
+pub struct CachedTokenScan {
+    pub scanned_at: Instant,
+    pub today_local: NaiveDate,
+    pub usage: AggregatedTokenUsage,
+}
+
 pub struct AppServices {
     pub storage: Arc<AppStorage>,
     pub vault: Arc<dyn CredentialVault>,
     pub scheduler: Arc<QuotaScheduler>,
     pub pricing_catalog: Arc<PricingCatalog>,
+    pub token_scan_lock: Arc<Mutex<Option<CachedTokenScan>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,11 +91,42 @@ async fn get_local_token_analytics(
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     let storage = Arc::clone(&services.storage);
     let catalog = Arc::clone(&services.pricing_catalog);
+    let scan_lock = Arc::clone(&services.token_scan_lock);
 
     tokio::task::spawn_blocking(move || {
         let today_local = Local::now().date_naive();
-        let usage = scan_and_aggregate_local_tokens(&home, storage.base_dir(), today_local)
-            .map_err(|e| e.to_string())?;
+        let usage = {
+            let mut cache_guard = scan_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(cached) = cache_guard.as_ref() {
+                if cached.today_local == today_local
+                    && cached.scanned_at.elapsed() < TOKEN_SCAN_CACHE_TTL
+                {
+                    cached.usage.clone()
+                } else {
+                    let fresh =
+                        scan_and_aggregate_local_tokens(&home, storage.base_dir(), today_local)
+                            .map_err(|e| e.to_string())?;
+                    *cache_guard = Some(CachedTokenScan {
+                        scanned_at: Instant::now(),
+                        today_local,
+                        usage: fresh.clone(),
+                    });
+                    fresh
+                }
+            } else {
+                let fresh =
+                    scan_and_aggregate_local_tokens(&home, storage.base_dir(), today_local)
+                        .map_err(|e| e.to_string())?;
+                *cache_guard = Some(CachedTokenScan {
+                    scanned_at: Instant::now(),
+                    today_local,
+                    usage: fresh.clone(),
+                });
+                fresh
+            }
+        };
         let state = storage.get_state_snapshot();
         Ok(build_local_token_analytics(
             usage,
@@ -441,6 +482,7 @@ pub fn run() {
             vault: Arc::clone(&vault),
             scheduler: Arc::clone(&scheduler),
             pricing_catalog,
+            token_scan_lock: Arc::new(Mutex::new(None)),
         })
         .on_window_event(|window, event| {
             if window.label() == "dashboard" {

@@ -23,6 +23,14 @@ import type {
   ProviderAccount,
 } from "../types/models";
 
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.trim();
+  }
+  const text = String(err ?? "").trim();
+  return text.length > 0 ? text : "알 수 없는 오류";
+}
+
 export function useUsagePulseState() {
   const [accounts, setAccounts] = useState<ProviderAccount[]>([]);
   const [snapshots, setSnapshots] = useState<
@@ -31,6 +39,9 @@ export function useUsagePulseState() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [tokenAnalytics, setTokenAnalytics] =
     useState<LocalTokenAnalytics | null>(null);
+  const [tokenAnalyticsError, setTokenAnalyticsError] = useState<string | null>(
+    null,
+  );
   const [pricingCatalog, setPricingCatalog] =
     useState<PricingCatalogPayload | null>(null);
   const [detectedCli, setDetectedCli] = useState<DetectedCliCredentials>({
@@ -46,11 +57,22 @@ export function useUsagePulseState() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  const refreshTokenAnalytics = useCallback(async () => {
+    try {
+      const res = await fetchLocalTokenAnalytics();
+      setTokenAnalytics(res);
+      setTokenAnalyticsError(null);
+      return res;
+    } catch (err) {
+      setTokenAnalyticsError(extractErrorMessage(err));
+      return null;
+    }
+  }, []);
+
   const reloadAll = useCallback(async () => {
-    const [persisted, catalog, tokens, cli, agy] = await Promise.all([
+    const [persisted, catalog, cli, agy] = await Promise.all([
       fetchPersistedState(),
       fetchPricingCatalog(),
-      fetchLocalTokenAnalytics().catch(() => null),
       detectCliCredentials().catch(() => ({
         claudeCliFound: false,
         geminiCliFound: false,
@@ -60,15 +82,15 @@ export function useUsagePulseState() {
         running: false,
         lsVersion: null,
       })),
+      refreshTokenAnalytics(),
     ]);
     setAccounts(persisted.accounts);
     setSnapshots(persisted.snapshots);
     setSettings(normalizeSettings(persisted.settings));
     setPricingCatalog(catalog);
-    if (tokens) setTokenAnalytics(tokens);
     setDetectedCli(cli);
     setAntigravityDetection(agy);
-  }, []);
+  }, [refreshTokenAnalytics]);
 
   useEffect(() => {
     void reloadAll();
@@ -78,9 +100,7 @@ export function useUsagePulseState() {
     }, 30_000);
 
     const tokenTimer = window.setInterval(() => {
-      void fetchLocalTokenAnalytics()
-        .then((res) => setTokenAnalytics(res))
-        .catch(() => {});
+      void refreshTokenAnalytics();
     }, 45_000);
 
     let unlistenQuotas: (() => void) | undefined;
@@ -112,9 +132,7 @@ export function useUsagePulseState() {
       "usagepulse://settings-updated",
       (updated) => {
         setSettings(normalizeSettings(updated));
-        void fetchLocalTokenAnalytics()
-          .then((res) => setTokenAnalytics(res))
-          .catch(() => {});
+        void refreshTokenAnalytics();
       },
     ).then((fn) => {
       unlistenSettings = fn;
@@ -127,7 +145,7 @@ export function useUsagePulseState() {
       unlistenAccounts?.();
       unlistenSettings?.();
     };
-  }, [reloadAll]);
+  }, [reloadAll, refreshTokenAnalytics]);
 
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
@@ -143,18 +161,17 @@ export function useUsagePulseState() {
   const triggerRefreshAll = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [nextState, nextTokens] = await Promise.all([
+      const [nextState] = await Promise.all([
         refreshAllQuotas(),
-        fetchLocalTokenAnalytics().catch(() => null),
+        refreshTokenAnalytics(),
       ]);
       setAccounts(nextState.accounts);
       setSnapshots(nextState.snapshots);
-      if (nextTokens) setTokenAnalytics(nextTokens);
       setNowMs(Date.now());
     } finally {
       setIsRefreshing(false);
     }
-  }, []);
+  }, [refreshTokenAnalytics]);
 
   const triggerRefreshAccount = useCallback(async (accountId: string) => {
     setIsRefreshing(true);
@@ -174,6 +191,7 @@ export function useUsagePulseState() {
     snapshots,
     settings,
     tokenAnalytics,
+    tokenAnalyticsError,
     pricingCatalog,
     detectedCli,
     antigravityDetection,

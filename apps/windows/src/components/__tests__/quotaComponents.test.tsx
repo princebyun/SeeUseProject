@@ -312,4 +312,37 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     });
     container.remove();
   });
+
+  it("renders scan error instead of empty-state text when local token analytics fails", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    act(() => {
+      root.render(
+        <TokenAnalyticsPanel
+          analytics={null}
+          errorMessage="JSON serialization error: expected value"
+          usdToKrwRate={1420}
+          onOpenPricingModal={() => {}}
+        />,
+      );
+    });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain(
+      "로컬 토큰 집계 실패: JSON serialization error: expected value",
+    );
+    expect(text).not.toContain(
+      "아직 감지된 로컬 Claude Code / Gemini CLI 토큰 로그가 없습니다.",
+    );
+    expect(
+      container.querySelector('[data-testid="token-analytics-error"]'),
+    ).not.toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

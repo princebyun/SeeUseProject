@@ -277,6 +277,7 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
    - **Incremental File Caching**: Track `(fileSize, modifiedEpochMs)` and per-file aggregated bucket contributions in `token_index.json`. Skip unchanged files in `O(1)` via `std::fs::metadata` without opening them!
 2. **Gemini OpenTelemetry JSONL (`%USERPROFILE%\.gemini\**\*.jsonl` / telemetry logs if present)**:
    - Parsed incrementally via `byteOffset` whenever records contain `gen_ai.usage.input_tokens` / `input_token_count`, `output_token_count`, `cached_content_token_count`, `thoughts_token_count`, deduplicated against session `message.id` if present.
+   - **Directory Pruning**: Skip Antigravity-owned top-level directories (`%USERPROFILE%\.gemini\antigravity*`, e.g., `antigravity`, `antigravity-ide`, `antigravity-cli`, `antigravity-browser-profile`, `antigravity-backup`) and `%USERPROFILE%\.gemini\bin` during the walk so Antigravity browser profiles and internal transcripts are never scanned or indexed.
 
 ### 4.3 API Cost & ROI Formula (`shared/pricing.json`)
 For each model's aggregated tokens `(input, output, cache_write, cache_read, thinking)` and unit prices per `1,000,000` tokens `(p_in, p_out, p_cache_write, p_cache_read)`:

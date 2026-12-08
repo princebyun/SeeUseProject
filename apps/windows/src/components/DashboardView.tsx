@@ -33,6 +33,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     snapshots,
     settings,
     tokenAnalytics,
+    tokenAnalyticsError,
     pricingCatalog,
     detectedCli,
     antigravityDetection,
@@ -182,6 +183,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
         {/* Windows-Exclusive Local Token & API Equivalent Cost / ROI Panel */}
         <TokenAnalyticsPanel
           analytics={tokenAnalytics}
+          errorMessage={tokenAnalyticsError}
           usdToKrwRate={settings.usdToKrwRate}
           onOpenPricingModal={() => setPricingModalOpen(true)}
         />

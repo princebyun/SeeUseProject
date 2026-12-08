@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use thiserror::Error;
 
 const APP_DIR_NAME: &str = "com.usagepulse.desktop";
@@ -144,6 +146,25 @@ where
     Ok(serde_json::from_str(&content)?)
 }
 
+static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn build_unique_temp_path(path: &Path) -> PathBuf {
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "state".to_string());
+    path.with_file_name(format!("{file_name}.{pid}-{seq}.tmp"))
+}
+
+fn is_transient_rename_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    matches!(err.raw_os_error(), Some(5) | Some(32))
+}
+
 pub fn write_json_atomic<T>(path: &Path, value: &T) -> Result<(), StorageError>
 where
     T: Serialize + ?Sized,
@@ -151,15 +172,37 @@ where
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp_path = path.with_extension("json.tmp");
+    let tmp_path = build_unique_temp_path(path);
     let serialized = serde_json::to_vec_pretty(value)?;
-    {
+    let write_res = (|| -> Result<(), std::io::Error> {
         let mut file = fs::File::create(&tmp_path)?;
         file.write_all(&serialized)?;
         file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match fs::rename(&tmp_path, path) {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt < 5 && is_transient_rename_error(&err) => {
+                last_err = Some(err);
+                std::thread::sleep(Duration::from_millis(5 * (attempt as u64 + 1)));
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err.into());
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp_path);
+    Err(last_err
+        .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "atomic rename failed"))
+        .into())
 }
 
 #[cfg(test)]
@@ -240,5 +283,46 @@ mod tests {
 
         let raw = fs::read_to_string(dir.path().join(SETTINGS_FILE)).expect("read");
         assert!(raw.contains("\"showPaceMarker\": false") || raw.contains("\"showPaceMarker\":false"));
+    }
+
+    #[test]
+    fn concurrent_write_json_atomic_calls_leave_valid_json() {
+        use std::sync::Arc;
+
+        let dir = tempdir().expect("tempdir");
+        let target = Arc::new(dir.path().join("concurrent.json"));
+        let mut handles = Vec::new();
+
+        for thread_id in 0..8usize {
+            let target_path = Arc::clone(&target);
+            handles.push(std::thread::spawn(move || {
+                for iter in 0..20usize {
+                    let mut payload = HashMap::new();
+                    payload.insert("thread".to_string(), thread_id);
+                    payload.insert("iter".to_string(), iter);
+                    payload.insert("checksum".to_string(), thread_id * 1000 + iter);
+                    write_json_atomic(&target_path, &payload).expect("atomic write succeeds");
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().expect("thread finished cleanly");
+        }
+
+        let parsed: HashMap<String, usize> =
+            read_json_or_default(&target).expect("final JSON must be valid");
+        let t = parsed.get("thread").copied().expect("thread key");
+        let i = parsed.get("iter").copied().expect("iter key");
+        let c = parsed.get("checksum").copied().expect("checksum key");
+        assert_eq!(c, t * 1000 + i);
+
+        // No leftover .tmp files should remain after successful writes
+        let leftover_tmps: Vec<_> = fs::read_dir(dir.path())
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "leftover tmp files: {leftover_tmps:?}");
     }
 }

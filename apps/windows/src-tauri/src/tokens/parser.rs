@@ -1,5 +1,5 @@
 use crate::models::{ProviderType, TokenBucket};
-use crate::storage::{read_json_or_default, write_json_atomic, StorageError};
+use crate::storage::{write_json_atomic, StorageError};
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, TimeZone, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,11 +7,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 const TOKEN_INDEX_FILENAME: &str = "token_index.json";
+const TOKEN_INDEX_CORRUPT_FILENAME: &str = "token_index.json.corrupt";
 const RETENTION_DAYS: i64 = 45;
+
+static TOKEN_SCAN_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -459,14 +463,58 @@ fn scan_gemini_session_json(path: &Path, cursor: &mut JsonSessionCursor) -> bool
     true
 }
 
+fn should_prune_gemini_entry(entry: &DirEntry) -> bool {
+    if entry.depth() != 1 || !entry.file_type().is_dir() {
+        return false;
+    }
+    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+    name.starts_with("antigravity") || name == "bin"
+}
+
+fn load_token_index_or_recover(index_path: &Path) -> Result<(TokenScanIndex, bool), StorageError> {
+    if !index_path.exists() {
+        return Ok((TokenScanIndex::default(), false));
+    }
+    let raw = fs::read(index_path)?;
+    if raw.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok((TokenScanIndex::default(), false));
+    }
+    match serde_json::from_slice::<TokenScanIndex>(&raw) {
+        Ok(index) => Ok((index, false)),
+        Err(parse_err) => {
+            let corrupt_path = index_path.with_file_name(TOKEN_INDEX_CORRUPT_FILENAME);
+            if corrupt_path.exists() {
+                let _ = fs::remove_file(&corrupt_path);
+            }
+            if let Err(rename_err) = fs::rename(index_path, &corrupt_path) {
+                // Fallback if rename fails on a locked/cross-device path
+                let _ = fs::copy(index_path, &corrupt_path);
+                let _ = fs::remove_file(index_path);
+                eprintln!(
+                    "[UsagePulse] token_index.json parse failed ({parse_err}); rename fallback used ({rename_err}), rebuilding cache"
+                );
+            } else {
+                eprintln!(
+                    "[UsagePulse] token_index.json parse failed ({parse_err}); moved aside to {TOKEN_INDEX_CORRUPT_FILENAME} and rebuilding cache"
+                );
+            }
+            Ok((TokenScanIndex::default(), true))
+        }
+    }
+}
+
 pub fn scan_and_aggregate_local_tokens(
     home_dir: &Path,
     cache_dir: &Path,
     today_local: NaiveDate,
 ) -> Result<AggregatedTokenUsage, StorageError> {
+    let _scan_guard = TOKEN_SCAN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
     let index_path = cache_dir.join(TOKEN_INDEX_FILENAME);
-    let mut index: TokenScanIndex = read_json_or_default(&index_path)?;
-    let mut index_dirty = false;
+    let (mut index, recovered_from_corrupt) = load_token_index_or_recover(&index_path)?;
+    let mut index_dirty = recovered_from_corrupt;
 
     // 1. Scan Claude Code JSONL logs (`~/.claude/projects/**/*.jsonl`)
     let claude_projects_dir = home_dir.join(".claude").join("projects");
@@ -488,11 +536,13 @@ pub fn scan_and_aggregate_local_tokens(
     }
 
     // 2. Scan Gemini CLI session chats (`~/.gemini/tmp/**/chats/*.json`) & OTel `.jsonl`
+    //    Prune Antigravity-owned directories (`~/.gemini/antigravity*`) and `~/.gemini/bin`.
     let gemini_root = home_dir.join(".gemini");
     if gemini_root.exists() {
         for entry in WalkDir::new(&gemini_root)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|e| !should_prune_gemini_entry(e))
             .filter_map(Result::ok)
         {
             let path = entry.path();
@@ -753,5 +803,248 @@ mod tests {
 
         let second = scan_and_aggregate_local_tokens(home.path(), cache.path(), today).unwrap();
         assert_eq!(second.today_tokens.total_tokens, 8400 + 10900 + 600);
+    }
+
+    #[test]
+    fn concurrent_scans_leave_valid_index_and_match_single_thread_totals() {
+        use std::sync::Arc;
+
+        let home = tempdir().unwrap();
+        let cache_single = tempdir().unwrap();
+        let cache_concurrent = tempdir().unwrap();
+
+        let claude_proj = home.path().join(".claude").join("projects").join("proj-race");
+        fs::create_dir_all(&claude_proj).unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let today_iso = Local
+            .with_ymd_and_hms(2026, 12, 8, 11, 0, 0)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+
+        for idx in 0..4 {
+            let mut f = File::create(claude_proj.join(format!("sess_{idx}.jsonl"))).unwrap();
+            for turn in 0..10 {
+                writeln!(
+                    f,
+                    r#"{{"type":"assistant","timestamp":"{today_iso}","message":{{"id":"msg_{idx}_{turn}","model":"claude-opus-5-5","usage":{{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":20,"cache_read_input_tokens":30}}}}}}"#
+                )
+                .unwrap();
+            }
+        }
+
+        let reference =
+            scan_and_aggregate_local_tokens(home.path(), cache_single.path(), today).unwrap();
+
+        let home_arc = Arc::new(home.path().to_path_buf());
+        let cache_arc = Arc::new(cache_concurrent.path().to_path_buf());
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let h = Arc::clone(&home_arc);
+            let c = Arc::clone(&cache_arc);
+            handles.push(std::thread::spawn(move || {
+                scan_and_aggregate_local_tokens(&h, &c, today).unwrap()
+            }));
+        }
+
+        for handle in handles {
+            let res = handle.join().unwrap();
+            assert_eq!(
+                res.today_tokens.total_tokens,
+                reference.today_tokens.total_tokens
+            );
+            assert_eq!(
+                res.month_30d_tokens.total_tokens,
+                reference.month_30d_tokens.total_tokens
+            );
+        }
+
+        // Index file on disk must parse cleanly after concurrent scans
+        let raw_index = fs::read_to_string(cache_concurrent.path().join(TOKEN_INDEX_FILENAME))
+            .expect("index exists");
+        let parsed: TokenScanIndex = serde_json::from_str(&raw_index).expect("valid index JSON");
+        assert_eq!(parsed.jsonl_files.len(), 4);
+    }
+
+    #[test]
+    fn corrupt_token_index_is_quarantined_and_rebuilt() {
+        let home = tempdir().unwrap();
+        let cache = tempdir().unwrap();
+
+        let claude_proj = home.path().join(".claude").join("projects").join("proj-heal");
+        fs::create_dir_all(&claude_proj).unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let today_iso = Local
+            .with_ymd_and_hms(2026, 12, 8, 9, 15, 0)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+
+        fs::write(
+            claude_proj.join("session.jsonl"),
+            format!(
+                "{{\"type\":\"assistant\",\"timestamp\":\"{today_iso}\",\"message\":{{\"id\":\"msg_heal\",\"model\":\"claude-opus-5-5\",\"usage\":{{\"input_tokens\":500,\"output_tokens\":250,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":1000}}}}}}\n"
+            ),
+        )
+        .unwrap();
+
+        // Synthetic spliced/corrupt token_index.json reproducing the page-aligned splice failure
+        let corrupt_payload = r#"{ "jsonlFiles": { "a": { "provider": "claude",, "outputTokens": 123 } }"#;
+        fs::write(cache.path().join(TOKEN_INDEX_FILENAME), corrupt_payload).unwrap();
+
+        let res = scan_and_aggregate_local_tokens(home.path(), cache.path(), today).unwrap();
+        assert_eq!(res.today_tokens.total_tokens, 1750);
+
+        let corrupt_backup = cache.path().join(TOKEN_INDEX_CORRUPT_FILENAME);
+        assert!(corrupt_backup.exists(), "corrupt backup must be created");
+        assert_eq!(
+            fs::read_to_string(&corrupt_backup).unwrap(),
+            corrupt_payload
+        );
+
+        let rebuilt_raw = fs::read_to_string(cache.path().join(TOKEN_INDEX_FILENAME)).unwrap();
+        let rebuilt: TokenScanIndex = serde_json::from_str(&rebuilt_raw).expect("rebuilt valid JSON");
+        assert_eq!(rebuilt.jsonl_files.len(), 1);
+    }
+
+    #[test]
+    fn gemini_scan_prunes_antigravity_and_bin_dirs_while_scanning_cli_chats() {
+        let home = tempdir().unwrap();
+        let cache = tempdir().unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let today_iso = Local
+            .with_ymd_and_hms(2026, 12, 8, 12, 0, 0)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+
+        // Antigravity-owned & bin directories containing valid-looking OTel JSONL that MUST be skipped
+        let ignored_dirs = [
+            home.path()
+                .join(".gemini")
+                .join("antigravity")
+                .join("brain")
+                .join("conv-1")
+                .join(".system_generated")
+                .join("logs"),
+            home.path().join(".gemini").join("antigravity-ide").join("logs"),
+            home.path()
+                .join(".gemini")
+                .join("antigravity-browser-profile")
+                .join("cache"),
+            home.path().join(".gemini").join("bin"),
+        ];
+        for dir in &ignored_dirs {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(
+                dir.join("transcript.jsonl"),
+                format!(
+                    "{{\"timestamp\":\"{today_iso}\",\"attributes\":{{\"input_token_count\":9999,\"output_token_count\":999,\"model\":\"gemini-4-carbon\"}}}}\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        // Legitimate Gemini CLI session chat JSON that MUST be scanned
+        let gemini_chats = home
+            .path()
+            .join(".gemini")
+            .join("tmp")
+            .join("hash-cli")
+            .join("chats");
+        fs::create_dir_all(&gemini_chats).unwrap();
+        fs::write(
+            gemini_chats.join("chat-1.json"),
+            format!(
+                r#"{{
+                  "messages": [
+                    {{
+                      "id": "g_cli_1",
+                      "type": "gemini",
+                      "timestamp": "{today_iso}",
+                      "model": "gemini-4-carbon",
+                      "tokens": {{
+                        "input": 2000,
+                        "output": 300,
+                        "cached": 500,
+                        "thoughts": 100,
+                        "tool": 0,
+                        "total": 2400
+                      }}
+                    }}
+                  ]
+                }}"#
+            ),
+        )
+        .unwrap();
+
+        let res = scan_and_aggregate_local_tokens(home.path(), cache.path(), today).unwrap();
+        // Only the legitimate Gemini CLI chat (1500 non-cached + 300 output + 500 cached + 100 thoughts = 2400)
+        assert_eq!(res.today_tokens.total_tokens, 2400);
+
+        let index_raw = fs::read_to_string(cache.path().join(TOKEN_INDEX_FILENAME)).unwrap();
+        let index: TokenScanIndex = serde_json::from_str(&index_raw).unwrap();
+        assert!(
+            index.jsonl_files.is_empty(),
+            "antigravity* and bin jsonl files must not be indexed: {:?}",
+            index.jsonl_files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(index.session_json_files.len(), 1);
+    }
+
+    #[test]
+    #[ignore = "reads real local %USERPROFILE% and a copy of %APPDATA% token_index.json; run manually only"]
+    fn live_local_corrupt_index_recovery_smoke() {
+        let home = PathBuf::from(std::env::var_os("USERPROFILE").expect("USERPROFILE"));
+        let appdata = PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA"));
+        let real_index = appdata
+            .join("com.usagepulse.desktop")
+            .join(TOKEN_INDEX_FILENAME);
+        assert!(real_index.exists(), "real token_index.json must exist");
+
+        let scratch_cache = tempdir().unwrap();
+        let copy_index = scratch_cache.path().join(TOKEN_INDEX_FILENAME);
+        fs::copy(&real_index, &copy_index).expect("copy corrupt index");
+
+        let today = Local::now().date_naive();
+        let t0 = std::time::Instant::now();
+        let first = scan_and_aggregate_local_tokens(&home, scratch_cache.path(), today)
+            .expect("first scan recovers corrupt index");
+        let first_ms = t0.elapsed().as_millis();
+
+        let t1 = std::time::Instant::now();
+        let second = scan_and_aggregate_local_tokens(&home, scratch_cache.path(), today)
+            .expect("second incremental scan succeeds");
+        let second_ms = t1.elapsed().as_millis();
+
+        assert!(
+            scratch_cache.path().join(TOKEN_INDEX_CORRUPT_FILENAME).exists(),
+            "token_index.json.corrupt must be created"
+        );
+        let rebuilt_raw = fs::read_to_string(&copy_index).expect("rebuilt index readable");
+        let rebuilt: TokenScanIndex = serde_json::from_str(&rebuilt_raw).expect("valid JSON");
+        assert!(
+            rebuilt
+                .jsonl_files
+                .keys()
+                .all(|k| !k.to_ascii_lowercase().contains("\\.gemini\\antigravity")),
+            "antigravity dirs must be excluded from index"
+        );
+        assert!(first.today_tokens.total_tokens > 0);
+        assert!(first.week_7d_tokens.total_tokens > 0);
+        assert!(first.month_30d_tokens.total_tokens > 0);
+        assert_eq!(first.month_30d_tokens.total_tokens, second.month_30d_tokens.total_tokens);
+
+        println!(
+            "live recovery OK: first={first_ms}ms, second={second_ms}ms, today={}, 7d={}, 30d={}, indexed_jsonl={}, indexed_sessions={}",
+            first.today_tokens.total_tokens,
+            first.week_7d_tokens.total_tokens,
+            first.month_30d_tokens.total_tokens,
+            rebuilt.jsonl_files.len(),
+            rebuilt.session_json_files.len()
+        );
     }
 }

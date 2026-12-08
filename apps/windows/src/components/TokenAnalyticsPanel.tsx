@@ -39,6 +39,9 @@ export function TokenAnalyticsPanel({
             </span>{" "}
             (Thinking 토큰은 출력 단가 합산)
           </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            ※ 다른 기기와 연동되지 않으며, 현재 장비에서 사용한 로컬 토큰만 집계·환산합니다.
+          </p>
         </div>
 
         <div className="flex items-center gap-2">

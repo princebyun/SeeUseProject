@@ -235,6 +235,9 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(text).toContain("$342.00");
     expect(text).toContain("₩485,640");
     expect(text).toContain("Gemini 4 Carbon");
+    expect(text).toContain(
+      "다른 기기와 연동되지 않으며, 현재 장비에서 사용한 로컬 토큰만 집계·환산합니다.",
+    );
     const weekdayStrip = Array.from(
       container.querySelectorAll('[data-testid="weekday-initial"]'),
     )

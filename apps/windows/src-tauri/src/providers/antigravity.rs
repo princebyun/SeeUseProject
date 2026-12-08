@@ -1,7 +1,7 @@
 use crate::models::{AccountQuotaSnapshot, ProviderType, QuotaWindow, WindowKind};
 use crate::net_diag::describe_reqwest_error;
 use crate::providers::{clamp_pct, ProviderFetchError};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
@@ -13,6 +13,16 @@ use std::time::{Duration, SystemTime};
 pub const ANTIGRAVITY_NOT_RUNNING_HINT: &str = "Antigravity를 실행하면 갱신됩니다";
 const GET_USER_STATUS_PATH: &str =
     "/exa.language_server_pb.LanguageServerService/GetUserStatus";
+const RETRIEVE_USER_QUOTA_SUMMARY_PATH: &str =
+    "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+
+/// Explicit read-only RPC allowlist. NEVER add state-changing RPCs (such as ClaimBankedQuotaReset).
+const ALLOWED_RPC_PATHS: [&str; 2] = [GET_USER_STATUS_PATH, RETRIEVE_USER_QUOTA_SUMMARY_PATH];
+
+const FIVE_HOUR_CYCLE_SECS: u64 = 18_000;
+const FIVE_HOUR_INFERENCE_MAX_SECS: i64 = 18_300; // 5h 5m
+const TWENTY_FOUR_HOUR_SECS: i64 = 86_400;
+const WEEKLY_CYCLE_SECS: u64 = 604_800;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct HubConnectionInfo {
@@ -117,6 +127,40 @@ struct RawClientModelConfig {
 #[serde(rename_all = "camelCase")]
 struct RawQuotaInfo {
     remaining_fraction: Option<f64>,
+    reset_time: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawQuotaSummaryEnvelope {
+    response: Option<RawQuotaSummaryResponse>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawQuotaSummaryResponse {
+    #[serde(default)]
+    groups: Vec<RawQuotaSummaryGroup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawQuotaSummaryGroup {
+    display_name: Option<String>,
+    description: Option<String>,
+    #[serde(default)]
+    buckets: Vec<RawQuotaSummaryBucket>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawQuotaSummaryBucket {
+    display_name: Option<String>,
+    window: Option<String>,
+    remaining_fraction: Option<f64>,
+    remaining_amount: Option<serde_json::Value>,
+    #[serde(default)]
+    disabled: bool,
     reset_time: Option<String>,
 }
 
@@ -370,11 +414,195 @@ fn short_gemini_label(label: &str) -> String {
     }
 }
 
+fn validate_allowed_rpc_path(path: &str) -> Result<&'static str, ProviderFetchError> {
+    ALLOWED_RPC_PATHS
+        .iter()
+        .copied()
+        .find(|&allowed| allowed == path)
+        .ok_or_else(|| {
+            ProviderFetchError::Network(format!("허용되지 않은 Antigravity RPC 경로 차단: {path}"))
+        })
+}
+
+fn infer_cycle_from_reset_delta(
+    reset_time_iso: Option<&str>,
+    now_iso: &str,
+) -> (WindowKind, Option<u64>) {
+    let Some(reset_str) = reset_time_iso else {
+        return (WindowKind::Unknown, None);
+    };
+    let (Ok(reset_dt), Ok(now_dt)) = (
+        DateTime::parse_from_rfc3339(reset_str),
+        DateTime::parse_from_rfc3339(now_iso),
+    ) else {
+        return (WindowKind::Unknown, None);
+    };
+    let delta_secs = (reset_dt.with_timezone(&Utc) - now_dt.with_timezone(&Utc)).num_seconds();
+    if (0..=FIVE_HOUR_INFERENCE_MAX_SECS).contains(&delta_secs) {
+        (WindowKind::Rolling5h, Some(FIVE_HOUR_CYCLE_SECS))
+    } else if delta_secs > TWENTY_FOUR_HOUR_SECS {
+        (WindowKind::Weekly7d, Some(WEEKLY_CYCLE_SECS))
+    } else {
+        (WindowKind::Unknown, None)
+    }
+}
+
+fn infer_cycle_from_window_or_delta(
+    window_label: Option<&str>,
+    reset_time_iso: Option<&str>,
+    now_iso: &str,
+) -> (WindowKind, Option<u64>) {
+    if let Some(raw) = window_label {
+        let lower = raw.trim().to_ascii_lowercase();
+        if !lower.is_empty() {
+            if lower == "5h"
+                || lower == "five_hour"
+                || lower == "5_hour"
+                || lower.contains("5h")
+                || lower.contains("5-hour")
+                || lower.contains("five hour")
+            {
+                return (WindowKind::Rolling5h, Some(FIVE_HOUR_CYCLE_SECS));
+            }
+            if lower == "weekly"
+                || lower == "week"
+                || lower == "7d"
+                || lower.contains("week")
+                || lower.contains("7d")
+            {
+                return (WindowKind::Weekly7d, Some(WEEKLY_CYCLE_SECS));
+            }
+        }
+    }
+    infer_cycle_from_reset_delta(reset_time_iso, now_iso)
+}
+
+fn is_gemini_summary_group(group: &RawQuotaSummaryGroup) -> bool {
+    if let Some(name) = group.display_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return name.to_ascii_lowercase().contains("gemini");
+    }
+    if let Some(desc) = group.description.as_deref() {
+        let lower = desc.to_ascii_lowercase();
+        return lower.contains("gemini") && !lower.contains("claude");
+    }
+    false
+}
+
+/// Parses an Antigravity `RetrieveUserQuotaSummary` JSON response into normalized Gemini `QuotaWindow`s.
+/// - Includes Gemini groups only (hides Claude and other groups).
+/// - Skips `disabled: true` and `remainingAmount`-only buckets.
+/// - Applies the Proto3 zero-value omission rule (`remainingFraction` absent with `resetTime` present => 100% used).
+/// - Orders `5h` before `weekly` (matching Claude and compact widget layout).
+pub fn parse_antigravity_quota_summary(
+    raw_json: &str,
+    fetched_at_iso: &str,
+    ls_version: Option<&str>,
+) -> Result<Vec<QuotaWindow>, ProviderFetchError> {
+    let ver_label = ls_version.unwrap_or("unknown");
+    let envelope: RawQuotaSummaryEnvelope = serde_json::from_str(raw_json).map_err(|e| {
+        ProviderFetchError::Parse(format!(
+            "지원하지 않는 Antigravity QuotaSummary 응답 형식 (lsVersion: {ver_label}): {e}"
+        ))
+    })?;
+    let Some(response) = envelope.response else {
+        return Ok(Vec::new());
+    };
+
+    let mut windows: Vec<QuotaWindow> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut unknown_idx: usize = 0;
+
+    for group in response.groups {
+        if !is_gemini_summary_group(&group) {
+            continue;
+        }
+        for bucket in group.buckets {
+            if bucket.disabled {
+                continue;
+            }
+            // Skip remainingAmount-only buckets because there is no denominator to derive a percent.
+            if bucket.remaining_fraction.is_none() && bucket.remaining_amount.is_some() {
+                continue;
+            }
+
+            let rem_fraction = match (bucket.remaining_fraction, &bucket.reset_time) {
+                (Some(val), _) if val.is_finite() => val.clamp(0.0, 1.0),
+                (None, Some(_)) => 0.0, // Proto3 omitted zero remainingFraction => 100% used
+                _ => 1.0,
+            };
+            let used_percent = clamp_pct((1.0 - rem_fraction) * 100.0);
+            let remaining_percent = clamp_pct(rem_fraction * 100.0);
+
+            let (window_kind, cycle_duration_seconds) = infer_cycle_from_window_or_delta(
+                bucket.window.as_deref(),
+                bucket.reset_time.as_deref(),
+                fetched_at_iso,
+            );
+
+            let (window_id, label, short_label) = match window_kind {
+                WindowKind::Rolling5h => (
+                    "antigravity_gemini_5h".to_string(),
+                    "Gemini 5h 한도".to_string(),
+                    "5h".to_string(),
+                ),
+                WindowKind::Weekly7d => (
+                    "antigravity_gemini_weekly".to_string(),
+                    "Gemini 주간 한도".to_string(),
+                    "7d".to_string(),
+                ),
+                _ => {
+                    unknown_idx += 1;
+                    let fallback_label = bucket
+                        .display_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("Gemini 풀 {unknown_idx}"));
+                    (
+                        format!("antigravity_gemini_pool_{unknown_idx}"),
+                        fallback_label,
+                        "Gemini".to_string(),
+                    )
+                }
+            };
+
+            if !seen_ids.insert(window_id.clone()) {
+                continue;
+            }
+
+            windows.push(QuotaWindow {
+                window_id,
+                label,
+                short_label,
+                window_kind,
+                cycle_duration_seconds,
+                used_percent,
+                remaining_percent,
+                resets_at: bucket.reset_time,
+                model_tag: Some("Gemini".to_string()),
+                extra_credits_used_usd: None,
+                extra_credits_limit_usd: None,
+            });
+        }
+    }
+
+    windows.sort_by_key(|w| match w.window_kind {
+        WindowKind::Rolling5h => 0u8,
+        WindowKind::Daily24h => 1u8,
+        WindowKind::Weekly7d => 2u8,
+        WindowKind::MonthlyExtra => 3u8,
+        WindowKind::Unknown => 4u8,
+    });
+
+    Ok(windows)
+}
+
 /// Parses an Antigravity `GetUserStatus` JSON response into a normalized `AccountQuotaSnapshot`.
 /// - Emits one `QuotaWindow` per quota pool containing at least one `Gemini` model.
 /// - Hides non-Gemini pools (e.g. Claude models inside Antigravity).
 /// - Applies the Proto3 zero-value omission rule (`remainingFraction` absent with `resetTime` present => 100% used).
-/// - Emits `WindowKind::Unknown` with `cycle_duration_seconds: None` until cycle length is confirmed.
+/// - Infers `5h` / `7d` cycle duration from `resetTime - fetchedAt` so 5h pools render a Pace Marker.
 pub fn parse_antigravity_user_status(
     account_id: &str,
     raw_json: &str,
@@ -480,12 +708,15 @@ pub fn parse_antigravity_user_status(
         let (label, short_label) =
             build_gemini_pool_labels(&pool.gemini_labels, idx, total_gemini_pools);
 
+        let (window_kind, cycle_duration_seconds) =
+            infer_cycle_from_reset_delta(pool.reset_time.as_deref(), fetched_at_iso);
+
         windows.push(QuotaWindow {
             window_id: format!("antigravity_gemini_pool_{}", idx + 1),
             label,
             short_label: short_label.clone(),
-            window_kind: WindowKind::Unknown,
-            cycle_duration_seconds: None,
+            window_kind,
+            cycle_duration_seconds,
             used_percent,
             remaining_percent,
             resets_at: pool.reset_time,
@@ -516,25 +747,22 @@ pub fn parse_antigravity_user_status(
     })
 }
 
-async fn fetch_user_status_from_url(
+/// Single loopback RPC helper enforcing the strict two-method read-only allowlist.
+async fn post_allowed_loopback_rpc(
     client: &reqwest::Client,
-    account_id: &str,
-    endpoint_url: &str,
+    base_origin: &str,
+    rpc_path: &str,
     csrf_token: &str,
-    ls_version: Option<&str>,
-) -> Result<AntigravityFetchOutcome, ProviderFetchError> {
+    body: &serde_json::Value,
+) -> Result<String, ProviderFetchError> {
+    let allowed_path = validate_allowed_rpc_path(rpc_path)?;
+    let endpoint_url = format!("{base_origin}{allowed_path}");
     let resp = client
-        .post(endpoint_url)
+        .post(&endpoint_url)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .header("Connect-Protocol-Version", "1")
         .header("X-Codeium-Csrf-Token", csrf_token)
-        .json(&json!({
-            "metadata": {
-                "ideName": "antigravity",
-                "extensionName": "antigravity",
-                "locale": "en"
-            }
-        }))
+        .json(body)
         .send()
         .await
         .map_err(|e| {
@@ -562,22 +790,71 @@ async fn fetch_user_status_from_url(
         )));
     }
 
-    let raw = resp
-        .text()
-        .await
-        .map_err(|e| {
-            ProviderFetchError::Network(sanitize_error_text(
-                &describe_reqwest_error(&e),
-                csrf_token,
-            ))
-        })?;
-    let now_iso = Utc::now().to_rfc3339();
-    parse_antigravity_user_status(account_id, &raw, &now_iso, ls_version)
+    resp.text().await.map_err(|e| {
+        ProviderFetchError::Network(sanitize_error_text(
+            &describe_reqwest_error(&e),
+            csrf_token,
+        ))
+    })
 }
 
-/// Discovers live Antigravity hubs and queries `GetUserStatus` over loopback (`127.0.0.1`),
-/// preferring plain HTTP on `httpPort` (no TLS bypass) with fallback to `httpsPort`, trying the
-/// newest live hub first and falling back to older live hubs if needed.
+async fn fetch_antigravity_from_origin(
+    client: &reqwest::Client,
+    account_id: &str,
+    base_origin: &str,
+    csrf_token: &str,
+    ls_version: Option<&str>,
+) -> Result<AntigravityFetchOutcome, ProviderFetchError> {
+    let status_body = json!({
+        "metadata": {
+            "ideName": "antigravity",
+            "extensionName": "antigravity",
+            "locale": "en"
+        }
+    });
+    let raw_status = post_allowed_loopback_rpc(
+        client,
+        base_origin,
+        GET_USER_STATUS_PATH,
+        csrf_token,
+        &status_body,
+    )
+    .await?;
+    let now_iso = Utc::now().to_rfc3339();
+    let mut outcome =
+        parse_antigravity_user_status(account_id, &raw_status, &now_iso, ls_version)?;
+
+    // Second read-only call: RetrieveUserQuotaSummary (body `{}`, never forceRefresh).
+    // If unavailable, unimplemented, or missing Gemini groups, fall back cleanly to GetUserStatus pools.
+    let summary_body = json!({});
+    if let Ok(raw_summary) = post_allowed_loopback_rpc(
+        client,
+        base_origin,
+        RETRIEVE_USER_QUOTA_SUMMARY_PATH,
+        csrf_token,
+        &summary_body,
+    )
+    .await
+    {
+        if let Ok(summary_windows) =
+            parse_antigravity_quota_summary(&raw_summary, &now_iso, ls_version)
+        {
+            if !summary_windows.is_empty() {
+                outcome.snapshot.peak_used_percent = summary_windows
+                    .iter()
+                    .map(|w| w.used_percent)
+                    .fold(0.0_f64, f64::max);
+                outcome.snapshot.windows = summary_windows;
+            }
+        }
+    }
+
+    Ok(outcome)
+}
+
+/// Discovers live Antigravity hubs and queries `GetUserStatus` + `RetrieveUserQuotaSummary` over
+/// loopback (`127.0.0.1`), preferring plain HTTP on `httpPort` (no TLS bypass) with fallback to
+/// `httpsPort`, trying the newest live hub first and falling back to older live hubs if needed.
 pub async fn fetch_antigravity_quota_from_home(
     account_id: &str,
     home_dir: &Path,
@@ -596,11 +873,11 @@ pub async fn fetch_antigravity_quota_from_home(
 
     for hub in &hubs {
         if let Some(http_port) = hub.http_port {
-            let url = format!("http://127.0.0.1:{http_port}{GET_USER_STATUS_PATH}");
-            match fetch_user_status_from_url(
+            let origin = format!("http://127.0.0.1:{http_port}");
+            match fetch_antigravity_from_origin(
                 &plain_client,
                 account_id,
-                &url,
+                &origin,
                 &hub.csrf_token,
                 hub.ls_version.as_deref(),
             )
@@ -621,11 +898,11 @@ pub async fn fetch_antigravity_quota_from_home(
                     https_client.insert(built)
                 }
             };
-            let url = format!("https://127.0.0.1:{https_port}{GET_USER_STATUS_PATH}");
-            match fetch_user_status_from_url(
+            let origin = format!("https://127.0.0.1:{https_port}");
+            match fetch_antigravity_from_origin(
                 client,
                 account_id,
-                &url,
+                &origin,
                 &hub.csrf_token,
                 hub.ls_version.as_deref(),
             )
@@ -707,7 +984,6 @@ mod tests {
       }
     }"#;
 
-    #[allow(dead_code)]
     const REDACTED_QUOTA_SUMMARY_FIXTURE: &str = r#"{
       "response": {
         "groups": [
@@ -822,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_redacted_fixture_extracting_gemini_pool_only_with_unknown_cycle() {
+    fn parses_redacted_fixture_extracting_gemini_pool_only_with_inferred_5h_cycle() {
         let outcome = parse_antigravity_user_status(
             "acct-agy-1",
             REDACTED_USER_STATUS_FIXTURE,
@@ -844,12 +1120,141 @@ mod tests {
         let win = &outcome.snapshot.windows[0];
         assert_eq!(win.label, "Gemini 통합 한도");
         assert_eq!(win.short_label, "Gemini");
-        assert_eq!(win.window_kind, WindowKind::Unknown);
-        assert_eq!(win.cycle_duration_seconds, None);
+        // Reset is 1h 53m ahead (<= 5h 5m) -> inferred Rolling5h with 18,000s cycle for Pace Marker
+        assert_eq!(win.window_kind, WindowKind::Rolling5h);
+        assert_eq!(win.cycle_duration_seconds, Some(18_000));
         assert!((win.remaining_percent - 32.54452).abs() < 1e-4);
         assert!((win.used_percent - 67.45548).abs() < 1e-4);
         assert_eq!(win.resets_at.as_deref(), Some("2026-12-07T08:53:40Z"));
         assert!((outcome.snapshot.peak_used_percent - 67.45548).abs() < 1e-4);
+    }
+
+    #[test]
+    fn parses_synthetic_quota_summary_into_5h_and_weekly_gemini_windows_only() {
+        let windows = parse_antigravity_quota_summary(
+            REDACTED_QUOTA_SUMMARY_FIXTURE,
+            "2026-12-07T07:00:00Z",
+            Some("2.38.0"),
+        )
+        .unwrap();
+
+        // Claude group hidden; 5h ordered before weekly
+        assert_eq!(windows.len(), 2);
+
+        let w5h = &windows[0];
+        assert_eq!(w5h.window_id, "antigravity_gemini_5h");
+        assert_eq!(w5h.label, "Gemini 5h 한도");
+        assert_eq!(w5h.short_label, "5h");
+        assert_eq!(w5h.window_kind, WindowKind::Rolling5h);
+        assert_eq!(w5h.cycle_duration_seconds, Some(18_000));
+        assert!((w5h.used_percent - 65.0).abs() < 1e-4);
+        assert!((w5h.remaining_percent - 35.0).abs() < 1e-4);
+        assert_eq!(w5h.resets_at.as_deref(), Some("2026-12-07T08:53:40Z"));
+
+        let w7d = &windows[1];
+        assert_eq!(w7d.window_id, "antigravity_gemini_weekly");
+        assert_eq!(w7d.label, "Gemini 주간 한도");
+        assert_eq!(w7d.short_label, "7d");
+        assert_eq!(w7d.window_kind, WindowKind::Weekly7d);
+        assert_eq!(w7d.cycle_duration_seconds, Some(604_800));
+        assert!((w7d.used_percent - 40.0).abs() < 1e-4);
+        assert!((w7d.remaining_percent - 60.0).abs() < 1e-4);
+        assert_eq!(w7d.resets_at.as_deref(), Some("2026-12-11T01:00:00Z"));
+    }
+
+    #[test]
+    fn quota_summary_skips_disabled_and_amount_only_and_handles_proto3_zero() {
+        let fixture = r#"{
+          "response": {
+            "groups": [
+              {
+                "displayName": "Gemini Models",
+                "buckets": [
+                  {
+                    "displayName": "Disabled Bucket",
+                    "window": "5h",
+                    "remainingFraction": 0.5,
+                    "disabled": true,
+                    "resetTime": "2026-12-07T08:00:00Z"
+                  },
+                  {
+                    "displayName": "Amount Only",
+                    "window": "5h",
+                    "remainingAmount": "500",
+                    "resetTime": "2026-12-07T08:00:00Z"
+                  },
+                  {
+                    "displayName": "Exhausted 5h",
+                    "window": "5h",
+                    "resetTime": "2026-12-07T09:00:00Z"
+                  }
+                ]
+              }
+            ]
+          }
+        }"#;
+
+        let windows =
+            parse_antigravity_quota_summary(fixture, "2026-12-07T07:00:00Z", Some("2.38.0"))
+                .unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].window_id, "antigravity_gemini_5h");
+        assert_eq!(windows[0].used_percent, 100.0);
+        assert_eq!(windows[0].remaining_percent, 0.0);
+    }
+
+    #[test]
+    fn infers_cycle_thresholds_from_reset_delta() {
+        let now = "2026-12-07T07:00:00Z";
+        // Exactly 5h 5m -> Rolling5h
+        assert_eq!(
+            infer_cycle_from_reset_delta(Some("2026-12-07T12:05:00Z"), now),
+            (WindowKind::Rolling5h, Some(18_000))
+        );
+        // 5h 6m -> Unknown (between 5h5m and 24h)
+        assert_eq!(
+            infer_cycle_from_reset_delta(Some("2026-12-07T12:06:00Z"), now),
+            (WindowKind::Unknown, None)
+        );
+        // Exactly 24h -> Unknown
+        assert_eq!(
+            infer_cycle_from_reset_delta(Some("2026-12-08T07:00:00Z"), now),
+            (WindowKind::Unknown, None)
+        );
+        // 24h 1m -> Weekly7d
+        assert_eq!(
+            infer_cycle_from_reset_delta(Some("2026-12-08T07:01:00Z"), now),
+            (WindowKind::Weekly7d, Some(604_800))
+        );
+        // Missing or past timestamp -> Unknown
+        assert_eq!(
+            infer_cycle_from_reset_delta(None, now),
+            (WindowKind::Unknown, None)
+        );
+        assert_eq!(
+            infer_cycle_from_reset_delta(Some("2026-12-07T06:59:00Z"), now),
+            (WindowKind::Unknown, None)
+        );
+    }
+
+    #[test]
+    fn rpc_allowlist_permits_only_two_readonly_methods_and_blocks_claim_reset() {
+        assert_eq!(
+            validate_allowed_rpc_path(GET_USER_STATUS_PATH).unwrap(),
+            GET_USER_STATUS_PATH
+        );
+        assert_eq!(
+            validate_allowed_rpc_path(RETRIEVE_USER_QUOTA_SUMMARY_PATH).unwrap(),
+            RETRIEVE_USER_QUOTA_SUMMARY_PATH
+        );
+        assert!(validate_allowed_rpc_path(
+            "/exa.language_server_pb.LanguageServerService/ClaimBankedQuotaReset"
+        )
+        .is_err());
+        assert!(validate_allowed_rpc_path(
+            "/exa.language_server_pb.LanguageServerService/LoadCodeAssist"
+        )
+        .is_err());
     }
 
     #[test]
@@ -913,65 +1318,107 @@ mod tests {
         raw.len() >= head_end + 4 + content_length
     }
 
-    async fn serve_once(
-        status_line: &'static str,
-        body: &'static str,
-    ) -> (String, tokio::task::JoinHandle<String>) {
+    async fn serve_sequence(
+        responses: Vec<(&'static str, &'static str)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!(
-            "http://{}{}",
-            listener.local_addr().unwrap(),
-            GET_USER_STATUS_PATH
-        );
+        let origin = format!("http://{}", listener.local_addr().unwrap());
         let handle = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut raw = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = socket.read(&mut buf).await.unwrap();
-                if n == 0 {
-                    break;
+            let mut captured = Vec::new();
+            for (status_line, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if request_complete(&raw) {
+                        break;
+                    }
                 }
-                raw.extend_from_slice(&buf[..n]);
-                if request_complete(&raw) {
-                    break;
-                }
+                let response = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                captured.push(String::from_utf8_lossy(&raw).into_owned());
             }
-            let response = format!(
-                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-            String::from_utf8_lossy(&raw).into_owned()
+            captured
         });
-        (url, handle)
+        (origin, handle)
     }
 
     #[tokio::test]
-    async fn loopback_request_sends_get_user_status_and_handles_200_and_401() {
+    async fn loopback_poll_uses_two_allowed_rpcs_and_handles_summary_fallback_and_401() {
         let client = build_plain_loopback_client().unwrap();
         let token = "test-csrf-token-redacted";
 
-        let (url_ok, server_ok) = serve_once("HTTP/1.1 200 OK", REDACTED_USER_STATUS_FIXTURE).await;
+        // 1. Happy path: GetUserStatus followed by RetrieveUserQuotaSummary -> 5h + weekly windows
+        let (origin_ok, server_ok) = serve_sequence(vec![
+            ("HTTP/1.1 200 OK", REDACTED_USER_STATUS_FIXTURE),
+            ("HTTP/1.1 200 OK", REDACTED_QUOTA_SUMMARY_FIXTURE),
+        ])
+        .await;
         let outcome =
-            fetch_user_status_from_url(&client, "acct-1", &url_ok, token, Some("2.38.0"))
+            fetch_antigravity_from_origin(&client, "acct-1", &origin_ok, token, Some("2.38.0"))
                 .await
                 .unwrap();
-        let req = server_ok.await.unwrap();
-        let req_lower = req.to_ascii_lowercase();
-        assert!(req.starts_with(&format!("POST {GET_USER_STATUS_PATH}")));
-        assert!(req_lower.contains("connect-protocol-version: 1"));
-        assert!(req_lower.contains(&format!("x-codeium-csrf-token: {token}")));
-        assert_eq!(outcome.snapshot.windows.len(), 1);
+        let reqs = server_ok.await.unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].starts_with(&format!("POST {GET_USER_STATUS_PATH}")));
+        assert!(reqs[1].starts_with(&format!("POST {RETRIEVE_USER_QUOTA_SUMMARY_PATH}")));
+        for req in &reqs {
+            let req_lower = req.to_ascii_lowercase();
+            assert!(req_lower.contains("connect-protocol-version: 1"));
+            assert!(req_lower.contains(&format!("x-codeium-csrf-token: {token}")));
+            assert!(!req_lower.contains("claimbankedquotareset"));
+        }
+        assert!(
+            !reqs[1].contains("forceRefresh"),
+            "RetrieveUserQuotaSummary must not pass forceRefresh"
+        );
+        assert_eq!(outcome.snapshot.windows.len(), 2);
+        assert_eq!(outcome.snapshot.windows[0].window_id, "antigravity_gemini_5h");
+        assert_eq!(
+            outcome.snapshot.windows[1].window_id,
+            "antigravity_gemini_weekly"
+        );
+        assert!((outcome.snapshot.peak_used_percent - 65.0).abs() < 1e-4);
 
-        let (url_401, server_401) = serve_once(
+        // 2. Summary RPC returns 501/unimplemented -> falls back cleanly to GetUserStatus pools
+        let (origin_fb, server_fb) = serve_sequence(vec![
+            ("HTTP/1.1 200 OK", REDACTED_USER_STATUS_FIXTURE),
+            (
+                "HTTP/1.1 501 Not Implemented",
+                r#"{"code":"unimplemented","message":"method not implemented"}"#,
+            ),
+        ])
+        .await;
+        let fallback_outcome =
+            fetch_antigravity_from_origin(&client, "acct-1", &origin_fb, token, Some("2.38.0"))
+                .await
+                .unwrap();
+        let fb_reqs = server_fb.await.unwrap();
+        assert_eq!(fb_reqs.len(), 2);
+        assert_eq!(fallback_outcome.snapshot.windows.len(), 1);
+        assert_eq!(
+            fallback_outcome.snapshot.windows[0].window_id,
+            "antigravity_gemini_pool_1"
+        );
+
+        // 3. 401 on GetUserStatus -> LocalUnauthorized with CSRF token redacted
+        let (origin_401, server_401) = serve_sequence(vec![(
             "HTTP/1.1 401 Unauthorized",
             r#"{"code":"unauthenticated","message":"missing CSRF token"}"#,
-        )
+        )])
         .await;
-        let err = fetch_user_status_from_url(&client, "acct-1", &url_401, token, Some("2.38.0"))
-            .await
-            .unwrap_err();
+        let err =
+            fetch_antigravity_from_origin(&client, "acct-1", &origin_401, token, Some("2.38.0"))
+                .await
+                .unwrap_err();
         server_401.await.unwrap();
         assert!(matches!(err, ProviderFetchError::LocalUnauthorized(_)));
         assert!(!format!("{err:?}").contains(token));

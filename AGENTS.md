@@ -46,13 +46,13 @@ Never batch multiple micro-tasks into a single commit. For **every single micro-
    - **100% Identical Shared Core (Windows & Android)**:
      - Real-time quota utilization (`%`):
        - **Claude (Windows & Android)**: `5h` rolling session, `7d` weekly all-models, model-specific weekly (`Opus`, `Sonnet` when returned), and `Extra usage` when enabled.
-       - **Gemini (Windows-only)**: Real-time per-pool / per-tier quota utilization & reset times from the local Antigravity agent (`GetUserStatus`, Gemini pools only) or read-only Gemini CLI (`retrieveUserQuota`).
+       - **Gemini (Windows-only)**: Real-time per-pool / `5h` + weekly quota utilization & reset times from the local Antigravity agent (`GetUserStatus` + `RetrieveUserQuotaSummary`, Gemini groups/pools only) or read-only Gemini CLI (`retrieveUserQuota`).
      - Precision local Reset Date + Reset Time + Countdown formatting (`오늘 오후 4:30 (1h 42m 후)`, `내일 12/08(화) 오전 2:15 (4h 10m 후)`, `12/11(금) 오전 10:00 (3d 22h 후)`, plus compact `12/11(금) 10:00` ↔ `3d 22h` toggle).
      - Global `사용한 %` (Used %) ↔ `남은 %` (Remaining %) display toggle.
      - **Pace Marker** tick overlaid on every cyclic progress bar with a known cycle (`5h`, `24h`, `7d`) showing elapsed cycle time vs. quota consumed (omitted when `cycleDurationSeconds` is unknown/`null`).
      - Unified color thresholds (always evaluated on **used %**): `< 70%` Stable (Emerald/Blue), `70% – 84.9%` Caution (Amber/Orange), `>= 85%` Critical (Rose/Red).
    - **Windows-Exclusive Extensions (`apps/windows`)**:
-     - Local Gemini sources: live Antigravity agent loopback polling (`GetUserStatus`, no Google login or stored credential) and read-only Gemini CLI (`~/.gemini/oauth_creds.json`) polling.
+     - Local Gemini sources: live Antigravity agent loopback polling (`GetUserStatus` + `RetrieveUserQuotaSummary`, no Google login or stored credential; never `ClaimBankedQuotaReset`) and read-only Gemini CLI (`~/.gemini/oauth_creds.json`) polling.
      - Incremental byte-offset local log parser (`%APPDATA%` cache, zero external DB) for Claude Code (`~/.claude/projects/**/*.jsonl`) & Gemini CLI (`~/.gemini/tmp/**/chats/*.json`, OpenTelemetry `.jsonl`), tracking `input`, `output`, `cache_write`, `cache_read`, and `thinking` tokens per model.
      - Today's total token counter + Usage.day-style 7-day (`WTFSSMT` / rolling 7-day weekday initials) bar chart.
      - API Equivalent Cost (`$ USD` & `₩ KRW` for Day / Week / Month) driven by `shared/pricing.json` (`thinking` billed at output rate, user-editable unit prices & KRW exchange rate) + Subscription **ROI Multiplier** (e.g., `3.4x of $20/mo Pro`).

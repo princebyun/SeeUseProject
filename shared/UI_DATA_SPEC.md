@@ -12,7 +12,7 @@ This specification defines the **100% shared core contract** implemented identic
 - `ProviderType`: `"claude"` (Windows & Android) | `"gemini"` (Windows-only; enum retained on Android for legacy deserialization compatibility)
 - `AuthMethod`:
   - Claude: `"web_session"` (preferred `claude.ai` cookie) | `"cli_oauth"` (`~/.claude/.credentials.json` on Windows)
-  - Gemini (Windows-only): `"antigravity_local"` (local Antigravity agent `GetUserStatus`, no stored credential) | `"cli_oauth"` (read-only `~/.gemini/oauth_creds.json`, no stored credential)
+  - Gemini (Windows-only): `"antigravity_local"` (local Antigravity agent `GetUserStatus` + `RetrieveUserQuotaSummary`, no stored credential) | `"cli_oauth"` (read-only `~/.gemini/oauth_creds.json`, no stored credential)
   - Legacy (read-only backward compatibility, never created): `"oauth_pkce"`
 
 ### 1.2 `ProviderAccount`
@@ -59,7 +59,7 @@ Every quota bar on both Windows and Android renders from a normalized `QuotaWind
   - `"daily_24h"` (`cycleDurationSeconds = 86400`) — Gemini 24-hour rolling/daily quota window (default for Gemini CLI buckets whose remaining reset delta `<= 24h`)
   - `"weekly_7d"` (`cycleDurationSeconds = 604800`) — Claude `7d` all-models, `7d Opus`, `7d Sonnet` (or Gemini CLI buckets whose reset delta `> 24h`)
   - `"monthly_extra"` (`cycleDurationSeconds = 2592000`) — Claude Extra Usage monthly spend cap
-  - `"unknown"` (`cycleDurationSeconds = null`) — Sources whose cycle length is not yet known (e.g., Antigravity local pools before cycle length is confirmed); Pace Marker is omitted when `cycleDurationSeconds` is `null` or `<= 0`
+  - `"unknown"` (`cycleDurationSeconds = null`) — Sources whose cycle length cannot be determined from window metadata or reset-delta inference (e.g., Antigravity buckets with unrecognized window labels and ambiguous reset deltas); Pace Marker is omitted when `cycleDurationSeconds` is `null` or `<= 0`
 - `cycleDurationSeconds`: positive integer in seconds, or `null` when the cycle length is unknown (`windowKind = "unknown"`).
 - **Percentage invariant**:
   - `usedPercent = clamp(rawUsedPercent, 0.0, 100.0)`

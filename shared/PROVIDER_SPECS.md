@@ -111,30 +111,44 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
    - Antigravity creates a new hub file on every launch and never deletes old ones. **Never delete hub files** (they belong to Antigravity).
    - Filter exclusively to files whose `pid` is a currently running `agy.exe` process (using native Windows APIs such as `OpenProcess` + `QueryFullProcessImageNameW`, never spawning `tasklist`).
    - Sort live hubs by file modified time descending (newest first) and fall back to the next live hub on failure.
-2. **Read-Only Request (`GetUserStatus` ONLY)**:
-   - Request:
+2. **Read-Only Requests (Strict Two-Method Allowlist: `GetUserStatus` + `RetrieveUserQuotaSummary`)**:
+   - **Primary metadata + fallback pool request (`GetUserStatus`)**:
      ```http
-     POST https://127.0.0.1:<httpsPort>/exa.language_server_pb.LanguageServerService/GetUserStatus
+     POST http://127.0.0.1:<httpPort>/exa.language_server_pb.LanguageServerService/GetUserStatus
      Content-Type: application/json
      Connect-Protocol-Version: 1
      X-Codeium-Csrf-Token: <csrfToken>
 
      {"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}
      ```
+   - **Quota summary request (`RetrieveUserQuotaSummary`)**:
+     ```http
+     POST http://127.0.0.1:<httpPort>/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary
+     Content-Type: application/json
+     Connect-Protocol-Version: 1
+     X-Codeium-Csrf-Token: <csrfToken>
+
+     {}
+     ```
+     - Never set `forceRefresh: true`.
+     - If `RetrieveUserQuotaSummary` fails (`501` / `unimplemented` / parse error) or contains no Gemini group, fall back cleanly to the `GetUserStatus` Gemini pools.
    - Without a valid CSRF token, the agent responds `401 {"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}`. On `401`, re-read the hub file on the next poll.
-   - The loopback TLS certificate is self-signed. Disable certificate verification **only** on a dedicated `127.0.0.1`-only HTTP client (`.no_proxy()`, short timeout). If plain-HTTP `httpPort` is confirmed to serve `GetUserStatus`, prefer `httpPort` and omit the TLS verification bypass.
-3. **Response Fields & Gemini-Only Pool Normalization**:
+   - Prefer plain HTTP on `httpPort` (no TLS bypass). Fall back to `httpsPort` with self-signed cert bypass **only** on a dedicated `127.0.0.1`-only HTTP client (`.no_proxy()`, short timeout).
+3. **Response Fields & Gemini-Only Pool/Window Normalization**:
    - Plan label: `userStatus.userTier.description` (e.g., `Google AI Pro`) and `userStatus.planStatus.planInfo.planName` (e.g., `Pro`).
    - Account identifier: `userStatus.email` may be stored locally as the account's display `emailOrIdentifier` (never logged or committed in fixtures).
-   - Model configs: `userStatus.cascadeModelConfigData.clientModelConfigs[]` (`label`, `quotaInfo.remainingFraction` in `0.0..1.0`, `quotaInfo.resetTime` RFC 3339 UTC) and `groupedModels` (if present).
-   - **Pool Grouping & Filtering**:
-     - Models share quota pools. Show **one `QuotaWindow` per pool** (using `groupedModels` if it cleanly maps pools, otherwise grouping entries with identical `remainingFraction` + `resetTime`).
-     - **Hide non-Gemini pools** (e.g., Antigravity's Claude model pool is excluded). Only emit pools that contain at least one `Gemini` model.
+   - **Primary `RetrieveUserQuotaSummary` mapping (`response.groups[]`)**:
+     - Include Gemini groups only (group `displayName` contains `"gemini"`, case-insensitive); **hide Claude and other model groups**.
+     - Skip buckets with `disabled == true` and skip `remainingAmount`-only buckets (no denominator to derive a percentage).
+     - Cycle resolution per bucket: inspect `window` label first (`"5h"` → `rolling_5h` / `18000s`; `"weekly"` / `"7d"` → `weekly_7d` / `604800s`), falling back to `resetTime - now` inference (`0 <= delta <= 5h 5m` → `rolling_5h`, `delta > 24h` → `weekly_7d`, otherwise `unknown` / `null`).
+     - Emit stable IDs & labels ordered `5h` before `weekly`: `antigravity_gemini_5h` (`Gemini 5h 한도` / `5h`) and `antigravity_gemini_weekly` (`Gemini 주간 한도` / `7d`), or `antigravity_gemini_pool_<n>` for unknown cycles.
+   - **Fallback `GetUserStatus` mapping (`userStatus.cascadeModelConfigData.clientModelConfigs[]`)**:
+     - Group entries with identical `(resetTime, remainingFraction)` into one `QuotaWindow` per pool containing at least one `Gemini` model (hide non-Gemini pools).
+     - Infer cycle duration from `resetTime - now` (`<= 5h 5m` → `rolling_5h` `18000s`, `> 24h` → `weekly_7d` `604800s`, otherwise `unknown` / `null`) so 5 h pools display a Pace Marker while unknown-cycle plans stay safe.
    - **Proto3 Zero-Value Edge Case**: Same rule as §2.2 item 3 — if `remainingFraction` is omitted/null while `resetTime` is present, treat as `rem = 0.0` (`usedPercent = 100.0`).
-   - **Unknown Cycle Length**: Until the Antigravity quota cycle duration is confirmed, emit `windowKind: "unknown"` and `cycleDurationSeconds: null` so the Pace Marker is omitted.
 4. **Mandatory Security & Privacy Rules**:
    - **Never persist, log, display, or include `csrfToken` in error messages or `Debug` output.** Always read it transiently from the live hub file per request.
-   - **Call ONLY `GetUserStatus`**. The same CSRF token authorizes agent-control RPCs; never invoke any other method.
+   - **Strict Two-Method Allowlist**: Route every loopback call through one allowlisted helper accepting **ONLY** `GetUserStatus` and `RetrieveUserQuotaSummary`. **NEVER call `ClaimBankedQuotaReset`** (consumes a banked quota reset) or any other RPC method.
    - **Exclude `name`, `email`, and `profilePictureUrl`** from logs and test fixtures (use synthetic placeholders in tests).
    - **Source Not Running**: When no live `agy.exe` hub is found or loopback connection is refused, retain the last snapshot (`isStale = true`), set `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep `authStatus = "active"` (never `auth_expired`), and continue polling at the normal interval without exponential backoff.
 5. **Observed `RetrieveUserQuotaSummary` Probe Result (`T9.2`, 2026-12-08, `lsVersion: 2.38.0`, Plan: `Google AI Pro`)**:

@@ -93,6 +93,56 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     container.remove();
   });
 
+  it("hides Pace Marker tick, verdict badge, and elapsed % when showPaceMarker is false", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+    const nowMs = Date.parse("2026-12-07T05:48:00Z"); // 14:48 KST
+    const verdictLabels = ["안정적 여유", "적정 속도", "소진 빠름"];
+
+    const renderCard = (showPaceMarker: boolean) =>
+      act(() => {
+        root.render(
+          <AccountQuotaCard
+            account={mockAccount}
+            snapshot={mockSnapshot}
+            displayMode="used"
+            compactResetMode="datetime"
+            onToggleCompactResetMode={() => {}}
+            nowMs={nowMs}
+            timeZone="Asia/Seoul"
+            showPaceMarker={showPaceMarker}
+          />,
+        );
+      });
+
+    // Baseline: setting on -> all three pace elements present for 5h & 7d.
+    renderCard(true);
+    let text = container.textContent ?? "";
+    expect(
+      container.querySelectorAll('[data-testid^="pace-marker-"]').length,
+    ).toBe(2);
+    expect(text).toContain("시간 경과");
+    expect(verdictLabels.some((label) => text.includes(label))).toBe(true);
+
+    // Setting off -> tick, verdict badge, and elapsed % all hidden.
+    renderCard(false);
+    text = container.textContent ?? "";
+    expect(container.querySelector('[data-testid^="pace-marker-"]')).toBeNull();
+    expect(text).not.toContain("시간 경과");
+    for (const label of verdictLabels) {
+      expect(text).not.toContain(label);
+    }
+    // Quota values and reset times are unaffected.
+    expect(text).toContain("88% 사용");
+    expect(text).toContain("오늘 오후 4:30 (1h 42m 후)");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
   it("renders WTFSSMT 7-day bars, USD & KRW API equivalent costs, and ROI badge", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

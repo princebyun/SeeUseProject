@@ -19,6 +19,7 @@ interface AccountQuotaCardProps {
   onRefreshAccount?: (accountId: string) => void;
   onEditAccount?: (account: ProviderAccount) => void;
   timeZone?: string;
+  showPaceMarker?: boolean;
 }
 
 export function AccountQuotaCard({
@@ -32,6 +33,7 @@ export function AccountQuotaCard({
   onRefreshAccount,
   onEditAccount,
   timeZone,
+  showPaceMarker = true,
 }: AccountQuotaCardProps) {
   const peak = snapshot?.peakUsedPercent ?? 0;
   const threshold = getThresholdStyle(peak);
@@ -151,6 +153,7 @@ export function AccountQuotaCard({
               compactResetMode={compactResetMode}
               onToggleCompactResetMode={onToggleCompactResetMode}
               timeZone={timeZone}
+              showPaceMarker={showPaceMarker}
             />
           ))}
         </div>

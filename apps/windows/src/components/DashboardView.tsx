@@ -79,6 +79,10 @@ export function DashboardView({ pulse }: DashboardViewProps) {
               onChangeCompactResetMode={(mode) =>
                 void updateSettings({ compactResetMode: mode })
               }
+              showPaceMarker={settings.showPaceMarker}
+              onChangeShowPaceMarker={(show) =>
+                void updateSettings({ showPaceMarker: show })
+              }
             />
 
             <button
@@ -163,6 +167,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                   })
                 }
                 nowMs={nowMs}
+                showPaceMarker={settings.showPaceMarker}
                 isRefreshing={isRefreshing}
                 onRefreshAccount={(id) => void triggerRefreshAccount(id)}
                 onEditAccount={(target) => {

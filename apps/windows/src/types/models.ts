@@ -128,5 +128,7 @@ export interface AppSettings {
   widgetExpanded: boolean;
   widgetOpacity: number;
   widgetClickThrough: boolean;
+  /** Global Pace Marker visibility toggle (UI_DATA_SPEC.md §4.3). Defaults to `true`. */
+  showPaceMarker: boolean;
   customModelPricing: Record<string, Partial<ModelPricingEntry>>;
 }

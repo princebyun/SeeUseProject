@@ -263,6 +263,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                         compact
                         compactResetMode={settings.compactResetMode}
                         onToggleCompactResetMode={handleToggleCompactReset}
+                        showPaceMarker={settings.showPaceMarker}
                       />
                     ))}
                   </div>

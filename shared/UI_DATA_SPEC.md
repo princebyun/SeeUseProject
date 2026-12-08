@@ -169,6 +169,16 @@ Given:
 - `-5.0 < paceDelta <= +10.0`: `"on_pace"` (`적정 속도` — tracking close to linear pace)
 - `paceDelta > +10.0`: `"over_pace"` (`소진 빠름` — burning significantly faster than elapsed time; highlight Pace Marker in amber/red)
 
+### 4.3 User Display Toggle (`showPaceMarker` Setting)
+Both Windows and Android expose a global user setting `showPaceMarker` (boolean, **default `true`**) alongside `quotaDisplayMode`:
+- The setting is a **display-only** switch: it never changes the calculation above, thresholds, alerts, or `peakUsedPercent`.
+- Effective visibility per bar: `renderPace = settings.showPaceMarker && pace.showPaceMarker` (the second operand is the §4.1 omission rule).
+- When `renderPace == false`, hide **all three** pace visual elements together:
+  1. The vertical Pace Marker tick on the progress track.
+  2. The pace verdict badge (`안정적 여유` / `적정 속도` / `소진 빠름`).
+  3. The elapsed cycle percentage text (`시간 경과 X%` on Windows, `경과 X%` on Android).
+- **Backward compatibility**: saved settings without a `showPaceMarker` key (Windows `state.json` `settings`, Android `settings_v1`) MUST load as `showPaceMarker = true`; existing settings are never reset.
+
 ---
 
 ## 5. Unified Color Thresholds

@@ -1,20 +1,21 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Active Agent**: Gemini 4 Neon → handing off to **Claude Opus 5.5**
-- **Current Task**: `T8.1` (READY) — **User approved Option 1 on `2026-12-08`** (add `showPaceMarker` On/Off setting toggle across Windows & Android; explicitly handed off to Claude Opus 5.5 without starting code).
+- **Active Agent**: Claude Opus 5.5
+- **Current Task**: `T8.2` (READY) — Android `showPaceMarker` setting & UI toggle (see `docs/PHASE8_HANDOFF.md` §3 T8.2).
 - **Phase 8 Briefing**: read `docs/PHASE8_HANDOFF.md` (self-contained task briefs, exact file pointers, backward-compat rules, Release-only packaging rule, and verification commands).
 - **Files Being Edited**: none
-- **Last Completed Task**: Phase 7 complete (`T7.1` ~ `T7.6`, `8cddb35`) + Release-Only Packaging Rule (`3285017`) + `releases/` v0.2.0 rebuilt with 3 Release-only files (Windows Setup, Windows Portable, Android Release APK — Debug APKs removed per user instruction `2026-12-08`; user confirmed keeping both Windows Setup & Portable).
+- **Last Completed Task**: `T8.1` (Claude Opus 5.5, 2026-12-08) — `shared/UI_DATA_SPEC.md` §4.3 documents `showPaceMarker` (default `true`, display-only, `renderPace = settings.showPaceMarker && pace.showPaceMarker`, hides tick + verdict badge + elapsed %, legacy settings load as `true`). Windows: Rust `AppSettings.show_pace_marker` (`#[serde(default = "default_true")]`); TS `AppSettings.showPaceMarker`, exported `DEFAULT_SETTINGS` + `normalizeSettings()` in `tauriBridge.ts` (hook now reuses them for initial state and every settings update); `QuotaBarWithPace` / `AccountQuotaCard` take `showPaceMarker` (default `true`); `FloatingWidgetView` & `DashboardView` pass `settings.showPaceMarker`; header chip `속도 기준선: 표시/숨김` in `DisplayModeToggle` (`role="switch"`). Tests: new Rust `storage::tests::legacy_settings_without_show_pace_marker_default_to_true_and_persist_false`, new Vitest `hides Pace Marker tick, verdict badge, and elapsed % when showPaceMarker is false`. Verification: `pnpm typecheck` OK, `pnpm test` 12/12, `cargo test --offline` 26 passed / 1 ignored.
+- **Next Command**: `Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (baseline), then mark `T8.2` `[~]` and edit `core/QuotaModels.kt` (`AndroidAppSettings.showPaceMarker`).
+- **Earlier (Phase 7)**: Phase 7 complete (`T7.1` ~ `T7.6`, `8cddb35`) + Release-Only Packaging Rule (`3285017`) + `releases/` v0.2.0 rebuilt with 3 Release-only files (Windows Setup, Windows Portable, Android Release APK — Debug APKs removed per user instruction `2026-12-08`; user confirmed keeping both Windows Setup & Portable).
 - **T7.3 Antigravity Live Observations (2026-12-08, `lsVersion` 2.38.0)**:
   - **`httpPort` (plain HTTP)**: **Confirmed HTTP 200** for `GetUserStatus`; `antigravity.rs` prefers `http://127.0.0.1:<httpPort>` without TLS bypass and uses `httpsPort` only as fallback.
   - **`groupedModels`**: Maps model families (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) to UI thinking levels (`Low`/`Medium`/`High`/`Extra High`), NOT quota pools. Pool grouping therefore groups `clientModelConfigs` by identical `(resetTime, remainingFraction)` and emits only pools containing a `Gemini` model.
   - **Quota cycle**: At `2026-12-07T23:28:09Z`, active Gemini pool (`9.3%` used) had `resetTime = 2026-12-08T03:52:33Z` (`4h 24m` remaining) and unused Claude pool (`0%` used) had `resetTime = 2026-12-08T04:25:32Z` (`4h 57m` remaining), consistent with a ~5h rolling window starting on first use; because the schema does not declare a cycle length field, `antigravity.rs` keeps `WindowKind::Unknown` / `cycleDurationSeconds: None` (Pace marker omitted) conservatively.
 - **Earlier**: `3285017` Release-only rule; `8cddb35` `T7.6` (v0.2.0); `9bd1ad1` `T7.5`; `12bcdd9` `T7.4`; `d87c54c` `T7.3`; `8314940` `T7.2`; `f859c9a` `T7.1`.
-- **Working Tree State**: clean after Phase 8 handoff docs commit & push.
+- **Working Tree State**: clean after `T8.1` commit & push.
 - **Releases**: `releases/` v0.2.0 Release-only binaries rebuilt on 2026-12-08 (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
-- **Next Command**: `git status; git log -n 5 --oneline` — read `docs/PHASE8_HANDOFF.md`, then start `T8.1` pre-flight (`[ ]` → `[~]` in `TASKS.md`).
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

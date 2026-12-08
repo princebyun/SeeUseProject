@@ -166,8 +166,16 @@ pub struct AppSettings {
     pub widget_expanded: bool,
     pub widget_opacity: f64,
     pub widget_click_through: bool,
+    /// Global Pace Marker visibility toggle (UI_DATA_SPEC.md §4.3). Legacy
+    /// `state.json` files without this key load as `true`.
+    #[serde(default = "default_true")]
+    pub show_pace_marker: bool,
     #[serde(default)]
     pub custom_model_pricing: HashMap<String, ModelPricingOverride>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -181,6 +189,7 @@ impl Default for AppSettings {
             widget_expanded: false,
             widget_opacity: 0.92,
             widget_click_through: false,
+            show_pace_marker: true,
             custom_model_pricing: HashMap::new(),
         }
     }

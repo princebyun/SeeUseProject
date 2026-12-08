@@ -14,6 +14,8 @@ interface QuotaBarWithPaceProps {
   compactResetMode?: CompactResetMode;
   onToggleCompactResetMode?: () => void;
   timeZone?: string;
+  /** User setting (UI_DATA_SPEC.md §4.3); `false` hides tick, verdict badge & elapsed %. */
+  showPaceMarker?: boolean;
 }
 
 export function QuotaBarWithPace({
@@ -24,6 +26,7 @@ export function QuotaBarWithPace({
   compactResetMode = "datetime",
   onToggleCompactResetMode,
   timeZone,
+  showPaceMarker = true,
 }: QuotaBarWithPaceProps) {
   const pct = resolveDisplayPercentage(
     window.usedPercent,
@@ -31,6 +34,7 @@ export function QuotaBarWithPace({
     compact ? 0 : 1,
   );
   const pace = calculatePace(window, nowMs, displayMode);
+  const showPace = showPaceMarker && pace.showPaceMarker;
 
   const extraCreditBadge =
     window.windowKind === "monthly_extra" &&
@@ -52,7 +56,7 @@ export function QuotaBarWithPace({
           >
             {compact ? window.shortLabel : window.label}
           </span>
-          {!compact && pace.showPaceMarker && (
+          {!compact && showPace && (
             <span
               className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                 pace.verdict === "over_pace"
@@ -105,7 +109,7 @@ export function QuotaBarWithPace({
           style={{ width: `${pct.barFillPercent}%` }}
         />
 
-        {pace.showPaceMarker && (
+        {showPace && (
           <div
             data-testid={`pace-marker-${window.windowId}`}
             title={`주기 경과율 ${Math.round(pace.elapsedPercent)}% (${pace.verdictLabelKo})`}
@@ -127,7 +131,7 @@ export function QuotaBarWithPace({
             nowMs={nowMs}
             timeZone={timeZone}
           />
-          {pace.showPaceMarker && (
+          {showPace && (
             <span className="text-[11px] tabular-nums text-slate-500">
               시간 경과 {Math.round(pace.elapsedPercent)}%
             </span>

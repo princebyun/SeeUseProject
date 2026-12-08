@@ -204,4 +204,41 @@ mod tests {
             60
         );
     }
+
+    #[test]
+    fn legacy_settings_without_show_pace_marker_default_to_true_and_persist_false() {
+        let dir = tempdir().expect("tempdir");
+        // v0.2.0 settings.json written before the showPaceMarker key existed.
+        let legacy = r#"{
+            "quotaDisplayMode": "remaining",
+            "compactResetMode": "countdown",
+            "pollingIntervalSeconds": 240,
+            "usdToKrwRate": 1400.0,
+            "widgetAlwaysOnTop": true,
+            "widgetExpanded": true,
+            "widgetOpacity": 0.8,
+            "widgetClickThrough": false,
+            "customModelPricing": {}
+        }"#;
+        fs::write(dir.path().join(SETTINGS_FILE), legacy).expect("write legacy");
+
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init store");
+        let settings = store.get_state_snapshot().settings;
+        assert!(settings.show_pace_marker);
+        // Existing values are preserved (no settings wipe).
+        assert_eq!(settings.polling_interval_seconds, 240);
+        assert!(settings.widget_expanded);
+
+        let mut hidden = settings.clone();
+        hidden.show_pace_marker = false;
+        store.update_settings(hidden).expect("save");
+
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        let reloaded_settings = reloaded.get_state_snapshot().settings;
+        assert!(!reloaded_settings.show_pace_marker);
+        assert_eq!(reloaded_settings.polling_interval_seconds, 240);
+
+        let raw = fs::read_to_string(dir.path().join(SETTINGS_FILE)).expect("read");
+        assert!(raw.contains("\"showPaceMarker\": false") || raw.contains("\"showPaceMarker\":false"));
+    }
 }

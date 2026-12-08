@@ -69,7 +69,7 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   quotaDisplayMode: "used" as QuotaDisplayMode,
   compactResetMode: "datetime" as CompactResetMode,
   pollingIntervalSeconds: 180,
@@ -78,8 +78,23 @@ const DEFAULT_SETTINGS: AppSettings = {
   widgetExpanded: false,
   widgetOpacity: 0.92,
   widgetClickThrough: false,
+  showPaceMarker: true,
   customModelPricing: {},
 };
+
+/**
+ * Fills keys missing from settings saved by older versions (e.g. v0.2.0 has no
+ * `showPaceMarker`) so the UI never reads `undefined` (UI_DATA_SPEC.md §4.3).
+ */
+export function normalizeSettings(
+  settings: Partial<AppSettings> | null | undefined,
+): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    showPaceMarker: settings?.showPaceMarker ?? true,
+  };
+}
 
 const EMPTY_TOKEN_ANALYTICS: LocalTokenAnalytics = {
   scannedAt: new Date().toISOString(),

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import pricingFallback from "../../../../shared/pricing.json";
 import {
+  DEFAULT_SETTINGS,
   detectAntigravity,
   detectCliCredentials,
   fetchLocalTokenAnalytics,
   fetchPersistedState,
   fetchPricingCatalog,
+  normalizeSettings,
   refreshAccountQuota,
   refreshAllQuotas,
   saveAppSettings,
@@ -27,17 +28,7 @@ export function useUsagePulseState() {
   const [snapshots, setSnapshots] = useState<
     Record<string, AccountQuotaSnapshot>
   >({});
-  const [settings, setSettings] = useState<AppSettings>({
-    quotaDisplayMode: "used",
-    compactResetMode: "datetime",
-    pollingIntervalSeconds: 180,
-    usdToKrwRate: pricingFallback.currencyDefaults.usdToKrw,
-    widgetAlwaysOnTop: true,
-    widgetExpanded: false,
-    widgetOpacity: 0.92,
-    widgetClickThrough: false,
-    customModelPricing: {},
-  });
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [tokenAnalytics, setTokenAnalytics] =
     useState<LocalTokenAnalytics | null>(null);
   const [pricingCatalog, setPricingCatalog] =
@@ -72,7 +63,7 @@ export function useUsagePulseState() {
     ]);
     setAccounts(persisted.accounts);
     setSnapshots(persisted.snapshots);
-    setSettings(persisted.settings);
+    setSettings(normalizeSettings(persisted.settings));
     setPricingCatalog(catalog);
     if (tokens) setTokenAnalytics(tokens);
     setDetectedCli(cli);
@@ -101,7 +92,7 @@ export function useUsagePulseState() {
       (payload) => {
         setAccounts(payload.accounts);
         setSnapshots(payload.snapshots);
-        setSettings(payload.settings);
+        setSettings(normalizeSettings(payload.settings));
         setNowMs(Date.now());
       },
     ).then((fn) => {
@@ -120,7 +111,7 @@ export function useUsagePulseState() {
     void subscribeTauriEvent<AppSettings>(
       "usagepulse://settings-updated",
       (updated) => {
-        setSettings(updated);
+        setSettings(normalizeSettings(updated));
         void fetchLocalTokenAnalytics()
           .then((res) => setTokenAnalytics(res))
           .catch(() => {});
@@ -142,7 +133,7 @@ export function useUsagePulseState() {
     async (patch: Partial<AppSettings>) => {
       const next: AppSettings = { ...settings, ...patch };
       setSettings(next);
-      const saved = await saveAppSettings(next);
+      const saved = normalizeSettings(await saveAppSettings(next));
       setSettings(saved);
       return saved;
     },

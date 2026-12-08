@@ -5,6 +5,8 @@ interface DisplayModeToggleProps {
   onChangeQuotaMode: (mode: QuotaDisplayMode) => void;
   compactResetMode?: CompactResetMode;
   onChangeCompactResetMode?: (mode: CompactResetMode) => void;
+  showPaceMarker?: boolean;
+  onChangeShowPaceMarker?: (show: boolean) => void;
 }
 
 export function DisplayModeToggle({
@@ -12,6 +14,8 @@ export function DisplayModeToggle({
   onChangeQuotaMode,
   compactResetMode,
   onChangeCompactResetMode,
+  showPaceMarker,
+  onChangeShowPaceMarker,
 }: DisplayModeToggleProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -58,6 +62,22 @@ export function DisplayModeToggle({
           <span className="text-slate-500">컴팩트 리셋:</span>
           <span className="font-medium">
             {compactResetMode === "datetime" ? "날짜·시각" : "카운트다운"}
+          </span>
+        </button>
+      )}
+
+      {showPaceMarker !== undefined && onChangeShowPaceMarker && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showPaceMarker}
+          onClick={() => onChangeShowPaceMarker(!showPaceMarker)}
+          title="한도 막대 위 소비 속도 기준선(Pace Marker)·속도 배지·시간 경과 % 표시 전환"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-slate-700 hover:text-white"
+        >
+          <span className="text-slate-500">속도 기준선:</span>
+          <span className="font-medium">
+            {showPaceMarker ? "표시" : "숨김"}
           </span>
         </button>
       )}

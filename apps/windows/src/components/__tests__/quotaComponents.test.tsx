@@ -7,7 +7,11 @@ import type {
   ProviderAccount,
 } from "../../types/models";
 import { AccountQuotaCard } from "../AccountQuotaCard";
+import { DashboardView } from "../DashboardView";
+import { FloatingWidgetView } from "../FloatingWidgetView";
 import { TokenAnalyticsPanel } from "../TokenAnalyticsPanel";
+import { DEFAULT_SETTINGS } from "../../services/tauriBridge";
+import type { useUsagePulseState } from "../../hooks/useUsagePulseState";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -339,6 +343,77 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(
       container.querySelector('[data-testid="token-analytics-error"]'),
     ).not.toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("renders 위치 잠금 button on dashboard and toggles FloatingWidgetView resize handles on lock", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    const makePulse = (
+      locked: boolean,
+    ): ReturnType<typeof useUsagePulseState> => ({
+      accounts: [mockAccount],
+      snapshots: { [mockAccount.accountId]: mockSnapshot },
+      settings: { ...DEFAULT_SETTINGS, widgetClickThrough: locked },
+      tokenAnalytics: null,
+      tokenAnalyticsError: null,
+      pricingCatalog: null,
+      detectedCli: { claudeCliFound: false, geminiCliFound: false },
+      antigravityDetection: {
+        installed: false,
+        running: false,
+        lsVersion: null,
+      },
+      isRefreshing: false,
+      nowMs: Date.parse("2026-12-07T05:48:00Z"),
+      reloadAll: async () => {},
+      applySettingsFromBackend: () => {},
+      updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+      triggerRefreshAll: async () => {},
+      triggerRefreshAccount: async () => {},
+    });
+
+    // Dashboard: unlocked -> "위치 잠금" (never "위젯 투과")
+    act(() => {
+      root.render(<DashboardView pulse={makePulse(false)} />);
+    });
+    const lockBtnUnlocked = container.querySelector(
+      '[data-testid="widget-position-lock-button"]',
+    );
+    expect(lockBtnUnlocked?.textContent).toBe("위치 잠금");
+    expect(container.textContent).not.toContain("위젯 투과");
+
+    // Dashboard: locked -> "위치 잠금중"
+    act(() => {
+      root.render(<DashboardView pulse={makePulse(true)} />);
+    });
+    const lockBtnLocked = container.querySelector(
+      '[data-testid="widget-position-lock-button"]',
+    );
+    expect(lockBtnLocked?.textContent).toBe("위치 잠금중");
+
+    // FloatingWidget: unlocked -> 8 mouse resize handles present
+    act(() => {
+      root.render(<FloatingWidgetView pulse={makePulse(false)} />);
+    });
+    expect(
+      container.querySelectorAll('[data-testid^="widget-resize-"]').length,
+    ).toBe(8);
+
+    // FloatingWidget: locked -> 0 resize handles, position lock badge shown
+    act(() => {
+      root.render(<FloatingWidgetView pulse={makePulse(true)} />);
+    });
+    expect(
+      container.querySelectorAll('[data-testid^="widget-resize-"]').length,
+    ).toBe(0);
+    expect(container.textContent).toContain("위치 잠금 (Ctrl+Shift+U)");
 
     act(() => {
       root.unmount();

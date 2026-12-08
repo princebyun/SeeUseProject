@@ -166,6 +166,14 @@ pub struct AppSettings {
     pub widget_expanded: bool,
     pub widget_opacity: f64,
     pub widget_click_through: bool,
+    #[serde(default = "default_widget_width")]
+    pub widget_compact_width: f64,
+    #[serde(default = "default_widget_compact_height")]
+    pub widget_compact_height: f64,
+    #[serde(default = "default_widget_width")]
+    pub widget_expanded_width: f64,
+    #[serde(default = "default_widget_expanded_height")]
+    pub widget_expanded_height: f64,
     /// Global Pace Marker visibility toggle (UI_DATA_SPEC.md §4.3). Legacy
     /// `state.json` files without this key load as `true`.
     #[serde(default = "default_true")]
@@ -174,8 +182,24 @@ pub struct AppSettings {
     pub custom_model_pricing: HashMap<String, ModelPricingOverride>,
 }
 
+pub const DEFAULT_WIDGET_WIDTH: f64 = 392.0;
+pub const DEFAULT_WIDGET_COMPACT_HEIGHT: f64 = 96.0;
+pub const DEFAULT_WIDGET_EXPANDED_HEIGHT: f64 = 356.0;
+
 fn default_true() -> bool {
     true
+}
+
+fn default_widget_width() -> f64 {
+    DEFAULT_WIDGET_WIDTH
+}
+
+fn default_widget_compact_height() -> f64 {
+    DEFAULT_WIDGET_COMPACT_HEIGHT
+}
+
+fn default_widget_expanded_height() -> f64 {
+    DEFAULT_WIDGET_EXPANDED_HEIGHT
 }
 
 impl Default for AppSettings {
@@ -189,6 +213,10 @@ impl Default for AppSettings {
             widget_expanded: false,
             widget_opacity: 0.92,
             widget_click_through: false,
+            widget_compact_width: DEFAULT_WIDGET_WIDTH,
+            widget_compact_height: DEFAULT_WIDGET_COMPACT_HEIGHT,
+            widget_expanded_width: DEFAULT_WIDGET_WIDTH,
+            widget_expanded_height: DEFAULT_WIDGET_EXPANDED_HEIGHT,
             show_pace_marker: true,
             custom_model_pricing: HashMap::new(),
         }

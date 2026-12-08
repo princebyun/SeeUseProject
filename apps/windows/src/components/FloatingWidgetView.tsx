@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Unlock,
 } from "lucide-react";
+import { useEffect } from "react";
 import {
   formatKrw,
   formatResetCompact,
@@ -17,10 +18,27 @@ import {
 import type { useUsagePulseState } from "../hooks/useUsagePulseState";
 import {
   openDashboardWindow,
+  saveWidgetSize,
   setWidgetClickThrough,
   setWidgetExpanded,
+  startWidgetResizeDragging,
+  type WidgetResizeDirection,
 } from "../services/tauriBridge";
 import { QuotaBarWithPace } from "./QuotaBarWithPace";
+
+const RESIZE_HANDLES: ReadonlyArray<{
+  dir: WidgetResizeDirection;
+  className: string;
+}> = [
+  { dir: "North", className: "top-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize" },
+  { dir: "South", className: "bottom-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize" },
+  { dir: "West", className: "left-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize" },
+  { dir: "East", className: "right-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize" },
+  { dir: "NorthWest", className: "top-0 left-0 h-2.5 w-2.5 cursor-nwse-resize" },
+  { dir: "NorthEast", className: "top-0 right-0 h-2.5 w-2.5 cursor-nesw-resize" },
+  { dir: "SouthWest", className: "bottom-0 left-0 h-2.5 w-2.5 cursor-nesw-resize" },
+  { dir: "SouthEast", className: "bottom-0 right-0 h-3 w-3 cursor-nwse-resize" },
+];
 
 type PulseState = ReturnType<typeof useUsagePulseState>;
 
@@ -36,24 +54,52 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     tokenAnalytics,
     isRefreshing,
     nowMs,
+    applySettingsFromBackend,
     updateSettings,
     triggerRefreshAll,
   } = pulse;
 
   const enabledAccounts = accounts.filter((a) => a.enabled);
   const expanded = settings.widgetExpanded;
+  const isLocked = settings.widgetClickThrough;
   const opacity = Math.min(1, Math.max(0.25, settings.widgetOpacity || 0.92));
+
+  useEffect(() => {
+    if (isLocked) return;
+    let timerId: number | undefined;
+    const handleResize = () => {
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+      timerId = window.setTimeout(() => {
+        const w = Math.round(window.innerWidth);
+        const h = Math.round(window.innerHeight);
+        if (w >= 200 && h >= 60) {
+          void saveWidgetSize(w, h)
+            .then((saved) => applySettingsFromBackend(saved))
+            .catch(() => {});
+        }
+      }, 300);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [isLocked, applySettingsFromBackend]);
 
   const handleToggleExpand = async () => {
     const next = !expanded;
-    await setWidgetExpanded(next);
-    await updateSettings({ widgetExpanded: next });
+    const saved = await setWidgetExpanded(next);
+    applySettingsFromBackend(saved);
   };
 
   const handleToggleClickThrough = async () => {
-    const next = !settings.widgetClickThrough;
-    await setWidgetClickThrough(next);
-    await updateSettings({ widgetClickThrough: next });
+    const next = !isLocked;
+    const saved = await setWidgetClickThrough(next);
+    applySettingsFromBackend(saved);
   };
 
   const handleToggleCompactReset = () => {
@@ -66,25 +112,41 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   return (
     <div
       style={{ opacity }}
-      className="h-screen w-screen overflow-hidden p-1.5 select-none"
+      className="relative h-screen w-screen overflow-hidden p-1.5 select-none"
     >
-      <div className="flex h-full w-full flex-col justify-between rounded-2xl border border-slate-700/80 bg-slate-950/92 px-3 py-2 text-slate-100 shadow-2xl backdrop-blur-md">
-        {/* Top Bar (Draggable + Controls) */}
+      {/* 8-direction frameless resize handles (hidden and disabled when position lock is active) */}
+      {!isLocked &&
+        RESIZE_HANDLES.map((handle) => (
+          <div
+            key={handle.dir}
+            data-testid={`widget-resize-${handle.dir}`}
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void startWidgetResizeDragging(handle.dir);
+            }}
+            className={`fixed z-50 ${handle.className}`}
+          />
+        ))}
+
+      <div className="relative flex h-full w-full flex-col justify-between rounded-2xl border border-slate-700/80 bg-slate-950/92 px-3 py-2 text-slate-100 shadow-2xl backdrop-blur-md">
+        {/* Top Bar (Draggable when unlocked + Controls) */}
         <div
-          data-tauri-drag-region
+          data-tauri-drag-region={!isLocked ? true : undefined}
           className="flex items-center justify-between gap-2"
         >
           <div
-            data-tauri-drag-region
-            className="flex items-center gap-1.5 min-w-0 cursor-move"
+            data-tauri-drag-region={!isLocked ? true : undefined}
+            className={`flex items-center gap-1.5 min-w-0 ${isLocked ? "" : "cursor-move"}`}
           >
             <GripVertical className="pointer-events-none h-3.5 w-3.5 shrink-0 text-slate-500" />
             <span className="pointer-events-none text-xs font-bold tracking-tight text-white">
               UsagePulse
             </span>
-            {settings.widgetClickThrough && (
+            {isLocked && (
               <span className="pointer-events-none rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                투과잠금 (Ctrl+Shift+U)
+                위치 잠금 (Ctrl+Shift+U)
               </span>
             )}
           </div>
@@ -100,10 +162,10 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             <button
               type="button"
               onClick={() => void handleToggleClickThrough()}
-              title="마우스 클릭 투과 잠금 (Ctrl+Shift+U)"
+              title="위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
               className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
-              {settings.widgetClickThrough ? (
+              {isLocked ? (
                 <Lock className="h-3.5 w-3.5 text-amber-400" />
               ) : (
                 <Unlock className="h-3.5 w-3.5" />
@@ -137,7 +199,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
         {/* COMPACT BAR VIEW */}
         {!expanded ? (
           <div
-            data-tauri-drag-region
+            data-tauri-drag-region={!isLocked ? true : undefined}
             className="mt-1 flex items-center gap-2 overflow-x-auto pb-0.5"
           >
             {enabledAccounts.length === 0 ? (
@@ -337,6 +399,14 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Subtle bottom-right resize grip visual indicator when unlocked */}
+        {!isLocked && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-1.5 bottom-1.5 h-2.5 w-2.5 border-r-2 border-b-2 border-slate-600/70 rounded-br-sm"
+          />
         )}
       </div>
     </div>

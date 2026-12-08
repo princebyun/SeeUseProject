@@ -40,15 +40,16 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     isRefreshing,
     nowMs,
     reloadAll,
+    applySettingsFromBackend,
     updateSettings,
     triggerRefreshAll,
     triggerRefreshAccount,
   } = pulse;
 
-  const toggleClickThrough = async () => {
+  const togglePositionLock = async () => {
     const next = !settings.widgetClickThrough;
-    await setWidgetClickThrough(next);
-    await updateSettings({ widgetClickThrough: next });
+    const saved = await setWidgetClickThrough(next);
+    applySettingsFromBackend(saved);
   };
 
   return (
@@ -88,8 +89,10 @@ export function DashboardView({ pulse }: DashboardViewProps) {
 
             <button
               type="button"
-              onClick={() => void toggleClickThrough()}
-              title="플로팅 위젯 마우스 클릭 투과 잠금 (Ctrl+Shift+U)"
+              data-testid="widget-position-lock-button"
+              aria-pressed={settings.widgetClickThrough}
+              onClick={() => void togglePositionLock()}
+              title="플로팅 위젯 위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                 settings.widgetClickThrough
                   ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
@@ -102,7 +105,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 <Unlock className="h-3.5 w-3.5" />
               )}
               <span>
-                위젯 투과 {settings.widgetClickThrough ? "잠금중" : "해제"}
+                {settings.widgetClickThrough ? "위치 잠금중" : "위치 잠금"}
               </span>
             </button>
 

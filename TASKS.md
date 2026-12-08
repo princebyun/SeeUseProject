@@ -88,3 +88,10 @@ Legend:
 - [x] **T9.2**: (User-approved 2026-12-08) Run ONE read-only `RetrieveUserQuotaSummary` probe against the live Antigravity agent (body `{}`, no `forceRefresh`, never `ClaimBankedQuotaReset`), record the redacted groups/buckets (`window`, `remainingFraction`, `resetTime`) in `shared/PROVIDER_SPECS.md` + a synthetic fixture, and apply the gate (weekly Gemini bucket present / absent / error → report to user).
 - [x] **T9.3**: Windows Antigravity quota windows: explicit two-method RPC allowlist (`GetUserStatus` + `RetrieveUserQuotaSummary`), map Gemini summary buckets to `rolling_5h` / `weekly_7d` windows with `GetUserStatus` fallback, reset-delta cycle inference so 5 h pools get a Pace Marker, spec/AGENTS updates + Rust tests (if `T9.2` finds no weekly bucket: only the 5 h cycle inference, no new RPC).
 - [x] **T9.4**: Bump to `0.2.2` (Android `versionCode = 4`), README, full monorepo verification, Release-only `releases/` packaging (Windows Setup, Windows Portable, Android Release APK), then delete `v0.2.1` files per the Release Cleanup Rule and report them.
+
+---
+
+## Phase 10: Floating Widget Resizing, Position Lock & Fast Auto-Polling (Windows) + v0.2.3
+- [x] **T10.1**: Windows floating widget mouse resizing (8-direction frameless resize handles + persisted custom compact/expanded sizes) and rename `위젯 투과` button to `위치 잠금` (`위치 잠금` / `위치 잠금중`), locking click-through, drag, and resizing (`set_resizable(false)` + hidden handles) when active + Rust & Vitest tests.
+- [ ] **T10.2**: Unified fast auto-polling on Windows: lower default interval to `30s` (auto-migrate legacy uncustomized `180s` -> `30s`), lower floor to `15s`, add Dashboard `15초 / 30초 / 60초 / 3분` selector (syncing local token scan interval, keeping `429` exponential backoff), update specs + Rust & Vitest tests.
+- [ ] **T10.3**: Bump to `0.2.3` (Android `versionCode = 5`), update `README.md`, full monorepo verification, Release-only `releases/` packaging (Windows Setup, Windows Portable, Android Release APK), then delete `v0.2.2` files per the Release Cleanup Rule and report them.

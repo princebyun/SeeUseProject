@@ -1,4 +1,7 @@
-use crate::models::{AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount};
+use crate::models::{
+    AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount,
+    DEFAULT_WIDGET_COMPACT_HEIGHT, DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_WIDTH,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -30,6 +33,56 @@ pub struct AppStorage {
     state: Mutex<PersistedState>,
 }
 
+const WIDGET_MIN_WIDTH: f64 = 260.0;
+const WIDGET_MAX_WIDTH: f64 = 1200.0;
+const WIDGET_COMPACT_MIN_HEIGHT: f64 = 76.0;
+const WIDGET_COMPACT_MAX_HEIGHT: f64 = 480.0;
+const WIDGET_EXPANDED_MIN_HEIGHT: f64 = 160.0;
+const WIDGET_EXPANDED_MAX_HEIGHT: f64 = 900.0;
+
+fn clamp_dimension(val: f64, fallback: f64, min: f64, max: f64) -> f64 {
+    if !val.is_finite() {
+        fallback
+    } else {
+        val.clamp(min, max)
+    }
+}
+
+fn sanitize_settings(settings: &mut AppSettings) {
+    if settings.polling_interval_seconds < 60 {
+        settings.polling_interval_seconds = 60;
+    }
+    settings.widget_opacity = if settings.widget_opacity.is_finite() {
+        settings.widget_opacity.clamp(0.25, 1.0)
+    } else {
+        0.92
+    };
+    settings.widget_compact_width = clamp_dimension(
+        settings.widget_compact_width,
+        DEFAULT_WIDGET_WIDTH,
+        WIDGET_MIN_WIDTH,
+        WIDGET_MAX_WIDTH,
+    );
+    settings.widget_compact_height = clamp_dimension(
+        settings.widget_compact_height,
+        DEFAULT_WIDGET_COMPACT_HEIGHT,
+        WIDGET_COMPACT_MIN_HEIGHT,
+        WIDGET_COMPACT_MAX_HEIGHT,
+    );
+    settings.widget_expanded_width = clamp_dimension(
+        settings.widget_expanded_width,
+        DEFAULT_WIDGET_WIDTH,
+        WIDGET_MIN_WIDTH,
+        WIDGET_MAX_WIDTH,
+    );
+    settings.widget_expanded_height = clamp_dimension(
+        settings.widget_expanded_height,
+        DEFAULT_WIDGET_EXPANDED_HEIGHT,
+        WIDGET_EXPANDED_MIN_HEIGHT,
+        WIDGET_EXPANDED_MAX_HEIGHT,
+    );
+}
+
 impl AppStorage {
     pub fn from_default_appdata() -> Result<Self, StorageError> {
         let appdata = std::env::var_os("APPDATA")
@@ -50,10 +103,7 @@ impl AppStorage {
         let snapshots: HashMap<String, AccountQuotaSnapshot> =
             read_json_or_default(&base_dir.join(SNAPSHOTS_FILE))?;
         let mut settings: AppSettings = read_json_or_default(&base_dir.join(SETTINGS_FILE))?;
-        if settings.polling_interval_seconds < 60 {
-            settings.polling_interval_seconds = 60;
-        }
-        settings.widget_opacity = settings.widget_opacity.clamp(0.25, 1.0);
+        sanitize_settings(&mut settings);
 
         Ok(Self {
             base_dir,
@@ -119,16 +169,31 @@ impl AppStorage {
     }
 
     pub fn update_settings(&self, mut settings: AppSettings) -> Result<AppSettings, StorageError> {
-        // Enforce minimum polling interval safety floor (>= 60s)
-        if settings.polling_interval_seconds < 60 {
-            settings.polling_interval_seconds = 60;
-        }
-        settings.widget_opacity = settings.widget_opacity.clamp(0.25, 1.0);
+        sanitize_settings(&mut settings);
 
         let mut guard = self.state.lock().expect("storage mutex poisoned");
         guard.settings = settings.clone();
         write_json_atomic(&self.base_dir.join(SETTINGS_FILE), &guard.settings)?;
         Ok(settings)
+    }
+
+    pub fn update_widget_size(
+        &self,
+        width: f64,
+        height: f64,
+    ) -> Result<AppSettings, StorageError> {
+        let mut guard = self.state.lock().expect("storage mutex poisoned");
+        if guard.settings.widget_expanded {
+            guard.settings.widget_expanded_width = width;
+            guard.settings.widget_expanded_height = height;
+        } else {
+            guard.settings.widget_compact_width = width;
+            guard.settings.widget_compact_height = height;
+        }
+        sanitize_settings(&mut guard.settings);
+        let updated = guard.settings.clone();
+        write_json_atomic(&self.base_dir.join(SETTINGS_FILE), &updated)?;
+        Ok(updated)
     }
 }
 
@@ -324,5 +389,47 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftover_tmps.is_empty(), "leftover tmp files: {leftover_tmps:?}");
+    }
+
+    #[test]
+    fn persists_and_clamps_custom_widget_dimensions_for_compact_and_expanded() {
+        let dir = tempdir().expect("tempdir");
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init");
+
+        // Compact mode defaults
+        let init = store.get_state_snapshot().settings;
+        assert_eq!(init.widget_compact_width, DEFAULT_WIDGET_WIDTH);
+        assert_eq!(init.widget_compact_height, DEFAULT_WIDGET_COMPACT_HEIGHT);
+        assert_eq!(init.widget_expanded_width, DEFAULT_WIDGET_WIDTH);
+        assert_eq!(init.widget_expanded_height, DEFAULT_WIDGET_EXPANDED_HEIGHT);
+
+        // Save custom compact size (too small gets clamped to min)
+        let saved_compact = store.update_widget_size(120.0, 50.0).expect("compact clamp");
+        assert_eq!(saved_compact.widget_compact_width, WIDGET_MIN_WIDTH);
+        assert_eq!(saved_compact.widget_compact_height, WIDGET_COMPACT_MIN_HEIGHT);
+
+        // Save custom compact size within valid range
+        let saved_compact_ok = store.update_widget_size(520.0, 128.0).expect("compact ok");
+        assert_eq!(saved_compact_ok.widget_compact_width, 520.0);
+        assert_eq!(saved_compact_ok.widget_compact_height, 128.0);
+
+        // Switch to expanded and save custom expanded size
+        let mut expanded = saved_compact_ok;
+        expanded.widget_expanded = true;
+        store.update_settings(expanded).expect("expand");
+        let saved_exp = store.update_widget_size(480.0, 440.0).expect("expanded ok");
+        assert_eq!(saved_exp.widget_expanded_width, 480.0);
+        assert_eq!(saved_exp.widget_expanded_height, 440.0);
+        // Compact dimensions preserved
+        assert_eq!(saved_exp.widget_compact_width, 520.0);
+        assert_eq!(saved_exp.widget_compact_height, 128.0);
+
+        // Reload from disk verifies persistence
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        let s = reloaded.get_state_snapshot().settings;
+        assert_eq!(s.widget_compact_width, 520.0);
+        assert_eq!(s.widget_compact_height, 128.0);
+        assert_eq!(s.widget_expanded_width, 480.0);
+        assert_eq!(s.widget_expanded_height, 440.0);
     }
 }

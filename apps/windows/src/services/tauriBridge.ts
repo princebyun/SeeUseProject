@@ -1,6 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import pricingFallback from "../../../../shared/pricing.json";
+
+export type WidgetResizeDirection =
+  | "East"
+  | "North"
+  | "NorthEast"
+  | "NorthWest"
+  | "South"
+  | "SouthEast"
+  | "SouthWest"
+  | "West";
 import type {
   AccountQuotaSnapshot,
   AppSettings,
@@ -78,13 +89,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
   widgetExpanded: false,
   widgetOpacity: 0.92,
   widgetClickThrough: false,
+  widgetCompactWidth: 392,
+  widgetCompactHeight: 96,
+  widgetExpandedWidth: 392,
+  widgetExpandedHeight: 356,
   showPaceMarker: true,
   customModelPricing: {},
 };
 
 /**
  * Fills keys missing from settings saved by older versions (e.g. v0.2.0 has no
- * `showPaceMarker`) so the UI never reads `undefined` (UI_DATA_SPEC.md §4.3).
+ * `showPaceMarker`, v0.2.2 has no widget dimension keys) so the UI never reads
+ * `undefined` (UI_DATA_SPEC.md §4.3).
  */
 export function normalizeSettings(
   settings: Partial<AppSettings> | null | undefined,
@@ -92,6 +108,14 @@ export function normalizeSettings(
   return {
     ...DEFAULT_SETTINGS,
     ...settings,
+    widgetCompactWidth:
+      settings?.widgetCompactWidth ?? DEFAULT_SETTINGS.widgetCompactWidth,
+    widgetCompactHeight:
+      settings?.widgetCompactHeight ?? DEFAULT_SETTINGS.widgetCompactHeight,
+    widgetExpandedWidth:
+      settings?.widgetExpandedWidth ?? DEFAULT_SETTINGS.widgetExpandedWidth,
+    widgetExpandedHeight:
+      settings?.widgetExpandedHeight ?? DEFAULT_SETTINGS.widgetExpandedHeight,
     showPaceMarker: settings?.showPaceMarker ?? true,
   };
 }
@@ -245,18 +269,45 @@ export async function saveAppSettings(
   return invoke<AppSettings>("save_app_settings", { settings });
 }
 
-export async function setWidgetClickThrough(enabled: boolean): Promise<boolean> {
-  if (!isTauriRuntime()) return enabled;
-  const saved = await invoke<AppSettings>("set_widget_click_through", {
+export async function setWidgetClickThrough(
+  enabled: boolean,
+): Promise<AppSettings> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SETTINGS, widgetClickThrough: enabled };
+  }
+  return invoke<AppSettings>("set_widget_click_through", {
     enabled,
   });
-  return saved.widgetClickThrough;
 }
 
-export async function setWidgetExpanded(expanded: boolean): Promise<boolean> {
-  if (!isTauriRuntime()) return expanded;
-  const saved = await invoke<AppSettings>("set_widget_expanded", { expanded });
-  return saved.widgetExpanded;
+export async function setWidgetExpanded(
+  expanded: boolean,
+): Promise<AppSettings> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SETTINGS, widgetExpanded: expanded };
+  }
+  return invoke<AppSettings>("set_widget_expanded", { expanded });
+}
+
+export async function saveWidgetSize(
+  width: number,
+  height: number,
+): Promise<AppSettings> {
+  if (!isTauriRuntime()) {
+    return {
+      ...DEFAULT_SETTINGS,
+      widgetCompactWidth: width,
+      widgetCompactHeight: height,
+    };
+  }
+  return invoke<AppSettings>("save_widget_size", { width, height });
+}
+
+export async function startWidgetResizeDragging(
+  direction: WidgetResizeDirection,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().startResizeDragging(direction);
 }
 
 export async function openDashboardWindow(): Promise<void> {

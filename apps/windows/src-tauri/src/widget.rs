@@ -4,16 +4,39 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+pub fn target_widget_size(settings: &AppSettings) -> (f64, f64) {
+    if settings.widget_expanded {
+        (
+            settings.widget_expanded_width,
+            settings.widget_expanded_height,
+        )
+    } else {
+        (settings.widget_compact_width, settings.widget_compact_height)
+    }
+}
+
 pub fn apply_widget_window_state(app: &AppHandle, settings: &AppSettings) {
     if let Some(widget_win) = app.get_webview_window("widget") {
         let _ = widget_win.set_always_on_top(settings.widget_always_on_top);
+        // When position lock (widget_click_through) is active, disable both cursor interaction and resizing.
         let _ = widget_win.set_ignore_cursor_events(settings.widget_click_through);
-        let target_height = if settings.widget_expanded {
-            356.0
-        } else {
-            96.0
+        let _ = widget_win.set_resizable(!settings.widget_click_through);
+
+        let (target_width, target_height) = target_widget_size(settings);
+        let should_resize = match (widget_win.inner_size(), widget_win.scale_factor()) {
+            (Ok(phys), Ok(scale)) if scale > 0.0 => {
+                let logical = phys.to_logical::<f64>(scale);
+                (logical.width - target_width).abs() > 2.0
+                    || (logical.height - target_height).abs() > 2.0
+            }
+            _ => true,
         };
-        let _ = widget_win.set_size(Size::Logical(LogicalSize::new(392.0, target_height)));
+        if should_resize {
+            let _ = widget_win.set_size(Size::Logical(LogicalSize::new(
+                target_width,
+                target_height,
+            )));
+        }
     }
 }
 

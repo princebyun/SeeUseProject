@@ -147,6 +147,10 @@ export function useUsagePulseState() {
     };
   }, [reloadAll, refreshTokenAnalytics]);
 
+  const applySettingsFromBackend = useCallback((updated: AppSettings) => {
+    setSettings(normalizeSettings(updated));
+  }, []);
+
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
       const next: AppSettings = { ...settings, ...patch };
@@ -198,6 +202,7 @@ export function useUsagePulseState() {
     isRefreshing,
     nowMs,
     reloadAll,
+    applySettingsFromBackend,
     updateSettings,
     triggerRefreshAll,
     triggerRefreshAccount,

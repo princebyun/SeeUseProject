@@ -214,7 +214,7 @@ pub fn setup_system_tray(
     let click_through_item = MenuItem::with_id(
         app,
         "toggle_click_through",
-        "마우스 클릭 투과 잠금 전환 (Ctrl+Shift+U)",
+        "위치 잠금 전환 (Ctrl+Shift+U)",
         true,
         None::<&str>,
     )?;

@@ -462,6 +462,21 @@ fn set_widget_expanded(
 }
 
 #[tauri::command]
+fn save_widget_size(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    width: f64,
+    height: f64,
+) -> Result<AppSettings, String> {
+    let saved = services
+        .storage
+        .update_widget_size(width, height)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("usagepulse://settings-updated", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
 fn open_dashboard_window(app: AppHandle) {
     show_and_focus_dashboard(&app);
 }
@@ -531,6 +546,7 @@ pub fn run() {
             save_app_settings,
             set_widget_click_through,
             set_widget_expanded,
+            save_widget_size,
             open_dashboard_window
         ])
         .run(tauri::generate_context!())

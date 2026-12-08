@@ -73,11 +73,13 @@ seeUseProject/
 ├── AGENTS.md                     # Master architecture & relay rules
 ├── GEMINI.md                     # Gemini Carbon entry instructions
 ├── CLAUDE.md                     # Claude Opus 5.5 entry instructions
-├── TASKS.md                      # Atomic micro-task checklist (Phase 0 ~ Phase 7)
+├── TASKS.md                      # Atomic micro-task checklist (Phase 0 ~ Phase 9)
 ├── HANDOFF.md                    # Live relay baton state
 ├── docs/                         # Phase plans & relay handoff briefs
 │   ├── PHASE7_PLAN.md            # Phase 7 work plan & decisions (Korean)
-│   └── PHASE7_HANDOFF.md         # Phase 7 relay handoff brief (English)
+│   ├── PHASE7_HANDOFF.md         # Phase 7 relay handoff brief (English)
+│   ├── PHASE8_HANDOFF.md         # Phase 8 relay handoff brief (showPaceMarker toggle)
+│   └── PHASE9_HANDOFF.md         # Phase 9 relay handoff brief (token cache fix, Antigravity weekly quota)
 ├── shared/
 │   ├── UI_DATA_SPEC.md           # Canonical data schema, reset formatting, Pace & threshold math
 │   ├── PROVIDER_SPECS.md         # Claude & Gemini API schemas, auth flows, backoff & local log formats

@@ -164,8 +164,12 @@ struct RawQuotaSummaryBucket {
     reset_time: Option<String>,
 }
 
+pub fn antigravity_bin_dir(home_dir: &Path) -> PathBuf {
+    home_dir.join(".gemini").join("bin")
+}
+
 pub fn antigravity_binary_path(home_dir: &Path) -> PathBuf {
-    home_dir.join(".gemini").join("bin").join("agy.exe")
+    antigravity_bin_dir(home_dir).join("agy.exe")
 }
 
 pub fn antigravity_daemon_dir(home_dir: &Path) -> PathBuf {
@@ -176,7 +180,7 @@ pub fn antigravity_daemon_dir(home_dir: &Path) -> PathBuf {
 }
 
 pub fn detect_antigravity_in_home(home_dir: &Path) -> AntigravityDetection {
-    detect_antigravity_with_checker(home_dir, is_pid_running_agy)
+    detect_antigravity_with_checker(home_dir, |pid| is_pid_running_agy_in_home(pid, home_dir))
 }
 
 pub fn detect_antigravity_with_checker<F>(
@@ -268,10 +272,58 @@ where
     hubs
 }
 
+fn normalize_dir_for_compare(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    let without_verbatim = raw
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or_else(|| raw.into_owned());
+    let unified = without_verbatim.replace('\\', "/");
+    let trimmed = unified.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Pure check verifying that `image` resides directly inside `<home_dir>/.gemini/bin`
+/// and has file name `agy.exe` or `agy.exe.old.<non-empty-suffix>` (case-insensitive).
+/// Requiring the `.gemini/bin` parent directory keeps PID-reuse protection against stale hub files.
+pub fn is_agy_image_path(image: &Path, home_dir: &Path) -> bool {
+    if image
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+
+    let Some(file_name) = image.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower_name = file_name.to_ascii_lowercase();
+    let name_matches = lower_name == "agy.exe"
+        || lower_name
+            .strip_prefix("agy.exe.old.")
+            .is_some_and(|suffix| !suffix.is_empty());
+    if !name_matches {
+        return false;
+    }
+
+    let Some(parent) = image.parent() else {
+        return false;
+    };
+    let expected_bin = antigravity_bin_dir(home_dir);
+    normalize_dir_for_compare(parent) == normalize_dir_for_compare(&expected_bin)
+}
+
 /// Checks via native Win32 APIs (`OpenProcess` + `GetExitCodeProcess` + `QueryFullProcessImageNameW`)
-/// whether `pid` is a currently running `agy.exe` process. Never spawns `tasklist`.
+/// whether `pid` is a currently running Antigravity binary (`agy.exe` or updater-renamed
+/// `agy.exe.old.<suffix>`) inside `<home_dir>/.gemini/bin`. Never spawns `tasklist`.
 #[cfg(windows)]
-pub fn is_pid_running_agy(pid: u32) -> bool {
+pub fn is_pid_running_agy_in_home(pid: u32, home_dir: &Path) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW,
@@ -298,12 +350,7 @@ pub fn is_pid_running_agy(pid: u32) -> bool {
             let mut size = buf.len() as u32;
             if QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size) != 0 && size > 0 {
                 let image_path = String::from_utf16_lossy(&buf[..size as usize]);
-                if let Some(exe_name) = Path::new(&image_path)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                {
-                    is_agy = exe_name.eq_ignore_ascii_case("agy.exe");
-                }
+                is_agy = is_agy_image_path(Path::new(&image_path), home_dir);
             }
         }
 
@@ -313,8 +360,18 @@ pub fn is_pid_running_agy(pid: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_pid_running_agy(_pid: u32) -> bool {
+pub fn is_pid_running_agy_in_home(_pid: u32, _home_dir: &Path) -> bool {
     false
+}
+
+pub fn is_pid_running_agy(pid: u32) -> bool {
+    let Some(home) = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+    else {
+        return false;
+    };
+    is_pid_running_agy_in_home(pid, &home)
 }
 
 /// Standard loopback HTTP client (no TLS bypass) preferred for Antigravity `httpPort`.
@@ -852,15 +909,34 @@ async fn fetch_antigravity_from_origin(
     Ok(outcome)
 }
 
-/// Discovers live Antigravity hubs and queries `GetUserStatus` + `RetrieveUserQuotaSummary` over
-/// loopback (`127.0.0.1`), preferring plain HTTP on `httpPort` (no TLS bypass) with fallback to
-/// `httpsPort`, trying the newest live hub first and falling back to older live hubs if needed.
-pub async fn fetch_antigravity_quota_from_home(
+fn error_specificity(err: &ProviderFetchError) -> u8 {
+    match err {
+        ProviderFetchError::SourceNotRunning(_) => 0,
+        ProviderFetchError::Network(_) => 1,
+        ProviderFetchError::ServerError(_) => 2,
+        ProviderFetchError::RateLimited { .. } => 3,
+        ProviderFetchError::AuthExpired(_) | ProviderFetchError::LocalUnauthorized(_) => 4,
+        ProviderFetchError::Parse(_) => 5,
+    }
+}
+
+fn keep_more_specific_error(
+    best: &mut Option<ProviderFetchError>,
+    candidate: ProviderFetchError,
+) {
+    let replace = match best {
+        None => true,
+        Some(existing) => error_specificity(&candidate) > error_specificity(existing),
+    };
+    if replace {
+        *best = Some(candidate);
+    }
+}
+
+async fn fetch_antigravity_quota_from_hubs(
     account_id: &str,
-    home_dir: &Path,
+    hubs: &[HubConnectionInfo],
 ) -> Result<AntigravityFetchOutcome, ProviderFetchError> {
-    let daemon_dir = antigravity_daemon_dir(home_dir);
-    let hubs = discover_live_hubs_in_dir(&daemon_dir, is_pid_running_agy);
     if hubs.is_empty() {
         return Err(ProviderFetchError::SourceNotRunning(
             ANTIGRAVITY_NOT_RUNNING_HINT.to_string(),
@@ -869,9 +945,9 @@ pub async fn fetch_antigravity_quota_from_home(
 
     let plain_client = build_plain_loopback_client()?;
     let mut https_client: Option<reqwest::Client> = None;
-    let mut last_err: Option<ProviderFetchError> = None;
+    let mut best_err: Option<ProviderFetchError> = None;
 
-    for hub in &hubs {
+    for hub in hubs {
         if let Some(http_port) = hub.http_port {
             let origin = format!("http://127.0.0.1:{http_port}");
             match fetch_antigravity_from_origin(
@@ -884,9 +960,7 @@ pub async fn fetch_antigravity_quota_from_home(
             .await
             {
                 Ok(outcome) => return Ok(outcome),
-                Err(err) => {
-                    last_err = Some(err);
-                }
+                Err(err) => keep_more_specific_error(&mut best_err, err),
             }
         }
 
@@ -909,16 +983,28 @@ pub async fn fetch_antigravity_quota_from_home(
             .await
             {
                 Ok(outcome) => return Ok(outcome),
-                Err(err) => {
-                    last_err = Some(err);
-                }
+                Err(err) => keep_more_specific_error(&mut best_err, err),
             }
         }
     }
 
-    Err(last_err.unwrap_or_else(|| {
+    Err(best_err.unwrap_or_else(|| {
         ProviderFetchError::SourceNotRunning(ANTIGRAVITY_NOT_RUNNING_HINT.to_string())
     }))
+}
+
+/// Discovers live Antigravity hubs and queries `GetUserStatus` + `RetrieveUserQuotaSummary` over
+/// loopback (`127.0.0.1`), preferring plain HTTP on `httpPort` (no TLS bypass) with fallback to
+/// `httpsPort`, trying the newest live hub first and falling back to older live hubs if needed.
+pub async fn fetch_antigravity_quota_from_home(
+    account_id: &str,
+    home_dir: &Path,
+) -> Result<AntigravityFetchOutcome, ProviderFetchError> {
+    let daemon_dir = antigravity_daemon_dir(home_dir);
+    let hubs = discover_live_hubs_in_dir(&daemon_dir, |pid| {
+        is_pid_running_agy_in_home(pid, home_dir)
+    });
+    fetch_antigravity_quota_from_hubs(account_id, &hubs).await
 }
 
 #[cfg(test)]
@@ -1423,6 +1509,94 @@ mod tests {
         assert!(matches!(err, ProviderFetchError::LocalUnauthorized(_)));
         assert!(!format!("{err:?}").contains(token));
         assert!(!err.to_string().contains(token));
+    }
+
+    #[test]
+    fn is_agy_image_path_accepts_live_and_updater_renamed_binaries_in_gemini_bin_only() {
+        let home = Path::new(r"C:\Users\tester");
+
+        // Accepted: agy.exe, AGY.EXE, agy.exe.old.<hash>, and extended-length prefix
+        assert!(is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\agy.exe"),
+            home
+        ));
+        assert!(is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\AGY.EXE"),
+            home
+        ));
+        assert!(is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\agy.exe.old.f382c105"),
+            home
+        ));
+        assert!(is_agy_image_path(
+            Path::new(r"\\?\C:\Users\tester\.gemini\bin\AGY.EXE.OLD.ab12cd34"),
+            home
+        ));
+
+        // Rejected: other directories, other binaries, invalid extensions, empty suffix, parent traversal
+        assert!(!is_agy_image_path(
+            Path::new(r"C:\Users\other\.gemini\bin\agy.exe"),
+            home
+        ));
+        assert!(!is_agy_image_path(
+            Path::new(r"C:\Program Files\Antigravity\agy.exe"),
+            home
+        ));
+        assert!(!is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\Antigravity IDE.exe"),
+            home
+        ));
+        assert!(!is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\agy.exe.bak"),
+            home
+        ));
+        assert!(!is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\agy.exe.old."),
+            home
+        ));
+        assert!(!is_agy_image_path(
+            Path::new(r"C:\Users\tester\.gemini\bin\..\other\agy.exe"),
+            home
+        ));
+    }
+
+    #[tokio::test]
+    async fn https_fallback_connect_error_does_not_overwrite_specific_http_error() {
+        let (origin_401, server_401) = serve_sequence(vec![(
+            "HTTP/1.1 401 Unauthorized",
+            r#"{"code":"unauthenticated","message":"missing CSRF token"}"#,
+        )])
+        .await;
+        let http_port: u16 = origin_401
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        // Bind and immediately drop a loopback listener to obtain an unused port that refuses connections.
+        let unused_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_https_port = unused_listener.local_addr().unwrap().port();
+        drop(unused_listener);
+
+        let hubs = vec![HubConnectionInfo {
+            pid: 9999,
+            http_port: Some(http_port),
+            https_port: Some(closed_https_port),
+            ls_version: Some("2.38.0".to_string()),
+            csrf_token: "test-csrf-token-redacted".to_string(),
+            modified_at: None,
+            file_name: "hub_test.json".to_string(),
+        }];
+
+        let err = fetch_antigravity_quota_from_hubs("acct-1", &hubs)
+            .await
+            .unwrap_err();
+        server_401.await.unwrap();
+        assert!(
+            matches!(err, ProviderFetchError::LocalUnauthorized(_)),
+            "expected HTTP 401 LocalUnauthorized to win over HTTPS connect failure, got {err:?}"
+        );
     }
 
     #[tokio::test]

@@ -1,13 +1,13 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Active Agent**: Claude Opus 5.5 → handing off to the next relay agent (all Phase 0 ~ Phase 11 tasks complete; read-only duplication/abstraction audit recorded on 2026-12-09).
-- **Current Task**: **IDLE (`v0.2.4` released)** — Two user-reported field issues (F1 Antigravity, F2 Claude CLI 429) and a refactor audit are recorded in [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md). The user **deferred implementation**: no Phase 12 tasks are registered in `TASKS.md` and no source code was changed. Ask the user before opening Phase 12; fix F1/F2 first.
+- **Active Agent**: Gemini 4 Neon
+- **Current Task**: **T12.2 (READY)** — `T12.1` (F1 Antigravity `agy.exe.old.*` detection + most-specific fetch error) completed and verified (`cargo test --offline` 39 passed / 2 ignored, `cargo check --offline` clean). Next: `T12.2` (F2 Claude CLI read-only `.credentials.json` per poll, 30s remote polling floor, manual refresh `Retry-After`, staleness UI + `리셋 지남`).
 - **Files Being Edited**: none
-- **Working Tree State**: clean, synced with `origin/main` after the audit-docs commit.
+- **Working Tree State**: clean after `T12.1` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (all decisions D1–D9 in §8 were decided by the user on 2026-12-09; only the go-ahead for Phase 12 is pending).
+- **Next Command**: `git status -sb; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` — then start `T12.2` (`apps/windows/src-tauri/src/auth.rs`, `providers/claude.rs`, `providers/scheduler.rs`, `apps/windows/src/core/resetFormatter.ts`, `components/`, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `AGENTS.md`).
 
 ## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
 

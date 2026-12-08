@@ -109,7 +109,7 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
    - Scan `%USERPROFILE%\.gemini\antigravity\daemon\hub_<httpPort>.json`.
    - Each hub JSON contains `pid`, `httpPort`, `httpsPort`, `lsVersion`, and `csrfToken`.
    - Antigravity creates a new hub file on every launch and never deletes old ones. **Never delete hub files** (they belong to Antigravity).
-   - Filter exclusively to files whose `pid` is a currently running `agy.exe` process (using native Windows APIs such as `OpenProcess` + `QueryFullProcessImageNameW`, never spawning `tasklist`).
+   - Filter exclusively to files whose `pid` is a currently running Antigravity binary directly inside `%USERPROFILE%\.gemini\bin` whose file name is `agy.exe` or `agy.exe.old.<suffix>` (case-insensitive; Antigravity's self-updater renames the live binary to `agy.exe.old.<hash>` while running). Check via native Windows APIs (`OpenProcess` + `GetExitCodeProcess` + `QueryFullProcessImageNameW`), never spawning `tasklist`. Requiring the `.gemini\bin` parent directory preserves PID-reuse protection against stale hub files.
    - Sort live hubs by file modified time descending (newest first) and fall back to the next live hub on failure.
 2. **Read-Only Requests (Strict Two-Method Allowlist: `GetUserStatus` + `RetrieveUserQuotaSummary`)**:
    - **Primary metadata + fallback pool request (`GetUserStatus`)**:
@@ -133,7 +133,7 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
      - Never set `forceRefresh: true`.
      - If `RetrieveUserQuotaSummary` fails (`501` / `unimplemented` / parse error) or contains no Gemini group, fall back cleanly to the `GetUserStatus` Gemini pools.
    - Without a valid CSRF token, the agent responds `401 {"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}`. On `401`, re-read the hub file on the next poll.
-   - Prefer plain HTTP on `httpPort` (no TLS bypass). Fall back to `httpsPort` with self-signed cert bypass **only** on a dedicated `127.0.0.1`-only HTTP client (`.no_proxy()`, short timeout).
+   - Prefer plain HTTP on `httpPort` (no TLS bypass). Fall back to `httpsPort` with self-signed cert bypass **only** on a dedicated `127.0.0.1`-only HTTP client (`.no_proxy()`, short timeout). When all ports/hubs fail, preserve the most specific error (`Parse` > `LocalUnauthorized` > `ServerError` > `Network` > `SourceNotRunning`) so a fallback connect/TLS failure never masks a concrete HTTP response error.
 3. **Response Fields & Gemini-Only Pool/Window Normalization**:
    - Plan label: `userStatus.userTier.description` (e.g., `Google AI Pro`) and `userStatus.planStatus.planInfo.planName` (e.g., `Pro`).
    - Account identifier: `userStatus.email` may be stored locally as the account's display `emailOrIdentifier` (never logged or committed in fixtures).

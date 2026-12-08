@@ -7,7 +7,7 @@
 - **Working Tree State**: clean, synced with `origin/main` after the audit-docs commit.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (open decisions D1–D9 in §8).
+- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (open decisions D1–D6 in §8; D7–D9 were decided on 2026-12-09).
 
 ## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
 
@@ -23,7 +23,7 @@
   - The app keeps using the access token it copied into the vault at import (verified). Claude Code rotates that token every 8 h (the file was rewritten 12-09 07:56), so the account cannot recover by itself.
   - Fix:
     - Read `.credentials.json` on every poll; never refresh the token.
-    - Poll Claude quota at most every 180 s.
+    - Poll Claude quota no more often than every 30 s (D7 decided).
     - Make manual refresh honor `Retry-After`.
     - Show the last success and next retry time in the banner and the widget.
 

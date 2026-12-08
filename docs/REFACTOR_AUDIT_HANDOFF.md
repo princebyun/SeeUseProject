@@ -77,12 +77,23 @@ Diagnosed on the user's workstation with the running portable `v0.2.4` build, us
      - Stop storing the token in the vault. For existing accounts, delete the vault entry or use it only as a fallback when the file is missing.
      - **Never use the refresh token**: refreshing rotates Claude Code's refresh token and logs the CLI out.
      - If the file token has expired, show the stale notice `Claude Code를 실행하면 갱신됩니다`, keep status `active` and apply no backoff, mirroring the Gemini CLI row in PROVIDER_SPECS §3.
-  2. **Remote polling floor (D7)**: poll Claude quota at most every 180 s (recommended), independent of the 15 s global setting. Local sources (Antigravity, token scan) keep the fast interval. Update PROVIDER_SPECS §3, AGENTS §4 and the dashboard `갱신` tooltip.
+  2. **Remote polling floor (D7, decided 2026-12-09: 30 s)**: poll Claude quota no more often than every **30 s**, even when the global `갱신` setting is 15 s. Local sources (Antigravity, token scan) keep the user's interval. Update PROVIDER_SPECS §3, AGENTS §4 and the dashboard `갱신` tooltip. 30 s is still 120 requests/h, so fixes 3 and 5 (honor `Retry-After`, no 5 s re-emits) are required to keep a 429 from turning into a long stall.
   3. **Manual refresh honors an active server `Retry-After`** while `rate_limited`: disable the button or show "HH:MM 이후 재시도". Keep the bypass only for auth-related states.
   4. **Staleness UI**:
      - Banner text example: `429 요청 제한 — 마지막 성공 12/08 14:00 · 08:58 이후 재시도`.
      - The widget shows a compact stale/limited badge for **every** non-fresh account.
-     - For stale snapshots, windows whose `resetsAt < now` show `리셋 지남 · 갱신 대기` instead of `곧 리셋` (D9; this is a UI_DATA_SPEC change for both platforms).
+     - For stale snapshots, windows whose `resetsAt < now` show `리셋 지남` **plus the user action for the staleness cause** instead of `곧 리셋` (D9, decided 2026-12-09; this is a UI_DATA_SPEC change for both platforms):
+
+       | Staleness cause | User action | Label |
+       | :--- | :--- | :--- |
+       | `rate_limited` (429) | none, automatic | `리셋 지남 · HH:MM 자동 재시도` (from `backoffUntil`) |
+       | Claude Code file token expired (`cli_oauth`) | run Claude Code once; it rotates the token and the next poll picks it up | `리셋 지남 · Claude Code를 실행하면 갱신됩니다` |
+       | Antigravity not running | start Antigravity | `리셋 지남 · Antigravity를 실행하면 갱신됩니다` |
+       | Gemini CLI token missing or expired | run Gemini CLI | `리셋 지남 · Gemini CLI를 실행하면 갱신됩니다` |
+       | `auth_expired` (web session) | log in again in `계정 관리` | `리셋 지남 · 다시 로그인 필요` |
+       | network / server error | check the connection; retry is automatic | `리셋 지남 · 연결 확인 후 자동 재시도` |
+
+       Render the bar dimmed (grey) and show the old percentage only as a small "마지막 값" hint, because after the reset the real usage is probably close to 0 %.
   5. Fix B5 (`PollOutcome`) in the same area, or right after.
 - **Tests**:
   - Manual refresh respects `Retry-After`.
@@ -226,9 +237,9 @@ Diagnosed on the user's workstation with the running portable `v0.2.4` build, us
 | D4 | X1: adopt tauri-specta (or ts-rs)? | Yes, as its own task after the smaller fixes; spike first (bigint / null handling) |
 | D5 | B1: remove the polling field from the pricing modal? | Yes; the dashboard `갱신` selector becomes the only control |
 | D6 | Version bump + Release-only packaging after the phase? | Follow the usual final `T*.n` release task |
-| D7 | F2: minimum polling interval for remote Claude quota endpoints, independent of the global `갱신` value? | 180 s (or a separate "원격 조회 간격" setting); local sources keep 15–30 s |
-| D8 | F2: stop storing the Claude CLI token in the vault and read `.credentials.json` on every poll (never refresh)? | Yes |
-| D9 | F2: show stale windows whose reset time has passed as `리셋 지남 · 갱신 대기` (UI_DATA_SPEC change, both platforms)? | Yes |
+| D7 | F2: minimum polling interval for remote Claude quota endpoints, independent of the global `갱신` value? | **DECIDED (user, 2026-12-09): 30 s minimum.** Local sources keep the user's interval |
+| D8 | F2: stop storing the Claude CLI token in the vault and read `.credentials.json` on every poll (never refresh)? | **DECIDED: yes** |
+| D9 | F2: show stale windows whose reset time has passed as `리셋 지남` + cause-specific user action (UI_DATA_SPEC change, both platforms)? | **DECIDED: yes**, with the action table in §0A F2 fix 4 |
 
 ---
 

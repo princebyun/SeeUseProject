@@ -707,6 +707,55 @@ mod tests {
       }
     }"#;
 
+    #[allow(dead_code)]
+    const REDACTED_QUOTA_SUMMARY_FIXTURE: &str = r#"{
+      "response": {
+        "groups": [
+          {
+            "displayName": "Gemini Models",
+            "description": "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
+            "buckets": [
+              {
+                "bucketId": "synthetic-bucket-gemini-weekly",
+                "displayName": "Weekly Limit Remaining",
+                "description": "You have used some of your weekly limit.",
+                "window": "weekly",
+                "remainingFraction": 0.60,
+                "resetTime": "2026-12-11T01:00:00Z"
+              },
+              {
+                "bucketId": "synthetic-bucket-gemini-5h",
+                "displayName": "Five Hour Limit Remaining",
+                "description": "You have used some of your 5-hour limit.",
+                "window": "5h",
+                "remainingFraction": 0.35,
+                "resetTime": "2026-12-07T08:53:40Z"
+              }
+            ]
+          },
+          {
+            "displayName": "Claude and GPT models",
+            "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+            "buckets": [
+              {
+                "bucketId": "synthetic-bucket-claude-weekly",
+                "displayName": "Weekly Limit Remaining",
+                "window": "weekly",
+                "remainingFraction": 1.0
+              },
+              {
+                "bucketId": "synthetic-bucket-claude-5h",
+                "displayName": "Five Hour Limit Remaining",
+                "window": "5h",
+                "remainingFraction": 1.0
+              }
+            ]
+          }
+        ],
+        "bankedResets": []
+      }
+    }"#;
+
     #[test]
     fn discovers_newest_live_hub_ignores_dead_pids_and_never_deletes_files() {
         let dir = tempdir().unwrap();

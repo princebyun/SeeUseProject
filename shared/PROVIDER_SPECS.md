@@ -137,6 +137,17 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
    - **Call ONLY `GetUserStatus`**. The same CSRF token authorizes agent-control RPCs; never invoke any other method.
    - **Exclude `name`, `email`, and `profilePictureUrl`** from logs and test fixtures (use synthetic placeholders in tests).
    - **Source Not Running**: When no live `agy.exe` hub is found or loopback connection is refused, retain the last snapshot (`isStale = true`), set `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep `authStatus = "active"` (never `auth_expired`), and continue polling at the normal interval without exponential backoff.
+5. **Observed `RetrieveUserQuotaSummary` Probe Result (`T9.2`, 2026-12-08, `lsVersion: 2.38.0`, Plan: `Google AI Pro`)**:
+   - Endpoint: `POST http://127.0.0.1:<httpPort>/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary` (same `Content-Type`, `Connect-Protocol-Version: 1`, `X-Codeium-Csrf-Token` headers; body `{}`; `forceRefresh` omitted).
+   - Top-level flags: `overageInfo` absent, `fromBusinessAiCode` absent, `bankedResets` empty (`count = 0`, no claimable entries).
+   - Observed `response.groups[]` (redacted, no IDs/emails):
+     - Group **`Gemini Models`** (`description` lists Gemini 4 Neon/Carbon/Hydrogen + Orchestrator models):
+       - `displayName: "Weekly Limit Remaining"`, `window: "weekly"`, `remainingFraction: 0.5666234`, `disabled: false`, `resetTime` ~`126.31h` ahead.
+       - `displayName: "Five Hour Limit Remaining"`, `window: "5h"`, `remainingFraction: 0.7377466`, `disabled: false`, `resetTime` ~`2.31h` ahead.
+     - Group **`Claude and GPT models`** (`description` lists Claude Opus 5.5, Claude Sonnet 5.5 — hidden by design):
+       - `displayName: "Weekly Limit Remaining"`, `window: "weekly"`, `remainingFraction: 1`, `disabled: false`, `resetTime: null`.
+       - `displayName: "Five Hour Limit Remaining"`, `window: "5h"`, `remainingFraction: 1`, `disabled: false`, `resetTime: null`.
+   - **Gate Decision**: Both `5h` and `weekly` Gemini buckets are present with explicit `window` labels (`"5h"`, `"weekly"`) and `resetTime` timestamps → proceed with full `T9.3` scope (strict two-method allowlist: `GetUserStatus` + `RetrieveUserQuotaSummary`; **never** call `ClaimBankedQuotaReset`).
 
 #### Source B — Gemini CLI Login File (`cli_oauth`, Read-Only on Windows)
 - Reads `%USERPROFILE%\.gemini\oauth_creds.json` **directly on every poll**:

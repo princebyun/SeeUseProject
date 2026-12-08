@@ -9,7 +9,7 @@
 
 ## 0. Start Here
 1. Run the startup checklist (`AGENTS.md` §1.1): `AGENTS.md` → `shared/UI_DATA_SPEC.md` → `shared/PROVIDER_SPECS.md` → `TASKS.md` → `HANDOFF.md` → `git status; git log -n 5 --oneline`.
-2. **Do not start refactoring on your own.** Ask the user whether to open Phase 12, which items to include, and the open decisions in §8. Then register micro-tasks in `TASKS.md` (a proposed breakdown is in §9) and work them one at a time with one Korean-language commit + `git push origin main` each.
+2. **Do not start refactoring on your own.** Ask the user whether to open Phase 12 and which items to include. All decisions D1–D9 in §8 were made by the user on 2026-12-09. Then register micro-tasks in `TASKS.md` (a proposed breakdown is in §9) and work them one at a time with one Korean-language commit + `git push origin main` each.
 3. **Cross-Platform Parity Rule**: any change to reset formatting, Pace Marker, thresholds, or quota models must follow `shared/UI_DATA_SPEC.md` on **both** Windows and Android.
 4. Path prefixes used below: `R/` = `apps/windows/src-tauri/src/`, `W/` = `apps/windows/src/`, `A/` = `apps/android/app/src/main/java/com/usagepulse/android/`, `AT/` = `apps/android/app/src/test/java/com/usagepulse/android/`.
 
@@ -231,12 +231,12 @@ Diagnosed on the user's workstation with the running portable `v0.2.4` build, us
 ## 8. Open Decisions for the User
 | # | Question | Recommendation |
 | :--- | :--- | :--- |
-| D1 | B10: should the Android 4x2 widget show the compact datetime (spec §3.3) or keep the full label? | Follow the spec (compact), or update the spec on both platforms |
-| D2 | B4: how to replace the `Claude Pro / Max` placeholder? | Add an "auto-detected" marker (or a placeholder preset id) so discovered plans replace it but user edits are kept |
-| D3 | X3: add `Claude Team` ($30) and a placeholder entry to `subscriptionPresets`? | Yes, so all labels/prices come from `pricing.json` |
-| D4 | X1: adopt tauri-specta (or ts-rs)? | Yes, as its own task after the smaller fixes; spike first (bigint / null handling) |
-| D5 | B1: remove the polling field from the pricing modal? | Yes; the dashboard `갱신` selector becomes the only control |
-| D6 | Version bump + Release-only packaging after the phase? | Follow the usual final `T*.n` release task |
+| D1 | B10: should the Android 4x2 widget show the compact datetime (spec §3.3) or keep the full label? | **DECIDED (user, 2026-12-09): follow the spec — compact datetime (`formatResetCompact`) on the 4x2 widget** |
+| D2 | B4: how to replace the `Claude Pro / Max` placeholder? | **DECIDED: add an "auto-detected/pending" marker (or placeholder preset id); a discovered plan replaces it, user edits are never overwritten** |
+| D3 | X3: add `Claude Team` ($30) and a placeholder entry to `subscriptionPresets`? | **DECIDED: yes — `Claude Team` = $30/month confirmed by the user; add the placeholder entry too** |
+| D4 | X1: adopt tauri-specta (or ts-rs)? | **DECIDED: yes, as its own task (T12.13) after the smaller fixes; spike first (bigint / null handling)** |
+| D5 | B1: remove the polling field from the pricing modal? | **DECIDED: yes — remove it; the dashboard `갱신` selector is the only polling control** |
+| D6 | Version bump + Release-only packaging after the phase? | **DECIDED: yes — usual final release task (T12.17: version bump, Release-only artifacts, Release Cleanup)** |
 | D7 | F2: minimum polling interval for remote Claude quota endpoints, independent of the global `갱신` value? | **DECIDED (user, 2026-12-09): 30 s minimum.** Local sources keep the user's interval |
 | D8 | F2: stop storing the Claude CLI token in the vault and read `.credentials.json` on every poll (never refresh)? | **DECIDED: yes** |
 | D9 | F2: show stale windows whose reset time has passed as `리셋 지남` + cause-specific user action (UI_DATA_SPEC change, both platforms)? | **DECIDED: yes**, with the action table in §0A F2 fix 4 |

@@ -7,7 +7,7 @@
 - **Working Tree State**: clean, synced with `origin/main` after the audit-docs commit.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (open decisions D1–D6 in §8; D7–D9 were decided on 2026-12-09).
+- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (all decisions D1–D9 in §8 were decided by the user on 2026-12-09; only the go-ahead for Phase 12 is pending).
 
 ## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
 

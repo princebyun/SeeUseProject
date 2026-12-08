@@ -13,7 +13,7 @@ AI 구독 사용량(쿼터)을 실시간으로 보여주는 **Windows 데스크�
 
 ### 공통 (Windows · Android 동일 규칙)
 - **Claude (Windows · Android)**: 5시간 세션, 7일 주간(전체 모델), 모델별 주간(Opus · Sonnet), Extra usage 사용률
-- **Gemini (Windows 전용)**: 로컬 Antigravity(Gemini 묶음 한도) 또는 Gemini CLI(`retrieveUserQuota`) 사용률과 초기화 시각
+- **Gemini (Windows 전용)**: 로컬 Antigravity(Gemini `5h` · 주간 한도 및 묶음 한도) 또는 Gemini CLI(`retrieveUserQuota`) 사용률과 초기화 시각
 - 초기화 일시와 남은 시간 표시 (`오늘 오후 4:30 (1h 42m 후)`), 짧게 보기 전환 (`12/11(금) 10:00` ↔ `3d 22h`)
 - `사용한 %` ↔ `남은 %` 전환
 - **Pace Marker**: 주기가 알려진 한도(`5h`, `24h`, `7d`) 막대 위에 경과 시간 대비 사용량 눈금 표시 (주기를 알 수 없는 소스는 생략). 설정에서 표시/숨김 전환 가능 (Windows 상단 `속도 기준선` 버튼, Android 설정 스위치)
@@ -24,10 +24,10 @@ AI 구독 사용량(쿼터)을 실시간으로 보여주는 **Windows 데스크�
 ### Windows (`Claude · Gemini`)
 - **Claude 연결**: Claude Code(`~/.claude/.credentials.json`) 자동 가져오기, `claude.ai` 내장 WebView 로그인, `sessionKey` 직접 입력
 - **Gemini 연결 (Google OAuth 로그인·클라이언트 비밀값 없음)**:
-  1. **Antigravity 로컬 조회 (권장)**: PC에 Antigravity가 설치·실행 중이면 **계정 관리 → Antigravity 사용량 연결** 클릭. `127.0.0.1` 로컬 에이전트에서 `GetUserStatus`만 읽기 전용으로 조회해 Gemini 묶음 한도를 표시합니다(Antigravity 안의 Claude 모델은 제외).
+  1. **Antigravity 로컬 조회 (권장)**: PC에 Antigravity가 설치·실행 중이면 **계정 관리 → Antigravity 사용량 연결** 클릭. `127.0.0.1` 로컬 에이전트에서 읽기 전용 `GetUserStatus` · `RetrieveUserQuotaSummary` 2종만 호출해 Gemini `5h` · 주간 한도(및 Pace Marker)를 표시합니다(Antigravity 안의 Claude 모델은 제외, `ClaimBankedQuotaReset` 등 상태 변경 RPC는 호출하지 않음).
   2. **Gemini CLI 읽기 전용 연결**: `~/.gemini/oauth_creds.json`이 감지되면 **계정 관리 → Gemini CLI 읽기 전용 연결** 클릭. 조회할 때마다 파일을 직접 읽으며, 토큰을 복사하거나 앱에서 갱신하지 않습니다.
   > Antigravity나 Gemini CLI가 꺼져 있거나 토큰이 만료되면 마지막으로 확인한 값과 안내 문구(`Antigravity를 실행하면 갱신됩니다` / `Gemini CLI를 실행하면 갱신됩니다`)를 유지하고, 도구를 다시 실행하면 자동으로 갱신됩니다.
-- Claude Code · Gemini CLI 로컬 로그 분석: 오늘/최근 7일 토큰 사용량 (모델별 input · output · cache · thinking)
+- Claude Code · Gemini CLI 로컬 로그 분석: 오늘/최근 7일 토큰 사용량 (모델별 input · output · cache · thinking, 동시 스캔 직렬화 및 손상 캐시 자동 복구 지원)
 - API로 썼다면 얼마였을지 환산한 비용 (`$ USD` / `₩ KRW`, 일·주·월)과 구독 대비 ROI 배수 (단가·환율 직접 수정 가능)
 - 항상 위에 떠 있는 반투명 플로팅 위젯 (간단 바 ↔ 카드, 투명도 조절, `Ctrl+Shift+U` 클릭 통과 잠금)
 - 사용률 %가 표시되는 시스템 트레이 아이콘과 메뉴
@@ -98,7 +98,7 @@ cd apps/android
 ## 보안과 개인정보
 - 소스와 배포 바이너리에 Google OAuth 클라이언트 ID·비밀 값을 포함하지 않습니다.
 - Claude 세션 쿠키·OAuth 토큰은 계정별로 OS 보안 저장소에 암호화해 두며, 로그나 화면에 출력하지 않습니다.
-- Windows Antigravity 연동은 로컬 `127.0.0.1` 에이전트의 읽기 전용 `GetUserStatus` 메서드만 호출하며, CSRF 토큰은 조회 시점에만 일시적으로 읽고 저장·출력하지 않습니다.
+- Windows Antigravity 연동은 로컬 `127.0.0.1` 에이전트의 읽기 전용 `GetUserStatus` · `RetrieveUserQuotaSummary` 2종 메서드만 허용 목록(allowlist)으로 호출하며(`ClaimBankedQuotaReset` 등 상태 변경 RPC 차단), CSRF 토큰은 조회 시점에만 일시적으로 읽고 저장·출력하지 않습니다.
 - Windows Gemini CLI 연동은 `~/.gemini/oauth_creds.json`을 읽기 전용으로만 읽으며, 토큰을 복사하거나 갱신하지 않습니다.
 
 ## 문제 해결

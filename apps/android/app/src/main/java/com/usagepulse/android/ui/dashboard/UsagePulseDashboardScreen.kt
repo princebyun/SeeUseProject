@@ -225,6 +225,7 @@ fun UsagePulseDashboardScreen(
                         snapshot = snapshots[account.accountId],
                         displayMode = settings.quotaDisplayMode,
                         nowEpochMs = nowMs,
+                        showPaceMarker = settings.showPaceMarker,
                         onRefresh = { viewModel.refreshAccount(account.accountId) },
                         onDelete = { viewModel.deleteAccount(account.accountId) }
                     )
@@ -304,6 +305,7 @@ private fun MobileAccountCard(
     snapshot: AccountQuotaSnapshot?,
     displayMode: QuotaDisplayMode,
     nowEpochMs: Long,
+    showPaceMarker: Boolean,
     onRefresh: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -399,7 +401,8 @@ private fun MobileAccountCard(
                     QuotaGaugeRow(
                         window = win,
                         displayMode = displayMode,
-                        nowEpochMs = nowEpochMs
+                        nowEpochMs = nowEpochMs,
+                        showPaceMarker = showPaceMarker
                     )
                 }
             } else {
@@ -475,6 +478,22 @@ private fun MobileSettingsDialog(
                     Switch(
                         checked = settings.statusBarEnabled,
                         onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "소비 속도 기준선(Pace Marker) 표시",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = settings.showPaceMarker,
+                        onCheckedChange = { onUpdate(settings.copy(showPaceMarker = it)) }
                     )
                 }
 

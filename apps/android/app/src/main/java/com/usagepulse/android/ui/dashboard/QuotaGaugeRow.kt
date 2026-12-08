@@ -36,7 +36,9 @@ fun QuotaGaugeRow(
     window: QuotaWindow,
     displayMode: QuotaDisplayMode,
     nowEpochMs: Long,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** User setting (UI_DATA_SPEC.md §4.3); `false` hides tick, verdict badge & elapsed %. */
+    showPaceMarker: Boolean = true
 ) {
     val pct = ThresholdEvaluator.resolveDisplay(window.usedPercent, displayMode, decimals = 1)
     val pace = PaceCalculator.calculate(
@@ -47,6 +49,7 @@ fun QuotaGaugeRow(
         nowEpochMs = nowEpochMs,
         displayMode = displayMode
     )
+    val renderPace = showPaceMarker && pace.showPaceMarker
     val barColor = pct.threshold.toComposeColor()
     val trackColor = Color(0xFF1E293B)
 
@@ -85,7 +88,7 @@ fun QuotaGaugeRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                if (pace.showPaceMarker) {
+                if (renderPace) {
                     val paceBg = when (pace.verdict) {
                         PaceVerdict.OVER_PACE -> Color(0x33F59E0B)
                         PaceVerdict.UNDER_PACE -> Color(0x3310B981)
@@ -150,7 +153,7 @@ fun QuotaGaugeRow(
                 )
             }
 
-            if (pace.showPaceMarker) {
+            if (renderPace) {
                 val markerX =
                     (size.width * (pace.markerPositionPercent.toFloat() / 100f)).coerceIn(0f, size.width)
                 val tickColor = if (pace.verdict == PaceVerdict.OVER_PACE) {
@@ -182,7 +185,7 @@ fun QuotaGaugeRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (pace.showPaceMarker) {
+            if (renderPace) {
                 Text(
                     text = "경과 ${pace.elapsedPercent.roundToInt()}%",
                     style = MaterialTheme.typography.labelSmall,

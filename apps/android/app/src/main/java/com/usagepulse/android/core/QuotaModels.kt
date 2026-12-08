@@ -127,5 +127,7 @@ data class AndroidAppSettings(
     val statusBarEnabled: Boolean = true,
     val statusBarMode: StatusBarHeaderMode = StatusBarHeaderMode.SINGLE_PEAK,
     val thresholdAlertsEnabled: Boolean = true,
-    val resetCompletedAlertsEnabled: Boolean = true
+    val resetCompletedAlertsEnabled: Boolean = true,
+    /** Global Pace Marker visibility toggle (UI_DATA_SPEC.md §4.3); legacy settings without the key load as `true`. */
+    val showPaceMarker: Boolean = true
 )

@@ -98,6 +98,44 @@ class SecureAccountStoreTest {
     }
 
     @Test
+    fun legacySettingsWithoutShowPaceMarkerLoadAsTrueAndFalsePersists() {
+        val secretBackend = InMemoryKeyValueBackend()
+        val metadataBackend = InMemoryKeyValueBackend()
+        // v0.2.0 settings_v1 written before the showPaceMarker key existed.
+        metadataBackend.putString(
+            "settings_v1",
+            """
+            {
+              "quotaDisplayMode": "remaining",
+              "compactResetMode": "countdown",
+              "pollingIntervalSeconds": 240,
+              "statusBarEnabled": true,
+              "statusBarMode": "single_peak",
+              "thresholdAlertsEnabled": false,
+              "resetCompletedAlertsEnabled": true
+            }
+            """.trimIndent()
+        )
+
+        val store = SecureAccountStore(secretBackend, metadataBackend)
+        val loaded = store.settingsFlow.value
+        assertTrue(loaded.showPaceMarker)
+        // Existing values are preserved (no settings wipe).
+        assertEquals(240L, loaded.pollingIntervalSeconds)
+        assertFalse(loaded.thresholdAlertsEnabled)
+
+        val saved = store.updateSettings(loaded.copy(showPaceMarker = false))
+        assertFalse(saved.showPaceMarker)
+        assertTrue(
+            metadataBackend.getString("settings_v1").orEmpty().contains("\"showPaceMarker\":false")
+        )
+
+        val reloaded = SecureAccountStore(secretBackend, metadataBackend).settingsFlow.value
+        assertFalse(reloaded.showPaceMarker)
+        assertEquals(240L, reloaded.pollingIntervalSeconds)
+    }
+
+    @Test
     fun legacyMixedAccountsPreserveClaudeAndPurgeGeminiOnce() {
         val secretBackend = InMemoryKeyValueBackend()
         val metadataBackend = InMemoryKeyValueBackend()

@@ -129,8 +129,8 @@ seeUseProject/
    - **Primary**: `GET https://claude.ai/api/organizations/{org_id}/usage` authenticated with `Cookie: sessionKey=<key>` (avoids aggressive `429` limits seen on OAuth endpoints). Discover `org_id` once via `GET https://claude.ai/api/organizations` and cache `org_id` on `ProviderAccount`.
    - **Secondary Fallback**: `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <accessToken>` and `anthropic-beta: oauth-2025-04-20` ONLY when an account is imported from `~/.claude/.credentials.json` without a web `sessionKey`.
 2. **Minimum Polling Intervals & Debounce**:
-   - Background auto-poll default: **180 seconds (3 minutes)**; configurable user floor: **never below 60 seconds**.
-   - Manual refresh cooldown per account: **15 seconds** minimum (serve cached snapshot with subtle toast if clicked faster).
+   - **Windows**: Background auto-poll default **30 seconds** (user-selectable `15s` / `30s` / `60s` / `180s` in dashboard, floor `15s`, manual refresh cooldown `5s`; local token analytics auto-refresh syncs to the selected interval).
+   - **Android**: Background auto-poll default **180 seconds (3 minutes)** (floor `60s`, manual refresh cooldown `15s`).
 3. **429 / 5xx Exponential Backoff with Full Jitter**:
    - On HTTP `429 Too Many Requests`: honor `Retry-After` header (seconds or HTTP-date) if present; otherwise compute `delay = min(1800s, 60s * 2^attempt) + random(0..15s)`.
    - On HTTP `401` / `403`:

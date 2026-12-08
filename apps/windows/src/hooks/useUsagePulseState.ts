@@ -97,11 +97,7 @@ export function useUsagePulseState() {
 
     const tickTimer = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 30_000);
-
-    const tokenTimer = window.setInterval(() => {
-      void refreshTokenAnalytics();
-    }, 45_000);
+    }, 15_000);
 
     let unlistenQuotas: (() => void) | undefined;
     let unlistenAccounts: (() => void) | undefined;
@@ -140,12 +136,22 @@ export function useUsagePulseState() {
 
     return () => {
       window.clearInterval(tickTimer);
-      window.clearInterval(tokenTimer);
       unlistenQuotas?.();
       unlistenAccounts?.();
       unlistenSettings?.();
     };
   }, [reloadAll, refreshTokenAnalytics]);
+
+  // Keep local token analytics refresh cadence synchronized with the selected polling interval.
+  useEffect(() => {
+    const intervalMs = Math.max(15, settings.pollingIntervalSeconds) * 1000;
+    const tokenTimer = window.setInterval(() => {
+      void refreshTokenAnalytics();
+    }, intervalMs);
+    return () => {
+      window.clearInterval(tokenTimer);
+    };
+  }, [settings.pollingIntervalSeconds, refreshTokenAnalytics]);
 
   const applySettingsFromBackend = useCallback((updated: AppSettings) => {
     setSettings(normalizeSettings(updated));

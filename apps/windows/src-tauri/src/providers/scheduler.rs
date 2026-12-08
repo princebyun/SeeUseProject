@@ -1,5 +1,8 @@
 use crate::auth::resolve_user_home_dir;
-use crate::models::{AccountQuotaSnapshot, AuthMethod, AuthStatus, ProviderAccount, ProviderType};
+use crate::models::{
+    AccountQuotaSnapshot, AuthMethod, AuthStatus, ProviderAccount, ProviderType,
+    MIN_POLLING_INTERVAL_SECONDS,
+};
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::fetch_claude_quota;
 use crate::providers::gemini::{
@@ -15,7 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 15;
+const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
+const BACKGROUND_TICK_SECS: u64 = 5;
 
 #[derive(Debug, Default, Clone)]
 struct AccountRuntimePollState {
@@ -255,7 +259,10 @@ impl QuotaScheduler {
         vault: &dyn CredentialVault,
     ) -> Vec<AccountQuotaSnapshot> {
         let state = storage.get_state_snapshot();
-        let interval_secs = state.settings.polling_interval_seconds.max(60) as i64;
+        let interval_secs = state
+            .settings
+            .polling_interval_seconds
+            .max(MIN_POLLING_INTERVAL_SECONDS) as i64;
         let now = Utc::now();
 
         let mut results = Vec::new();
@@ -341,7 +348,7 @@ pub fn spawn_background_polling_loop(
             let _ = app.emit("usagepulse://quotas-updated", snap);
         }
 
-        let mut ticker = tokio::time::interval(Duration::from_secs(15));
+        let mut ticker = tokio::time::interval(Duration::from_secs(BACKGROUND_TICK_SECS));
         loop {
             ticker.tick().await;
             let updated = scheduler

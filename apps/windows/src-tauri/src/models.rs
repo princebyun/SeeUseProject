@@ -161,6 +161,8 @@ pub struct AppSettings {
     pub quota_display_mode: QuotaDisplayMode,
     pub compact_reset_mode: CompactResetMode,
     pub polling_interval_seconds: u64,
+    #[serde(default)]
+    pub polling_interval_customized: bool,
     pub usd_to_krw_rate: f64,
     pub widget_always_on_top: bool,
     pub widget_expanded: bool,
@@ -181,6 +183,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub custom_model_pricing: HashMap<String, ModelPricingOverride>,
 }
+
+pub const DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 30;
+pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 15;
+pub const LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 180;
 
 pub const DEFAULT_WIDGET_WIDTH: f64 = 392.0;
 pub const DEFAULT_WIDGET_COMPACT_HEIGHT: f64 = 96.0;
@@ -207,7 +213,8 @@ impl Default for AppSettings {
         Self {
             quota_display_mode: QuotaDisplayMode::Used,
             compact_reset_mode: CompactResetMode::Datetime,
-            polling_interval_seconds: 180,
+            polling_interval_seconds: DEFAULT_POLLING_INTERVAL_SECONDS,
+            polling_interval_customized: false,
             usd_to_krw_rate: 1420.0,
             widget_always_on_top: true,
             widget_expanded: false,

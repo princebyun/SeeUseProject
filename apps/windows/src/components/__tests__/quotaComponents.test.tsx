@@ -420,4 +420,69 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     });
     container.remove();
   });
+
+  it("renders dashboard polling interval selector with 30s default and saves customized selection", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+    const updates: Array<Partial<typeof DEFAULT_SETTINGS>> = [];
+
+    const pulse: ReturnType<typeof useUsagePulseState> = {
+      accounts: [mockAccount],
+      snapshots: { [mockAccount.accountId]: mockSnapshot },
+      settings: { ...DEFAULT_SETTINGS },
+      tokenAnalytics: null,
+      tokenAnalyticsError: null,
+      pricingCatalog: null,
+      detectedCli: { claudeCliFound: false, geminiCliFound: false },
+      antigravityDetection: {
+        installed: false,
+        running: false,
+        lsVersion: null,
+      },
+      isRefreshing: false,
+      nowMs: Date.parse("2026-12-07T05:48:00Z"),
+      reloadAll: async () => {},
+      applySettingsFromBackend: () => {},
+      updateSettings: async (patch) => {
+        updates.push(patch);
+        return { ...DEFAULT_SETTINGS, ...patch };
+      },
+      triggerRefreshAll: async () => {},
+      triggerRefreshAccount: async () => {},
+    };
+
+    act(() => {
+      root.render(<DashboardView pulse={pulse} />);
+    });
+
+    const select = container.querySelector(
+      '[data-testid="polling-interval-select"]',
+    ) as HTMLSelectElement | null;
+    expect(select).not.toBeNull();
+    expect(select?.value).toBe("30");
+    expect(Array.from(select?.options ?? []).map((o) => o.textContent)).toEqual(
+      ["15초", "30초", "60초", "3분"],
+    );
+
+    act(() => {
+      if (select) {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLSelectElement.prototype,
+          "value",
+        )?.set;
+        setter?.call(select, "15");
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+
+    expect(updates).toEqual([
+      { pollingIntervalSeconds: 15, pollingIntervalCustomized: true },
+    ]);
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

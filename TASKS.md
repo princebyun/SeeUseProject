@@ -93,5 +93,5 @@ Legend:
 
 ## Phase 10: Floating Widget Resizing, Position Lock & Fast Auto-Polling (Windows) + v0.2.3
 - [x] **T10.1**: Windows floating widget mouse resizing (8-direction frameless resize handles + persisted custom compact/expanded sizes) and rename `위젯 투과` button to `위치 잠금` (`위치 잠금` / `위치 잠금중`), locking click-through, drag, and resizing (`set_resizable(false)` + hidden handles) when active + Rust & Vitest tests.
-- [ ] **T10.2**: Unified fast auto-polling on Windows: lower default interval to `30s` (auto-migrate legacy uncustomized `180s` -> `30s`), lower floor to `15s`, add Dashboard `15초 / 30초 / 60초 / 3분` selector (syncing local token scan interval, keeping `429` exponential backoff), update specs + Rust & Vitest tests.
+- [x] **T10.2**: Unified fast auto-polling on Windows: lower default interval to `30s` (auto-migrate legacy uncustomized `180s` -> `30s`), lower floor to `15s`, add Dashboard `15초 / 30초 / 60초 / 3분` selector (syncing local token scan interval, keeping `429` exponential backoff), update specs + Rust & Vitest tests.
 - [ ] **T10.3**: Bump to `0.2.3` (Android `versionCode = 5`), update `README.md`, full monorepo verification, Release-only `releases/` packaging (Windows Setup, Windows Portable, Android Release APK), then delete `v0.2.2` files per the Release Cleanup Rule and report them.

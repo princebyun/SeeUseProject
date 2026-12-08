@@ -1,6 +1,8 @@
 use crate::models::{
     AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount,
-    DEFAULT_WIDGET_COMPACT_HEIGHT, DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_WIDTH,
+    DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
+    DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_WIDTH, LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS,
+    MIN_POLLING_INTERVAL_SECONDS,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -49,8 +51,8 @@ fn clamp_dimension(val: f64, fallback: f64, min: f64, max: f64) -> f64 {
 }
 
 fn sanitize_settings(settings: &mut AppSettings) {
-    if settings.polling_interval_seconds < 60 {
-        settings.polling_interval_seconds = 60;
+    if settings.polling_interval_seconds < MIN_POLLING_INTERVAL_SECONDS {
+        settings.polling_interval_seconds = MIN_POLLING_INTERVAL_SECONDS;
     }
     settings.widget_opacity = if settings.widget_opacity.is_finite() {
         settings.widget_opacity.clamp(0.25, 1.0)
@@ -103,6 +105,12 @@ impl AppStorage {
         let snapshots: HashMap<String, AccountQuotaSnapshot> =
             read_json_or_default(&base_dir.join(SNAPSHOTS_FILE))?;
         let mut settings: AppSettings = read_json_or_default(&base_dir.join(SETTINGS_FILE))?;
+        // Upgrade legacy hardcoded 180s default (before the UI selector existed) to the new 30s default once.
+        if !settings.polling_interval_customized
+            && settings.polling_interval_seconds == LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS
+        {
+            settings.polling_interval_seconds = DEFAULT_POLLING_INTERVAL_SECONDS;
+        }
         sanitize_settings(&mut settings);
 
         Ok(Self {
@@ -299,9 +307,9 @@ mod tests {
         store.upsert_account(acct).expect("upsert");
 
         let mut custom_settings = AppSettings::default();
-        custom_settings.polling_interval_seconds = 10; // below 60s floor
+        custom_settings.polling_interval_seconds = 10; // below 15s floor
         let saved = store.update_settings(custom_settings).expect("settings");
-        assert_eq!(saved.polling_interval_seconds, 60);
+        assert_eq!(saved.polling_interval_seconds, MIN_POLLING_INTERVAL_SECONDS);
 
         // Reload from disk to verify atomic persistence
         let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
@@ -309,7 +317,7 @@ mod tests {
         assert_eq!(reloaded.list_accounts()[0].alias, "Personal");
         assert_eq!(
             reloaded.get_state_snapshot().settings.polling_interval_seconds,
-            60
+            MIN_POLLING_INTERVAL_SECONDS
         );
     }
 
@@ -431,5 +439,42 @@ mod tests {
         assert_eq!(s.widget_compact_height, 128.0);
         assert_eq!(s.widget_expanded_width, 480.0);
         assert_eq!(s.widget_expanded_height, 440.0);
+    }
+
+    #[test]
+    fn migrates_legacy_180s_default_to_30s_and_preserves_explicit_custom_choice() {
+        let dir = tempdir().expect("tempdir");
+        // Legacy settings.json saved before pollingIntervalCustomized existed (hardcoded 180s default)
+        let legacy = r#"{
+            "quotaDisplayMode": "used",
+            "compactResetMode": "datetime",
+            "pollingIntervalSeconds": 180,
+            "usdToKrwRate": 1420.0,
+            "widgetAlwaysOnTop": true,
+            "widgetExpanded": false,
+            "widgetOpacity": 0.92,
+            "widgetClickThrough": false,
+            "customModelPricing": {}
+        }"#;
+        fs::write(dir.path().join(SETTINGS_FILE), legacy).expect("write legacy");
+
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("load legacy");
+        assert_eq!(
+            store.get_state_snapshot().settings.polling_interval_seconds,
+            DEFAULT_POLLING_INTERVAL_SECONDS
+        );
+
+        // When user explicitly picks 180s (3분), polling_interval_customized=true preserves 180s across reload
+        let mut custom_3m = store.get_state_snapshot().settings;
+        custom_3m.polling_interval_seconds = 180;
+        custom_3m.polling_interval_customized = true;
+        store.update_settings(custom_3m).expect("save 3m");
+
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload 3m");
+        assert_eq!(
+            reloaded.get_state_snapshot().settings.polling_interval_seconds,
+            180
+        );
+        assert!(reloaded.get_state_snapshot().settings.polling_interval_customized);
     }
 }

@@ -83,7 +83,8 @@ export function isTauriRuntime(): boolean {
 export const DEFAULT_SETTINGS: AppSettings = {
   quotaDisplayMode: "used" as QuotaDisplayMode,
   compactResetMode: "datetime" as CompactResetMode,
-  pollingIntervalSeconds: 180,
+  pollingIntervalSeconds: 30,
+  pollingIntervalCustomized: false,
   usdToKrwRate: pricingFallback.currencyDefaults.usdToKrw,
   widgetAlwaysOnTop: true,
   widgetExpanded: false,
@@ -108,6 +109,11 @@ export function normalizeSettings(
   return {
     ...DEFAULT_SETTINGS,
     ...settings,
+    pollingIntervalSeconds: Math.max(
+      15,
+      settings?.pollingIntervalSeconds ?? DEFAULT_SETTINGS.pollingIntervalSeconds,
+    ),
+    pollingIntervalCustomized: settings?.pollingIntervalCustomized ?? false,
     widgetCompactWidth:
       settings?.widgetCompactWidth ?? DEFAULT_SETTINGS.widgetCompactWidth,
     widgetCompactHeight:

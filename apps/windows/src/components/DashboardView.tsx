@@ -1,5 +1,6 @@
 import {
   Activity,
+  Clock,
   Lock,
   PlusCircle,
   RefreshCw,
@@ -14,6 +15,16 @@ import { AccountQuotaCard } from "./AccountQuotaCard";
 import { DisplayModeToggle } from "./DisplayModeToggle";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
+
+const POLLING_INTERVAL_OPTIONS: ReadonlyArray<{
+  seconds: number;
+  label: string;
+}> = [
+  { seconds: 15, label: "15초" },
+  { seconds: 30, label: "30초" },
+  { seconds: 60, label: "60초" },
+  { seconds: 180, label: "3분" },
+];
 
 type PulseState = ReturnType<typeof useUsagePulseState>;
 
@@ -86,6 +97,46 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 void updateSettings({ showPaceMarker: show })
               }
             />
+
+            <label
+              title="사용량(%) 및 로컬 토큰 자동 갱신 주기 (429 제한 시 자동 백오프)"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300"
+            >
+              <Clock className="h-3.5 w-3.5 text-slate-400" />
+              <span className="text-slate-400">갱신</span>
+              <select
+                aria-label="자동 갱신 주기"
+                data-testid="polling-interval-select"
+                value={settings.pollingIntervalSeconds}
+                onChange={(e) =>
+                  void updateSettings({
+                    pollingIntervalSeconds: Number(e.target.value),
+                    pollingIntervalCustomized: true,
+                  })
+                }
+                className="cursor-pointer bg-transparent font-medium text-white outline-none"
+              >
+                {POLLING_INTERVAL_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.seconds}
+                    value={opt.seconds}
+                    className="bg-slate-900 text-white"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+                {!POLLING_INTERVAL_OPTIONS.some(
+                  (opt) => opt.seconds === settings.pollingIntervalSeconds,
+                ) && (
+                  <option
+                    value={settings.pollingIntervalSeconds}
+                    className="bg-slate-900 text-white"
+                  >
+                    {settings.pollingIntervalSeconds}초
+                  </option>
+                )}
+              </select>
+            </label>
 
             <button
               type="button"

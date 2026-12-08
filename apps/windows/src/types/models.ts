@@ -123,6 +123,7 @@ export interface AppSettings {
   quotaDisplayMode: QuotaDisplayMode;
   compactResetMode: CompactResetMode;
   pollingIntervalSeconds: number;
+  pollingIntervalCustomized?: boolean;
   usdToKrwRate: number;
   widgetAlwaysOnTop: boolean;
   widgetExpanded: boolean;

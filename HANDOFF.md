@@ -1,56 +1,75 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Active Agent**: Gemini 4 Neon
-- **Current Task**: Phase 11 COMPLETE (`v0.2.4` released) — Awaiting next user instruction.
-- **Phase 9 Briefing**: [`docs/PHASE9_HANDOFF.md`](docs/PHASE9_HANDOFF.md) (all tasks `T9.1` ~ `T9.4` complete). Phase 8 brief: [`docs/PHASE8_HANDOFF.md`](docs/PHASE8_HANDOFF.md).
+- **Active Agent**: Gemini 4 Neon → handing off to the next relay agent (all Phase 0 ~ Phase 11 tasks complete as of 2026-12-08).
+- **Current Task**: **IDLE / ALL PLANNED PHASES COMPLETE (`v0.2.4` released)** — Awaiting next user milestone / Phase 12 direction.
 - **Files Being Edited**: none
-- **Last Completed**: `T11.2` — Bumped monorepo version to `0.2.4` (`apps/windows/package.json`, `src-tauri/Cargo.toml` + `Cargo.lock`, `tauri.conf.json`; Android `versionCode = 6`, `versionName = "0.2.4"`), updated `README.md` (current-device-only calendar token analytics, month selector, current-month pinned floating widget). Verification: `pnpm typecheck` OK, `pnpm test` 16/16, `cargo test --offline` 37 passed / 2 ignored, `pnpm tauri build --bundles nsis` OK (3.36 MiB Setup + Portable), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` BUILD SUCCESSFUL (`output-metadata.json` verified `versionCode 6`, `versionName 0.2.4`). Packaged 3 Release-only `v0.2.4` artifacts into `releases/` and deleted all 3 old `v0.2.3` files per the Release Cleanup Rule (`UsagePulse_Windows_Setup_v0.2.3_x64.exe`, `UsagePulse_Windows_Portable_v0.2.3.exe`, `UsagePulse_Android_Release_v0.2.3.apk`). Earlier in Phase 11: `T11.1` (`d7bfc8d`).
-- **Phase 9 Investigation Summary (2026-12-08, Claude Opus 5.5 — details in `docs/PHASE9_HANDOFF.md`)**:
-  - **Empty local token panel**: `%APPDATA%\com.usagepulse.desktop\token_index.json` has been corrupt JSON (spliced at byte 45056) since 2026-12-07 13:39, so every scan fails at index load and the UI swallows the error. Cause: the dashboard + widget windows scan concurrently with no lock and a shared `token_index.json.tmp`. A clean-cache scan works (today 8.8M / 7d 188.6M / 30d 686.7M tokens). **Keep the corrupt file in place** for the T9.1 real-machine check.
-  - **Antigravity weekly limit**: `GetUserStatus` carries only one `(remainingFraction, resetTime)` per model (5 h window on Google AI Pro), so there is no weekly data to show. `agy.exe` 2.38.0 exposes the read-only `RetrieveUserQuotaSummary` (groups → buckets with `window`, `remainingFraction`, `resetTime`), which the Antigravity IDE quota UI uses. It was NOT called yet (that is T9.2). Never call `ClaimBankedQuotaReset`.
-- **Phase 8 — `T8.3` (`4af2e26`)**: version `0.2.1` (`apps/windows/package.json`, `src-tauri/Cargo.toml` + `Cargo.lock`, `tauri.conf.json`; Android `versionCode 3` / `versionName 0.2.1`), README Pace Marker line notes the new show/hide toggle. Verification: `pnpm typecheck` OK, `pnpm test` 12/12, `cargo test --offline` 26 passed / 1 ignored, `pnpm tauri build --bundles nsis` OK, `.\gradlew.bat --offline testDebugUnitTest assembleRelease` BUILD SUCCESSFUL (APK metadata `versionCode 3`). Copied **Release-only** v0.2.1 artifacts into `releases/` (no Debug APK built or copied); older v0.1.0 / v0.2.0 files then deleted on user instruction (Release Cleanup Rule, 2026-12-08).
-- **Phase 8 — `T8.2` (`7b218cb`)**: Android `AndroidAppSettings.showPaceMarker: Boolean = true` (legacy `settings_v1` without the key loads as `true` via Kotlin default + `ignoreUnknownKeys`); `MobileSettingsDialog` Switch `소비 속도 기준선(Pace Marker) 표시`; `MobileAccountCard(showPaceMarker)` → `QuotaGaugeRow(showPaceMarker = true)` with `renderPace = showPaceMarker && pace.showPaceMarker` gating verdict badge, Canvas tick and `경과 X%` (Glance widgets / notifications render no pace visuals, so no change there). Test: `SecureAccountStoreTest.legacySettingsWithoutShowPaceMarkerLoadAsTrueAndFalsePersists`. Verification: `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` BUILD SUCCESSFUL, 15/15 tests.
-- **Phase 8 — `T8.1` (`d71ff46`)**: `shared/UI_DATA_SPEC.md` §4.3 documents `showPaceMarker` (default `true`, display-only, `renderPace = settings.showPaceMarker && pace.showPaceMarker`, hides tick + verdict badge + elapsed %, legacy settings load as `true`). Windows: Rust `AppSettings.show_pace_marker` (`#[serde(default = "default_true")]`); TS `AppSettings.showPaceMarker`, exported `DEFAULT_SETTINGS` + `normalizeSettings()` in `tauriBridge.ts` (hook now reuses them for initial state and every settings update); `QuotaBarWithPace` / `AccountQuotaCard` take `showPaceMarker` (default `true`); `FloatingWidgetView` & `DashboardView` pass `settings.showPaceMarker`; header chip `속도 기준선: 표시/숨김` in `DisplayModeToggle` (`role="switch"`). Tests: new Rust `storage::tests::legacy_settings_without_show_pace_marker_default_to_true_and_persist_false`, new Vitest `hides Pace Marker tick, verdict badge, and elapsed % when showPaceMarker is false`. Verification: `pnpm typecheck` OK, `pnpm test` 12/12, `cargo test --offline` 26 passed / 1 ignored.
-- **Next Command**: `git status; git log -n 5 --oneline` (Phase 11 complete; await next user instruction.)
-- **Earlier (Phase 7)**: Phase 7 complete (`T7.1` ~ `T7.6`, `8cddb35`) + Release-Only Packaging Rule (`3285017`) + `releases/` v0.2.0 rebuilt with 3 Release-only files (Windows Setup, Windows Portable, Android Release APK — Debug APKs removed per user instruction `2026-12-08`; user confirmed keeping both Windows Setup & Portable).
-- **T7.3 Antigravity Live Observations (2026-12-08, `lsVersion` 2.38.0)**:
-  - **`httpPort` (plain HTTP)**: **Confirmed HTTP 200** for `GetUserStatus`; `antigravity.rs` prefers `http://127.0.0.1:<httpPort>` without TLS bypass and uses `httpsPort` only as fallback.
-  - **`groupedModels`**: Maps model families (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) to UI thinking levels (`Low`/`Medium`/`High`/`Extra High`), NOT quota pools. Pool grouping therefore groups `clientModelConfigs` by identical `(resetTime, remainingFraction)` and emits only pools containing a `Gemini` model.
-  - **Quota cycle**: At `2026-12-07T23:28:09Z`, active Gemini pool (`9.3%` used) had `resetTime = 2026-12-08T03:52:33Z` (`4h 24m` remaining) and unused Claude pool (`0%` used) had `resetTime = 2026-12-08T04:25:32Z` (`4h 57m` remaining), consistent with a ~5h rolling window starting on first use; because the schema does not declare a cycle length field, `antigravity.rs` keeps `WindowKind::Unknown` / `cycleDurationSeconds: None` (Pace marker omitted) conservatively.
-- **Earlier**: `3285017` Release-only rule; `8cddb35` `T7.6` (v0.2.0); `9bd1ad1` `T7.5`; `12bcdd9` `T7.4`; `d87c54c` `T7.3`; `8314940` `T7.2`; `f859c9a` `T7.1`.
-- **Working Tree State**: clean after the Phase 9 handoff docs commit & push.
-- **Releases**: `releases/` holds only the 3 `v0.2.4` Release-only binaries built on 2026-12-08 (not tracked in git); all 3 `v0.2.3` files were deleted per the Release Cleanup Rule.
-- **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
+- **Working Tree State**: clean, synced with `origin/main`.
+- **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
+- **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
+- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate` (verify clean tree and await next user instruction).
 
-## Phase 6 Field Report (2026-12-07) — Verified Root Causes
-User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.
-1. **Endpoint firewall (environment, not app code)**: the host firewall `S1 VP` (AhnLab engine) silently drops outbound internet TCP from unsigned executables. A probe built with the app's exact HTTP stack (`reqwest` 0.12.28 + `rustls-tls`) timed out on raw TCP connect to Google and claude.ai (ports 443 and 80), while `powershell.exe`, `node.exe` and `curl.exe` connected in ~70 ms. No proxy, no TLS interception, DNS OK. Fix = IT allow-list for the UsagePulse executable.
-2. **Hidden cause → `T6.1`**: `reqwest` 0.12 `Display` omits error sources, so the UI showed only `error sending request ...` instead of `operation timed out`.
-3. **Missing `client_secret` → `T6.2`**: Google answers the app's exact token request with `400 invalid_request: client_secret is missing.` for both `authorization_code` and `refresh_token` grants.
-4. **Android redirect rejected → `T6.3`**: Google rejects `com.usagepulse.android:/oauth2redirect` for the Desktop-type Gemini CLI client (`invalid_request: Custom scheme URI not allowed.`).
+## Recent Completed Work (2026-12-08, Gemini 4 Neon)
 
-## Environment Notes (Dev Workstation)
-- `S1 VP` blocks outbound internet TCP for unsigned binaries (`usagepulse-windows.exe`, `cargo test` executables) but **not loopback (`127.0.0.1`)**. Use loopback fake servers in tests; verify live Google/Claude endpoints with `curl.exe` (never send real tokens).
+### Phase 11 (`v0.2.4`, Android `versionCode = 6`) — Calendar-Month Token Analytics, Month Selector & Current-Month Widget
+- **`T11.1` (`d7bfc8d`)**:
+  - Switched Windows local token analytics from rolling 30d/7d to **calendar periods**: Today (`YYYY-MM-DD`), Calendar Week (`Mon..=Sun`), and Calendar Month (`YYYY-MM`, 1st..end of month).
+  - Expanded `token_index.json` retention from `45` to `400` days and bumped `TokenScanIndex.index_version = 2` so legacy 45-day-pruned caches rebuild once automatically and backfill prior months (`2026-09`, `2026-10`, `2026-11`, etc.).
+  - Added `month_key: Option<String>` to `get_local_token_analytics` (`lib.rs`) and `build_local_token_analytics` (`pricing.rs`), returning selected-month stats (`month30d`, `byModel30d`, `roiMultiplier`, `selectedMonthKey`, `availableMonths`) alongside **always-current-month** fields (`currentMonth`, `currentMonthKey`, `currentMonthRoiMultiplier`).
+  - Added Dashboard `조회 월 선택` dropdown (`TokenAnalyticsPanel.tsx`, defaults to current month, switchable to past months) and pinned `FloatingWidgetView.tsx` expanded footer strictly to `currentMonth` / `currentMonthRoiMultiplier` (`12월 누적 API 환산`).
+- **Pre-Phase 11 UX Notice (`bb0d3a4`)**:
+  - Added explicit current-device-only notice to `TokenAnalyticsPanel.tsx`: `※ 다른 기기와 연동되지 않으며, 현재 장비에서 사용한 로컬 토큰만 집계·환산합니다.`
+- **`T11.2` (`f827567`)**:
+  - Bumped monorepo version to `0.2.4` (`versionCode = 6`), updated `README.md`, verified `pnpm typecheck`, `pnpm test` (16/16), `cargo test --offline` (37 passed / 2 ignored), `pnpm tauri build --bundles nsis`, and `.\gradlew.bat --offline testDebugUnitTest assembleRelease`. Packaged 3 Release-only `v0.2.4` artifacts and deleted all 3 `v0.2.3` files.
+
+### Phase 10 (`v0.2.3`, Android `versionCode = 5`) — Floating Widget Resize, Position Lock & Fast Auto-Polling
+- **`T10.1` (`14572c5`)**:
+  - Enabled mouse resizing on the frameless translucent floating widget (`tauri.conf.json` `resizable: true`, `minWidth: 260`, `minHeight: 76`; `capabilities/default.json` `allow-start-resize-dragging` + `allow-set-resizable`; 8-direction edge/corner resize handles + subtle bottom-right grip in `FloatingWidgetView.tsx`).
+  - Persisted custom compact & expanded `(width, height)` in `AppSettings` via debounced `save_widget_size` with min/max clamping so dimensions survive lock toggles, compact↔expanded switches, and restarts.
+  - Renamed `위젯 투과` to **`위치 잠금`** (`위치 잠금` ↔ `위치 잠금중` on Dashboard, tray menu, and widget badge); when active (`widget_click_through = true`), locks click-through (`set_ignore_cursor_events(true)`), drag, and resizing (`set_resizable(false)` + hidden handles).
+- **`T10.2` (`39a985e`)**:
+  - Lowered Windows auto-polling default from `180s` to **`30s`** (with `pollingIntervalCustomized` flag so legacy uncustomized `180s` auto-migrates to `30s` once while explicit user picks including `3분` persist), lowered floor to `15s`, lowered scheduler background ticker & manual refresh cooldown to `5s`.
+  - Added Dashboard `갱신` selector (`15초` / `30초` / `60초` / `3분`), synced local token auto-refresh interval to the selected polling interval, preserved `429` exponential backoff, updated `AGENTS.md` §4 & `shared/PROVIDER_SPECS.md` §3.
+- **`T10.3` (`6ef2233`, cleanup `85fc984`)**: Bumped to `0.2.3` (`versionCode = 5`), updated `README.md`, packaged Release-only artifacts and removed `v0.2.2`.
+
+### Phase 9 (`v0.2.2`, Android `versionCode = 4`) — Local Token Cache Fix & Antigravity Weekly Quota
+- Reference brief: [`docs/PHASE9_HANDOFF.md`](docs/PHASE9_HANDOFF.md).
+- **`T9.1` (`1633e80`)**: Fixed empty local token panel caused by concurrent dashboard+widget writes to a shared `token_index.json.tmp` — added unique temp paths `<name>.<pid>-<seq>.tmp` + transient rename retries (`storage.rs`), process-wide `TOKEN_SCAN_LOCK` + 5s `AggregatedTokenUsage` cache (`parser.rs`, `lib.rs`), corrupt `token_index.json` auto-quarantine (`.corrupt`) & rebuild, pruned `~/.gemini/antigravity*` and `~/.gemini/bin` from Gemini scan (`PROVIDER_SPECS.md` §4.2, cutting incremental scan to ~55ms), and displayed scan error instead of empty-state text in `TokenAnalyticsPanel.tsx`.
+- **`T9.2` (`88e7508`)**: Ran ONE approved read-only `RetrieveUserQuotaSummary` probe against live `agy.exe` (`lsVersion: 2.38.0`, `Google AI Pro`), confirming `Gemini Models` exposes both `window="5h"` and `window="weekly"` (`bankedResets: []`). Recorded redacted schema in `shared/PROVIDER_SPECS.md` + synthetic fixture in `antigravity.rs`.
+- **`T9.3` (`0e405a5`)**: Implemented strict two-method read-only RPC allowlist (`GetUserStatus` + `RetrieveUserQuotaSummary` via `validate_allowed_rpc_path`; explicitly blocks `ClaimBankedQuotaReset`), mapped Gemini summary buckets to `antigravity_gemini_5h` (`Gemini 5h 한도`/`5h`) & `antigravity_gemini_weekly` (`Gemini 주간 한도`/`7d`, Claude group hidden, `5h` sorted first), kept `GetUserStatus` fallback with reset-delta cycle inference (`<= 5h 5m` → `Rolling5h`, `> 24h` → `Weekly7d`), and updated specs + `AGENTS.md`.
+- **`T9.4` (`b2e1109`, cleanup `9c88932`)**: Bumped to `0.2.2` (`versionCode = 4`), packaged Release-only artifacts and removed `v0.2.1`.
+
+## Important Architectural & Environment Notes
+- **Antigravity RPC Security Boundary**: `antigravity.rs` allows **ONLY** `GetUserStatus` and `RetrieveUserQuotaSummary` over loopback (`127.0.0.1`, preferring plain HTTP `httpPort`). **Never** call `ClaimBankedQuotaReset` or any other RPC; never persist or log `csrfToken`, `email`, `name`, or `profilePictureUrl`.
+- **Dev Workstation Firewall (`S1 VP`)**: Blocks outbound internet TCP for unsigned executables (`usagepulse-windows.exe`, `cargo test` binaries) but **not loopback (`127.0.0.1`)**. Always use `--offline` with `cargo` and `.\gradlew.bat` (and `$env:CARGO_NET_OFFLINE = "true"` for `pnpm tauri build`), and use loopback fakes in unit tests.
+- **PowerShell 5.1**: Do not use `&&` or `||`; use `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }` after native commands (note: PowerShell cmdlets like `Remove-Item` do not set `$LASTEXITCODE`, so use `-ErrorAction Stop` for cmdlets).
+- **Mandatory Rules (`AGENTS.md` §5)**:
+  - **Release-Only Packaging**: Build and copy only the 3 production Release artifacts (never Debug APKs) into `releases/`.
+  - **Release Cleanup Rule**: Keep only the current version in `releases/`; delete older-version files once the 3 new Release artifacts are verified present.
+  - **Korean Commit Messages**: Write all commit messages in Korean (keep `<type>(<scope>):` prefix and identifiers as-is).
 
 ## Completed Phases Summary
 - **Phase 0 (`T0.1`)**: Monorepo architecture, relay guides (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`), `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `shared/pricing.json`, `TASKS.md`, and `HANDOFF.md`.
 - **Phase 1 (`T1.1` ~ `T1.4`)**: Windows React 19 + TypeScript + Tailwind workspace, shared core (`resetFormatter`, `pace`, `thresholds`), Tauri v2 Rust backend, `%APPDATA%` atomic JSON persistence, and Windows Credential Manager (`OsKeyringVault`) multi-account encryption.
-- **Phase 2 (`T2.1` ~ `T2.4`)**: CLI credential auto-import (`~/.claude/.credentials.json` & `~/.gemini/oauth_creds.json`), isolated Claude WebView login, Gemini loopback OAuth 2.0 PKCE, Claude/Gemini quota HTTP pollers with `429 Retry-After` jittered backoff, incremental `byte_offset` local token parser (`WTFSSMT` 7d bars), and `$ USD` / `₩ KRW` API cost + subscription ROI engine.
-- **Phase 3 (`T3.1` ~ `T3.4`)**: Usage.day-style desktop dashboard, custom pricing/exchange-rate editor, Always-on-Top translucent floating widget (Compact Bar ↔ Expanded Card, opacity slider, `Ctrl+Shift+U` click-through lock), and 32x32 RGBA dynamic `%` System Tray icon + menu.
-- **Phase 4 (`T4.1` ~ `T4.5`)**: Android Native Kotlin 2.0 + Jetpack Compose + Jetpack Glance + AppAuth Gradle workspace, 100% parity shared core + JUnit vectors, Android Keystore `EncryptedSharedPreferences` vault, Claude secure WebView login, Gemini AppAuth Chrome Custom Tabs PKCE, and Claude/Gemini quota repository.
-- **Phase 5 (`T5.1` ~ `T5.4`)**: Jetpack Compose mobile dashboard (zero empty PC-token clutter), Android 14+ `QuotaForegroundService` status bar live `%` header (Single Peak `%` & Claude+Gemini Dual Side-by-Side modes), Jetpack Glance `2x1` Compact & `4x2` Detailed Home Widgets, and 70%/85% + Reset Completed push notifications.
-- **Phase 6 (`T6.1` ~ `T6.3`)**: Field fixes — Windows full network error cause chains + connection-failure hint, Google `client_secret` on token exchange/refresh (Windows + Android), and Android Gemini login moved from AppAuth custom-scheme redirect to Chrome Custom Tabs + in-app loopback redirect.
-- **Phase 7 (`T7.1` ~ `T7.6`)**: Distribution-ready Gemini sources (v0.2.0) — Android converted to Claude-only with legacy Dual → Single migration & one-time Gemini purge; Windows Antigravity local `GetUserStatus` provider (`httpPort` plain HTTP preferred, Gemini pools only, no stored secrets) + integration; Windows browser Google OAuth login & embedded client ID/secret removed; Gemini CLI switched to read-only per-poll file reads; README & v0.2.0 (`versionCode 2`) release builds packaged.
+- **Phase 2 (`T2.1` ~ `T2.4`)**: CLI credential auto-import (`~/.claude/.credentials.json` & `~/.gemini/oauth_creds.json`), isolated Claude WebView login, quota HTTP pollers with `429 Retry-After` jittered backoff, incremental `byte_offset` local token parser (`WTFSSMT` 7d bars), and `$ USD` / `₩ KRW` API cost + subscription ROI engine.
+- **Phase 3 (`T3.1` ~ `T3.4`)**: Usage.day-style desktop dashboard, custom pricing/exchange-rate editor, Always-on-Top translucent floating widget (Compact Bar ↔ Expanded Card, opacity slider, `Ctrl+Shift+U` lock), and 32x32 RGBA dynamic `%` System Tray icon + menu.
+- **Phase 4 (`T4.1` ~ `T4.5`)**: Android Native Kotlin 2.0 + Jetpack Compose + Jetpack Glance Gradle workspace, 100% parity shared core + JUnit vectors, Android Keystore `EncryptedSharedPreferences` vault, Claude WebView login, and quota repository.
+- **Phase 5 (`T5.1` ~ `T5.4`)**: Jetpack Compose mobile dashboard, Android 14+ `QuotaForegroundService` status bar live `%` header, Jetpack Glance `2x1` Compact & `4x2` Detailed Home Widgets, and 70%/85% + Reset Completed push notifications.
+- **Phase 6 (`T6.1` ~ `T6.3`)**: Field network diagnostics (full `reqwest` cause chains + firewall hint) and OAuth field fixes.
+- **Phase 7 (`T7.1` ~ `T7.6`, `v0.2.0`)**: Distribution-ready Gemini sources — Android converted to Claude-only; Windows Antigravity local provider + read-only Gemini CLI polling; embedded Google OAuth client ID/secret & browser Google login removed.
+- **Phase 8 (`T8.1` ~ `T8.3`, `v0.2.1`)**: Cross-platform Pace Marker display toggle (`showPaceMarker`, default `true`, [`docs/PHASE8_HANDOFF.md`](docs/PHASE8_HANDOFF.md)).
+- **Phase 9 (`T9.1` ~ `T9.4`, `v0.2.2`)**: Local token scan concurrency lock / corrupt cache self-heal / Antigravity dir pruning + Antigravity `5h` & weekly Gemini quota windows (`GetUserStatus` + `RetrieveUserQuotaSummary`, [`docs/PHASE9_HANDOFF.md`](docs/PHASE9_HANDOFF.md)).
+- **Phase 10 (`T10.1` ~ `T10.3`, `v0.2.3`)**: Floating widget 8-direction mouse resize + persisted dimensions, `위치 잠금` lock (click-through + drag + resize lock), and unified `30s` default auto-polling (`15초/30초/60초/3분` Dashboard selector synced with local token scan).
+- **Phase 11 (`T11.1` ~ `T11.2`, `v0.2.4`)**: Current-device-only token notice, calendar-based token aggregation (Today / Calendar Week Mon–Sun / Calendar Month `YYYY-MM`, 400-day retention + v2 index auto-backfill), Dashboard month selector, and Floating Widget pinned to current calendar month.
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
   ```powershell
-  Set-Location apps/windows; pnpm typecheck; pnpm test; pnpm tauri build --bundles nsis
+  Set-Location apps/windows; $env:CARGO_NET_OFFLINE = "true"; pnpm typecheck; pnpm test; cargo test --offline --manifest-path src-tauri/Cargo.toml; pnpm tauri build --bundles nsis
   ```
 - **Android (`apps/android`)**:
   ```powershell
-  Set-Location apps/android; .\gradlew.bat testDebugUnitTest assembleRelease
+  Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
   - `releases/UsagePulse_Windows_Portable_v0.2.4.exe` (Standalone portable Windows `.exe`)

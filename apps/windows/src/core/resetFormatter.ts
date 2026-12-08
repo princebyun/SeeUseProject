@@ -1,4 +1,10 @@
-import type { CompactResetMode, WindowKind } from "../types/models";
+import type {
+  AuthMethod,
+  AuthStatus,
+  CompactResetMode,
+  ProviderType,
+  WindowKind,
+} from "../types/models";
 
 const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
 
@@ -223,4 +229,99 @@ export function formatResetCompact(
     resetParts.weekdayIndex,
   );
   return `${dateWithDay} ${time24}`;
+}
+
+export interface StaleContext {
+  isStale: boolean;
+  authStatus: AuthStatus;
+  authMethod: AuthMethod;
+  provider: ProviderType;
+  backoffUntil?: string | null;
+  errorMessage?: string | null;
+}
+
+function toEpochMs(input: Date | number | string): number {
+  return typeof input === "number"
+    ? input
+    : typeof input === "string"
+      ? Date.parse(input)
+      : input.getTime();
+}
+
+/**
+ * Returns true when `resetIso` parses to a valid timestamp strictly earlier than `nowInput`.
+ */
+export function isResetPast(
+  resetIso: string | null | undefined,
+  nowInput: Date | number | string = Date.now(),
+): boolean {
+  if (!resetIso) return false;
+  const resetMs = Date.parse(resetIso);
+  if (Number.isNaN(resetMs)) return false;
+  const nowMs = toEpochMs(nowInput);
+  return resetMs < nowMs;
+}
+
+/**
+ * Formats a concise local timestamp for staleness banners and retry notices:
+ * - Same local day as `nowInput`: "HH:MM" (e.g., "08:58")
+ * - Different local day: "MM/DD HH:MM" (e.g., "12/08 14:00")
+ */
+export function formatShortLocalTime(
+  iso: string | null | undefined,
+  nowInput: Date | number | string = Date.now(),
+  timeZone?: string,
+): string | null {
+  if (!iso) return null;
+  const targetMs = Date.parse(iso);
+  if (Number.isNaN(targetMs)) return null;
+  const nowMs = toEpochMs(nowInput);
+  const nowParts = extractZonedParts(nowMs, timeZone);
+  const targetParts = extractZonedParts(targetMs, timeZone);
+  const time24 = formatTime24(targetParts.hour24, targetParts.minute);
+  if (targetParts.dayOrdinal === nowParts.dayOrdinal) {
+    return time24;
+  }
+  return `${pad2(targetParts.month)}/${pad2(targetParts.day)} ${time24}`;
+}
+
+/**
+ * Resolves the cause-specific user action text for a stale past-reset window (UI_DATA_SPEC.md §3.4).
+ */
+export function resolveStaleResetActionKo(
+  ctx: StaleContext,
+  nowInput: Date | number | string = Date.now(),
+  timeZone?: string,
+): string {
+  if (ctx.authStatus === "rate_limited") {
+    const retryText = formatShortLocalTime(ctx.backoffUntil, nowInput, timeZone);
+    return retryText ? `${retryText} 자동 재시도` : "자동 재시도 대기";
+  }
+  if (ctx.authStatus === "auth_expired") {
+    return ctx.authMethod === "oauth_pkce" ? "계정 삭제 필요" : "다시 로그인 필요";
+  }
+  if (ctx.authStatus === "active") {
+    if (ctx.provider === "claude" && ctx.authMethod === "cli_oauth") {
+      return "Claude Code를 실행하면 갱신됩니다";
+    }
+    if (ctx.provider === "gemini" && ctx.authMethod === "antigravity_local") {
+      return "Antigravity를 실행하면 갱신됩니다";
+    }
+    if (ctx.provider === "gemini" && ctx.authMethod === "cli_oauth") {
+      return "Gemini CLI를 실행하면 갱신됩니다";
+    }
+  }
+  return "연결 확인 후 자동 재시도";
+}
+
+/**
+ * Formats a stale window whose reset timestamp has already passed (UI_DATA_SPEC.md §3.4):
+ * e.g. "리셋 지남 · 08:58 자동 재시도", "리셋 지남 · Claude Code를 실행하면 갱신됩니다".
+ */
+export function formatStalePastResetLabel(
+  ctx: StaleContext,
+  nowInput: Date | number | string = Date.now(),
+  timeZone?: string,
+): string {
+  return `리셋 지남 · ${resolveStaleResetActionKo(ctx, nowInput, timeZone)}`;
 }

@@ -129,13 +129,13 @@ seeUseProject/
    - **Primary**: `GET https://claude.ai/api/organizations/{org_id}/usage` authenticated with `Cookie: sessionKey=<key>` (avoids aggressive `429` limits seen on OAuth endpoints). Discover `org_id` once via `GET https://claude.ai/api/organizations` and cache `org_id` on `ProviderAccount`.
    - **Secondary Fallback**: `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <accessToken>` and `anthropic-beta: oauth-2025-04-20` ONLY when an account is imported from `~/.claude/.credentials.json` without a web `sessionKey`.
 2. **Minimum Polling Intervals & Debounce**:
-   - **Windows**: Background auto-poll default **30 seconds** (user-selectable `15s` / `30s` / `60s` / `180s` in dashboard, floor `15s`, manual refresh cooldown `5s`; local token analytics auto-refresh syncs to the selected interval).
+   - **Windows**: Background auto-poll default **30 seconds** (user-selectable `15s` / `30s` / `60s` / `180s` in dashboard, local sources & token analytics floor `15s`, **remote Claude quota endpoints floor `30s`**, manual refresh cooldown `5s`; local token analytics auto-refresh syncs to the selected interval).
    - **Android**: Background auto-poll default **180 seconds (3 minutes)** (floor `60s`, manual refresh cooldown `15s`).
 3. **429 / 5xx Exponential Backoff with Full Jitter**:
-   - On HTTP `429 Too Many Requests`: honor `Retry-After` header (seconds or HTTP-date) if present; otherwise compute `delay = min(1800s, 60s * 2^attempt) + random(0..15s)`.
+   - On HTTP `429 Too Many Requests`: honor `Retry-After` header (seconds or HTTP-date) if present; otherwise compute `delay = min(1800s, 60s * 2^attempt) + random(0..15s)`. **Manual refresh also honors active `429` `backoffUntil`** so clicks never reset or extend the server's rate-limit window.
    - On HTTP `401` / `403`:
-     - For Claude accounts (`web_session` or `cli_oauth`), mark account status `auth_expired` and stop background polling for that account until user re-authenticates (preventing ban loops).
-     - For Windows Gemini local sources (`antigravity_local` or read-only `cli_oauth`), **never** run OAuth refresh or mark `auth_expired`: retain the last snapshot (`isStale = true`) with a localized hint (`Antigravity를 실행하면 갱신됩니다` / `Gemini CLI를 실행하면 갱신됩니다`) and keep the normal polling interval (on Antigravity `401`, re-read the hub file on the next poll).
+     - For Claude `web_session` accounts, mark account status `auth_expired` and stop background polling for that account until user re-authenticates (preventing ban loops).
+     - For Windows read-only local/CLI sources (`antigravity_local`, Claude `cli_oauth`, or Gemini `cli_oauth`), **never** run OAuth refresh or mark `auth_expired`: retain the last snapshot (`isStale = true`) with a localized hint (`Antigravity를 실행하면 갱신됩니다` / `Claude Code를 실행하면 갱신됩니다` / `Gemini CLI를 실행하면 갱신됩니다`) and keep the normal polling interval (on Antigravity `401`, re-read the hub file on the next poll).
    - Always retain and render `lastKnownSnapshot` with a `stale / backoff until HH:mm` indicator so widgets never go blank.
 
 ---

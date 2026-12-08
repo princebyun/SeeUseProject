@@ -243,8 +243,7 @@ fn import_claude_cli_account(
 ) -> Result<ProviderAccount, String> {
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     let acct =
-        import_claude_cli_from_home(&home, &alias, &services.storage, services.vault.as_ref())
-            .map_err(|e| e.to_string())?;
+        import_claude_cli_from_home(&home, &alias, &services.storage).map_err(|e| e.to_string())?;
     let _ = app.emit("usagepulse://accounts-updated", &acct);
     Ok(acct)
 }

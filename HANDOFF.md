@@ -2,9 +2,9 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.2 (READY)** — `T12.1` (F1 Antigravity `agy.exe.old.*` detection + most-specific fetch error) completed and verified (`cargo test --offline` 39 passed / 2 ignored, `cargo check --offline` clean). Next: `T12.2` (F2 Claude CLI read-only `.credentials.json` per poll, 30s remote polling floor, manual refresh `Retry-After`, staleness UI + `리셋 지남`).
+- **Current Task**: **T12.3 (READY)** — `T12.2` (F2 Claude CLI read-only `.credentials.json` per poll, 30s remote Claude polling floor, manual refresh `Retry-After` handling, `리셋 지남` cause-specific staleness UI + shared specs) completed and verified (`pnpm typecheck`, `pnpm test` 18/18, `cargo test --offline` 45 passed / 2 ignored, `cargo check --offline` clean). Next: `T12.3` (`<Modal>` shell mounting content only while open, remove polling field from pricing modal, fix account edit seeding + Vitest modal tests).
 - **Files Being Edited**: none
-- **Working Tree State**: clean after `T12.1` commit & push.
+- **Working Tree State**: clean after `T12.2` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` — then start `T12.2` (`apps/windows/src-tauri/src/auth.rs`, `providers/claude.rs`, `providers/scheduler.rs`, `apps/windows/src/core/resetFormatter.ts`, `components/`, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `AGENTS.md`).

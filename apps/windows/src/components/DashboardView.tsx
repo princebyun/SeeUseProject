@@ -101,7 +101,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
             />
 
             <label
-              title="사용량(%) 및 로컬 토큰 자동 갱신 주기 (429 제한 시 자동 백오프)"
+              title="사용량(%) 및 로컬 토큰 자동 갱신 주기 (Claude 원격 조회는 최소 30초 · 429 제한 시 자동 백오프)"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300"
             >
               <Clock className="h-3.5 w-3.5 text-slate-400" />

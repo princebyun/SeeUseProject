@@ -11,7 +11,7 @@ This specification defines the **100% shared core contract** implemented identic
 ### 1.1 `ProviderType` & `AuthMethod`
 - `ProviderType`: `"claude"` (Windows & Android) | `"gemini"` (Windows-only; enum retained on Android for legacy deserialization compatibility)
 - `AuthMethod`:
-  - Claude: `"web_session"` (preferred `claude.ai` cookie) | `"cli_oauth"` (`~/.claude/.credentials.json` on Windows)
+  - Claude: `"web_session"` (preferred `claude.ai` cookie) | `"cli_oauth"` (read-only `~/.claude/.credentials.json` on Windows, no stored credential, never refreshed)
   - Gemini (Windows-only): `"antigravity_local"` (local Antigravity agent `GetUserStatus` + `RetrieveUserQuotaSummary`, no stored credential) | `"cli_oauth"` (read-only `~/.gemini/oauth_creds.json`, no stored credential)
   - Legacy (read-only backward compatibility, never created): `"oauth_pkce"`
 
@@ -79,8 +79,8 @@ Every quota bar on both Windows and Android renders from a normalized `QuotaWind
 }
 ```
 - `peakUsedPercent`: maximum `usedPercent` across active primary/model windows (`rolling_5h`, `daily_24h`, `weekly_7d`, `unknown`) for this account, used for Tray / Android Status Bar summary icons and threshold alerts.
-- **Source Not Running / Stale Local Source Rule** (Windows `antigravity_local` when Antigravity is closed, or Windows Gemini `cli_oauth` when `oauth_creds.json` is missing/expired):
-  - Retain the last known `windows` and `peakUsedPercent` with `isStale = true` and a user-facing `errorMessage` (`"Antigravity를 실행하면 갱신됩니다"` or `"Gemini CLI를 실행하면 갱신됩니다"`). If no prior snapshot exists, emit an empty `windows` array with `isStale = true` and `errorMessage`.
+- **Source Not Running / Stale Local Source Rule** (Windows `antigravity_local` when Antigravity is closed, Windows Claude `cli_oauth` when `~/.claude/.credentials.json` is missing/expired/rejected, or Windows Gemini `cli_oauth` when `oauth_creds.json` is missing/expired/rejected):
+  - Retain the last known `windows` and `peakUsedPercent` with `isStale = true` and a user-facing `errorMessage` (`"Antigravity를 실행하면 갱신됩니다"`, `"Claude Code를 실행하면 갱신됩니다"`, or `"Gemini CLI를 실행하면 갱신됩니다"`). If no prior snapshot exists, emit an empty `windows` array with `isStale = true` and `errorMessage`.
   - Keep `ProviderAccount.authStatus = "active"` (never mark `"auth_expired"`).
   - Do **not** apply exponential backoff; continue checking on the normal polling interval so recovery is automatic when the local tool runs.
 
@@ -146,6 +146,23 @@ For narrow surfaces (Windows Compact Floating Bar, Android `2x1` / `4x2` Glance 
   - Otherwise (including all `weekly_7d` / `monthly_extra` windows and midnight rollover): `${dateWithDay} ${time24}` (e.g., `12/11(금) 10:00`, `12/08(화) 02:15`)
 - `mode == "countdown"`:
   - Short countdown without `"후"` (e.g., `3d 22h`, `1h 42m`, `28m`)
+
+### 3.4 Stale Past-Reset Display Rule (Windows & Android Parity)
+When a snapshot is stale (`isStale == true`) AND a window's reset timestamp has already passed (`resetEpochMs < nowEpochMs`), the old quota percentage is likely obsolete (actual usage after reset is near `0%`). Do **not** display `"곧 리셋"`:
+- **Full label**: `리셋 지남 · <원인별 안내>`
+
+| Staleness Cause | Label |
+| :--- | :--- |
+| `authStatus == "rate_limited"` | `리셋 지남 · ${retryTime} 자동 재시도` (`HH:MM` same local day or `MM/DD HH:MM` other day from `backoffUntil`; if missing: `리셋 지남 · 자동 재시도 대기`) |
+| `authStatus == "active"` & Claude `cli_oauth` | `리셋 지남 · Claude Code를 실행하면 갱신됩니다` |
+| `authStatus == "active"` & Gemini `antigravity_local` | `리셋 지남 · Antigravity를 실행하면 갱신됩니다` |
+| `authStatus == "active"` & Gemini `cli_oauth` | `리셋 지남 · Gemini CLI를 실행하면 갱신됩니다` |
+| `authStatus == "auth_expired"` & `oauth_pkce` | `리셋 지남 · 계정 삭제 필요` |
+| `authStatus == "auth_expired"` (other) | `리셋 지남 · 다시 로그인 필요` |
+| `authStatus == "error"` / other network failure | `리셋 지남 · 연결 확인 후 자동 재시도` |
+
+- **Compact label**: `"리셋 지남"` (with the full label as tooltip where supported).
+- **Bar & Percentage Treatment**: Render the progress bar dimmed (neutral grey), omit the Pace Marker, and show the stale percentage only as a muted `"마지막 값"` hint (e.g., `마지막 값 50% 사용` / compact `마지막 50%`).
 
 ---
 

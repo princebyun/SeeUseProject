@@ -5,6 +5,9 @@ import {
   formatCountdown,
   formatResetCompact,
   formatResetFull,
+  formatShortLocalTime,
+  formatStalePastResetLabel,
+  isResetPast,
   resolveDisplayPercentage,
 } from "../index";
 
@@ -148,5 +151,97 @@ describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
     expect(formatResetCompact(reset, "unknown", "datetime", now, TZ)).toBe(
       "오늘 16:30",
     );
+  });
+
+  it("formats stale past-reset labels with cause-specific actions (UI_DATA_SPEC.md §3.4 / D9)", () => {
+    const now = "2026-12-09T08:07:00+09:00";
+    expect(isResetPast("2026-12-08T18:29:00+09:00", now)).toBe(true);
+    expect(isResetPast("2026-12-09T12:00:00+09:00", now)).toBe(false);
+
+    expect(formatShortLocalTime("2026-12-08T14:00:37+09:00", now, TZ)).toBe(
+      "12/08 14:00",
+    );
+    expect(formatShortLocalTime("2026-12-09T08:58:18+09:00", now, TZ)).toBe(
+      "08:58",
+    );
+
+    expect(
+      formatStalePastResetLabel(
+        {
+          isStale: true,
+          authStatus: "rate_limited",
+          authMethod: "cli_oauth",
+          provider: "claude",
+          backoffUntil: "2026-12-09T08:58:18+09:00",
+        },
+        now,
+        TZ,
+      ),
+    ).toBe("리셋 지남 · 08:58 자동 재시도");
+
+    expect(
+      formatStalePastResetLabel(
+        {
+          isStale: true,
+          authStatus: "active",
+          authMethod: "cli_oauth",
+          provider: "claude",
+        },
+        now,
+        TZ,
+      ),
+    ).toBe("리셋 지남 · Claude Code를 실행하면 갱신됩니다");
+
+    expect(
+      formatStalePastResetLabel(
+        {
+          isStale: true,
+          authStatus: "active",
+          authMethod: "antigravity_local",
+          provider: "gemini",
+        },
+        now,
+        TZ,
+      ),
+    ).toBe("리셋 지남 · Antigravity를 실행하면 갱신됩니다");
+
+    expect(
+      formatStalePastResetLabel(
+        {
+          isStale: true,
+          authStatus: "active",
+          authMethod: "cli_oauth",
+          provider: "gemini",
+        },
+        now,
+        TZ,
+      ),
+    ).toBe("리셋 지남 · Gemini CLI를 실행하면 갱신됩니다");
+
+    expect(
+      formatStalePastResetLabel(
+        {
+          isStale: true,
+          authStatus: "auth_expired",
+          authMethod: "web_session",
+          provider: "claude",
+        },
+        now,
+        TZ,
+      ),
+    ).toBe("리셋 지남 · 다시 로그인 필요");
+
+    expect(
+      formatStalePastResetLabel(
+        {
+          isStale: true,
+          authStatus: "error",
+          authMethod: "web_session",
+          provider: "claude",
+        },
+        now,
+        TZ,
+      ),
+    ).toBe("리셋 지남 · 연결 확인 후 자동 재시도");
   });
 });

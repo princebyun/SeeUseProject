@@ -1,5 +1,9 @@
 import { AlertTriangle, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
-import { getThresholdStyle } from "../core";
+import {
+  formatShortLocalTime,
+  getThresholdStyle,
+  type StaleContext,
+} from "../core";
 import type {
   AccountQuotaSnapshot,
   CompactResetMode,
@@ -37,6 +41,60 @@ export function AccountQuotaCard({
 }: AccountQuotaCardProps) {
   const peak = snapshot?.peakUsedPercent ?? 0;
   const threshold = getThresholdStyle(peak);
+
+  const backoffUntilMs = account.backoffUntil
+    ? Date.parse(account.backoffUntil)
+    : Number.NaN;
+  const isRateLimitedBackoffActive =
+    account.authStatus === "rate_limited" &&
+    !Number.isNaN(backoffUntilMs) &&
+    nowMs < backoffUntilMs;
+
+  const lastSuccessText = formatShortLocalTime(
+    account.lastSuccessAt,
+    nowMs,
+    timeZone,
+  );
+  const retryTimeText = formatShortLocalTime(
+    account.backoffUntil,
+    nowMs,
+    timeZone,
+  );
+
+  const staleContext: StaleContext = {
+    isStale: Boolean(snapshot?.isStale || account.authStatus !== "active"),
+    authStatus: account.authStatus,
+    authMethod: account.authMethod,
+    provider: account.provider,
+    backoffUntil: account.backoffUntil,
+    errorMessage: snapshot?.errorMessage,
+  };
+
+  const rateLimitedBannerText = (() => {
+    const details: string[] = [];
+    if (lastSuccessText) {
+      details.push(`마지막 성공 ${lastSuccessText}`);
+    }
+    if (retryTimeText) {
+      details.push(`${retryTimeText} 이후 재시도`);
+    } else {
+      details.push("백오프 후 자동 재시도");
+    }
+    return `429 요청 제한 — ${details.join(" · ")}`;
+  })();
+
+  const errorBannerText = (() => {
+    const details: string[] = [];
+    if (lastSuccessText) {
+      details.push(`마지막 성공 ${lastSuccessText}`);
+    }
+    if (retryTimeText) {
+      details.push(`${retryTimeText} 이후 자동 재시도`);
+    } else {
+      details.push("연결 확인 후 자동 재시도");
+    }
+    return `조회 오류 — ${details.join(" · ")}`;
+  })();
 
   const providerBadge =
     account.provider === "claude"
@@ -87,9 +145,14 @@ export function AccountQuotaCard({
           {onRefreshAccount && (
             <button
               type="button"
+              data-testid={`refresh-account-${account.accountId}`}
               onClick={() => onRefreshAccount(account.accountId)}
-              disabled={isRefreshing}
-              title="이 계정 즉시 새로고침 (15초 쿨다운)"
+              disabled={isRefreshing || isRateLimitedBackoffActive}
+              title={
+                isRateLimitedBackoffActive && retryTimeText
+                  ? `${retryTimeText} 이후 재시도 가능 (429 요청 제한)`
+                  : "이 계정 즉시 새로고침 (15초 쿨다운)"
+              }
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
             >
               <RefreshCw
@@ -118,6 +181,7 @@ export function AccountQuotaCard({
             {account.authMethod === "oauth_pkce"
               ? "더 이상 지원하지 않는 연결 방식입니다. 계정 관리에서 삭제한 뒤 Antigravity 또는 Gemini CLI로 연결해 주세요."
               : "인증 세션이 만료되었습니다. 계정 설정에서 다시 로그인해 주세요."}
+            {lastSuccessText ? ` (마지막 성공 ${lastSuccessText})` : ""}
           </span>
         </div>
       )}
@@ -125,19 +189,27 @@ export function AccountQuotaCard({
       {account.authStatus === "rate_limited" && (
         <div className="mb-3 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>
-            429 요청 제한 보호 중 — 마지막 스냅샷을 유지하며 백오프 후 자동 재시도합니다.
-          </span>
+          <span>{rateLimitedBannerText}</span>
         </div>
       )}
 
-      {/* Local source stale notice (Antigravity / Gemini CLI not running) while retaining last known values */}
+      {account.authStatus === "error" && (
+        <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{errorBannerText}</span>
+        </div>
+      )}
+
+      {/* Local/CLI source stale notice (Antigravity / Claude Code / Gemini CLI) while retaining last known values */}
       {account.authStatus === "active" &&
         snapshot?.isStale &&
         snapshot.errorMessage && (
           <div className="mb-3 flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
             <Info className="h-4 w-4 shrink-0" />
-            <span>{snapshot.errorMessage}</span>
+            <span>
+              {snapshot.errorMessage}
+              {lastSuccessText ? ` · 마지막 성공 ${lastSuccessText}` : ""}
+            </span>
           </div>
         )}
 
@@ -154,6 +226,7 @@ export function AccountQuotaCard({
               onToggleCompactResetMode={onToggleCompactResetMode}
               timeZone={timeZone}
               showPaceMarker={showPaceMarker}
+              staleContext={staleContext}
             />
           ))}
         </div>

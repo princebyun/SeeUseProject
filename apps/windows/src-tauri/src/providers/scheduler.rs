@@ -1,10 +1,12 @@
 use crate::auth::resolve_user_home_dir;
 use crate::models::{
     AccountQuotaSnapshot, AuthMethod, AuthStatus, ProviderAccount, ProviderType,
-    MIN_POLLING_INTERVAL_SECONDS,
+    MIN_POLLING_INTERVAL_SECONDS, MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
 };
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
-use crate::providers::claude::fetch_claude_quota;
+use crate::providers::claude::{
+    fetch_claude_cli_quota_from_home, fetch_claude_quota, CLAUDE_CLI_REFRESH_HINT,
+};
 use crate::providers::gemini::{
     fetch_gemini_cli_quota_from_home, GEMINI_CLI_REFRESH_HINT, LEGACY_OAUTH_PKCE_HINT,
 };
@@ -20,6 +22,22 @@ use tauri::{AppHandle, Emitter};
 
 const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
 const BACKGROUND_TICK_SECS: u64 = 5;
+
+/// Computes the effective polling interval for a given account (D7):
+/// - Remote Claude quota endpoints (`web_session` and `cli_oauth`) never poll more often than 30s,
+///   even if the user selected 15s globally.
+/// - Local sources (Antigravity, Gemini CLI) follow the user's configured interval (floor 15s).
+pub fn effective_polling_interval_seconds(
+    account: &ProviderAccount,
+    configured_interval_secs: u64,
+) -> i64 {
+    let base = configured_interval_secs.max(MIN_POLLING_INTERVAL_SECONDS);
+    if account.provider == ProviderType::Claude {
+        base.max(MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS) as i64
+    } else {
+        base as i64
+    }
+}
 
 #[derive(Debug, Default, Clone)]
 struct AccountRuntimePollState {
@@ -74,33 +92,29 @@ impl QuotaScheduler {
 
         let now = Utc::now();
 
-        // Enforce backoff window unless user explicitly triggered a manual refresh after auth fix
-        if !is_manual {
+        // Enforce backoff window:
+        // - During active 429 rate limiting, BOTH automatic and manual refreshes honor `Retry-After`
+        //   (`backoff_until`) so clicks never reset or extend the server's rate-limit window (F2).
+        // - For other error statuses, automatic polls honor backoff while manual refresh may retry.
+        let honor_backoff = !is_manual || account.auth_status == AuthStatus::RateLimited;
+        if honor_backoff {
             if let Some(backoff_str) = &account.backoff_until {
                 if let Ok(until_dt) = DateTime::parse_from_rfc3339(backoff_str) {
                     if now < until_dt.with_timezone(&Utc) {
-                        return storage
-                            .get_state_snapshot()
-                            .snapshots
-                            .get(&account.account_id)
-                            .cloned();
+                        return None;
                     }
                 }
             }
         }
 
-        // Enforce 15s manual refresh cooldown per account
+        // Enforce 5s manual refresh cooldown per account
         {
             let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
             let entry = guard.entry(account.account_id.clone()).or_default();
             if is_manual {
                 if let Some(last_manual) = entry.last_manual_at {
                     if (now - last_manual).num_seconds() < MANUAL_REFRESH_COOLDOWN_SECS {
-                        return storage
-                            .get_state_snapshot()
-                            .snapshots
-                            .get(&account.account_id)
-                            .cloned();
+                        return None;
                     }
                 }
                 entry.last_manual_at = Some(now);
@@ -109,8 +123,8 @@ impl QuotaScheduler {
         }
 
         // Branch on (provider, auth_method) BEFORE vault lookup:
-        // - AntigravityLocal & Gemini CliOauth read local files directly with NO vault copy.
-        // - Legacy Gemini OauthPkce is no longer supported (D4: keep visible, pause polling).
+        // - AntigravityLocal, Gemini CliOauth, and Claude CliOauth read local files directly with NO vault copy.
+        // - Legacy Gemini OauthPkce is no longer supported (keep visible, pause polling).
         let fetch_result: Result<
             (AccountQuotaSnapshot, Option<String>, Option<String>, Option<String>),
             ProviderFetchError,
@@ -143,6 +157,16 @@ impl QuotaScheduler {
             (ProviderType::Gemini, AuthMethod::OauthPkce) => Err(
                 ProviderFetchError::AuthExpired(LEGACY_OAUTH_PKCE_HINT.to_string()),
             ),
+            (ProviderType::Claude, AuthMethod::CliOauth) => match home_dir {
+                Some(dir) => {
+                    fetch_claude_cli_quota_from_home(&self.http, &account, dir, vault)
+                        .await
+                        .map(|o| (o.snapshot, o.discovered_org_id, o.discovered_plan_label, None))
+                }
+                None => Err(ProviderFetchError::SourceNotRunning(
+                    CLAUDE_CLI_REFRESH_HINT.to_string(),
+                )),
+            },
             (ProviderType::Claude, _) | (ProviderType::Gemini, AuthMethod::WebSession) => {
                 let creds = match vault.get_credentials(account.provider, &account.account_id) {
                     Ok(c) => c,
@@ -259,10 +283,7 @@ impl QuotaScheduler {
         vault: &dyn CredentialVault,
     ) -> Vec<AccountQuotaSnapshot> {
         let state = storage.get_state_snapshot();
-        let interval_secs = state
-            .settings
-            .polling_interval_seconds
-            .max(MIN_POLLING_INTERVAL_SECONDS) as i64;
+        let configured_interval_secs = state.settings.polling_interval_seconds;
         let now = Utc::now();
 
         let mut results = Vec::new();
@@ -271,13 +292,15 @@ impl QuotaScheduler {
                 continue;
             }
             if !is_manual {
+                let account_interval_secs =
+                    effective_polling_interval_seconds(&account, configured_interval_secs);
                 let is_due = {
                     let guard = self.runtime.lock().expect("scheduler mutex poisoned");
                     match guard
                         .get(&account.account_id)
                         .and_then(|r| r.last_attempt_at)
                     {
-                        Some(last_dt) => (now - last_dt).num_seconds() >= interval_secs,
+                        Some(last_dt) => (now - last_dt).num_seconds() >= account_interval_secs,
                         None => true,
                     }
                 };
@@ -493,5 +516,139 @@ mod tests {
             .find(|a| a.account_id == "g-legacy-pkce")
             .unwrap();
         assert_eq!(saved.auth_status, AuthStatus::AuthExpired);
+    }
+
+    #[tokio::test]
+    async fn manual_refresh_honors_active_rate_limit_backoff_until() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        let backoff_until = (Utc::now() + ChronoDuration::minutes(30)).to_rfc3339();
+        let rate_limited_acct = ProviderAccount {
+            account_id: "claude-rl-1".to_string(),
+            provider: ProviderType::Claude,
+            alias: "Claude CLI".to_string(),
+            email_or_identifier: None,
+            organization_id: None,
+            auth_method: AuthMethod::CliOauth,
+            plan_label: Some("Claude Max (5x)".to_string()),
+            monthly_subscription_usd: 100.0,
+            enabled: true,
+            auth_status: AuthStatus::RateLimited,
+            created_at: Utc::now().to_rfc3339(),
+            last_success_at: Some("2026-12-08T05:00:00Z".to_string()),
+            backoff_until: Some(backoff_until.clone()),
+        };
+        storage.upsert_account(rate_limited_acct.clone()).unwrap();
+        storage
+            .save_snapshot(AccountQuotaSnapshot {
+                account_id: "claude-rl-1".to_string(),
+                provider: ProviderType::Claude,
+                fetched_at: "2026-12-08T05:00:00Z".to_string(),
+                windows: Vec::new(),
+                peak_used_percent: 50.0,
+                is_stale: true,
+                error_message: Some("rate limited (HTTP 429)".to_string()),
+            })
+            .unwrap();
+
+        // Even manual refresh MUST skip while rate_limited backoff_until is still in the future.
+        let outcome = scheduler
+            .poll_account_with_home(
+                rate_limited_acct,
+                true,
+                &storage,
+                &vault,
+                Some(fake_home.path()),
+            )
+            .await;
+        assert!(outcome.is_none());
+
+        let persisted = storage.get_state_snapshot();
+        let saved = persisted
+            .accounts
+            .iter()
+            .find(|a| a.account_id == "claude-rl-1")
+            .unwrap();
+        assert_eq!(saved.auth_status, AuthStatus::RateLimited);
+        assert_eq!(saved.backoff_until.as_deref(), Some(backoff_until.as_str()));
+        assert_eq!(
+            persisted.snapshots["claude-rl-1"].error_message.as_deref(),
+            Some("rate limited (HTTP 429)")
+        );
+    }
+
+    #[tokio::test]
+    async fn claude_cli_missing_or_expired_token_stays_active_with_hint_and_no_backoff() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        let acct = ProviderAccount {
+            account_id: "claude-cli-expired".to_string(),
+            provider: ProviderType::Claude,
+            alias: "Claude CLI".to_string(),
+            email_or_identifier: None,
+            organization_id: None,
+            auth_method: AuthMethod::CliOauth,
+            plan_label: Some("Claude Max (5x)".to_string()),
+            monthly_subscription_usd: 100.0,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: Utc::now().to_rfc3339(),
+            last_success_at: None,
+            backoff_until: None,
+        };
+        storage.upsert_account(acct.clone()).unwrap();
+
+        let snap = scheduler
+            .poll_account_with_home(acct, true, &storage, &vault, Some(fake_home.path()))
+            .await
+            .unwrap();
+        assert!(snap.is_stale);
+        assert_eq!(snap.error_message.as_deref(), Some(CLAUDE_CLI_REFRESH_HINT));
+
+        let persisted = storage.get_state_snapshot();
+        let saved = persisted
+            .accounts
+            .iter()
+            .find(|a| a.account_id == "claude-cli-expired")
+            .unwrap();
+        assert_eq!(saved.auth_status, AuthStatus::Active);
+        assert_eq!(saved.backoff_until, None);
+    }
+
+    #[test]
+    fn remote_claude_polling_enforces_30s_floor_while_local_sources_keep_15s() {
+        let make = |provider: ProviderType, auth_method: AuthMethod| ProviderAccount {
+            account_id: "id".to_string(),
+            provider,
+            alias: "A".to_string(),
+            email_or_identifier: None,
+            organization_id: None,
+            auth_method,
+            plan_label: None,
+            monthly_subscription_usd: 20.0,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: "2026-12-09T00:00:00Z".to_string(),
+            last_success_at: None,
+            backoff_until: None,
+        };
+
+        let claude_cli = make(ProviderType::Claude, AuthMethod::CliOauth);
+        let claude_web = make(ProviderType::Claude, AuthMethod::WebSession);
+        let agy_local = make(ProviderType::Gemini, AuthMethod::AntigravityLocal);
+
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 15), 30);
+        assert_eq!(effective_polling_interval_seconds(&claude_web, 15), 30);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 60);
+        assert_eq!(effective_polling_interval_seconds(&agy_local, 15), 15);
+        assert_eq!(effective_polling_interval_seconds(&agy_local, 5), 15);
     }
 }

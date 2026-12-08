@@ -61,9 +61,9 @@ Prevents OAuth `429` throttling by querying the first-party web usage endpoint w
      }
      ```
 
-#### Strategy B — Anthropic OAuth Endpoint (Windows Auto-Detect Fallback)
-Used on Windows when an account is auto-imported from `~/.claude/.credentials.json` without a web `sessionKey`.
-- Local credential file (`%USERPROFILE%\.claude\.credentials.json`):
+#### Strategy B — Anthropic OAuth Endpoint (Windows Read-Only CLI Fallback)
+Used on Windows when an account is imported from `%USERPROFILE%\.claude\.credentials.json` without a web `sessionKey`.
+- Local credential file (`%USERPROFILE%\.claude\.credentials.json`), **read directly on every poll**:
   ```json
   {
     "claudeAiOauth": {
@@ -75,6 +75,10 @@ Used on Windows when an account is auto-imported from `~/.claude/.credentials.js
     }
   }
   ```
+- **Strictly Read-Only**:
+  - UsagePulse **never copies** Claude CLI tokens into Windows Credential Manager and **never refreshes** them using `refreshToken` (refreshing rotates Claude Code's single-use refresh token and logs the CLI out). Claude Code rotates the file itself (~every 8 hours).
+  - Existing `cli_oauth` accounts upgraded from earlier versions switch to direct file reading on their first poll and purge any legacy vault copy.
+  - When `.credentials.json` is missing, unreadable, expired (`now >= expiresAt`), or rejected with `401`/`403`, retain the last snapshot (`isStale = true`), set `errorMessage = "Claude Code를 실행하면 갱신됩니다"`, keep `authStatus = "active"` (never `auth_expired`), and continue normal polling without exponential backoff.
 - Request: `GET https://api.anthropic.com/api/oauth/usage`
 - Headers:
   - `Authorization: Bearer <accessToken>`
@@ -235,10 +239,11 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
 
 | Event | Action | Next Poll Delay |
 | :--- | :--- | :--- |
-| `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | Windows: `max(userIntervalSec, 15)` (default `30s`, options `15s`/`30s`/`60s`/`180s`); Android: `max(userIntervalSec, 60)` (default `180s`) |
-| `429 Too Many Requests` (with `Retry-After`) | Keep last snapshot, set status `rate_limited` | `max(retryAfterSec, 60) + jitter(0..10s)` |
+| `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | Windows: remote Claude endpoints `max(userIntervalSec, 30)`, local sources & token scan `max(userIntervalSec, 15)` (default `30s`, options `15s`/`30s`/`60s`/`180s`); Android: `max(userIntervalSec, 60)` (default `180s`) |
+| `429 Too Many Requests` (with `Retry-After`) | Keep last snapshot, set status `rate_limited`; **manual refresh also honors active `backoffUntil`** | `max(retryAfterSec, 60) + jitter(0..10s)` |
 | `429 Too Many Requests` (no header) or `5xx` | Increment `attempt`, keep last snapshot | `min(1800, 60 * 2^attempt) + jitter(0..15s)` |
-| `401` / `403` (Claude `web_session` / `cli_oauth`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
+| `401` / `403` (Claude `web_session`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
+| Claude CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Claude Code를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
 | Antigravity not running / loopback refused (`antigravity_local`) | Keep last snapshot (`isStale = true`), `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
 | Antigravity `401` (`antigravity_local`, rotated CSRF token) | Keep last snapshot (`isStale = true`), keep status `active` | Re-read hub file on next normal poll |
 | Gemini CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Gemini CLI를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |

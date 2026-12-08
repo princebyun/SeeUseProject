@@ -643,4 +643,131 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     });
     container.remove();
   });
+
+  it("renders 429 staleness details, disabled refresh during backoff, dimmed past-reset bar, and widget warnings (F2 / D9)", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+    const nowMs = Date.parse("2026-12-09T08:07:00+09:00");
+
+    const rlAccount: ProviderAccount = {
+      accountId: "claude-cli-1",
+      provider: "claude",
+      alias: "Claude CLI",
+      emailOrIdentifier: "~/.claude/.credentials.json (읽기 전용)",
+      authMethod: "cli_oauth",
+      planLabel: "Claude Max (5x)",
+      monthlySubscriptionUsd: 100,
+      enabled: true,
+      authStatus: "rate_limited",
+      createdAt: "2026-12-08T02:00:00Z",
+      lastSuccessAt: "2026-12-08T14:00:37+09:00",
+      backoffUntil: "2026-12-09T08:58:18+09:00",
+    };
+
+    const stalePastSnap: AccountQuotaSnapshot = {
+      accountId: "claude-cli-1",
+      provider: "claude",
+      fetchedAt: "2026-12-08T14:00:37+09:00",
+      peakUsedPercent: 50,
+      isStale: true,
+      errorMessage: "rate limited (HTTP 429)",
+      windows: [
+        {
+          windowId: "five_hour",
+          label: "5h 세션 한도",
+          shortLabel: "5h",
+          windowKind: "rolling_5h",
+          cycleDurationSeconds: 18_000,
+          usedPercent: 50,
+          remainingPercent: 50,
+          resetsAt: "2026-12-08T18:29:00+09:00", // Past!
+        },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        <AccountQuotaCard
+          account={rlAccount}
+          snapshot={stalePastSnap}
+          displayMode="used"
+          compactResetMode="datetime"
+          onToggleCompactResetMode={() => {}}
+          onRefreshAccount={() => {}}
+          nowMs={nowMs}
+          timeZone="Asia/Seoul"
+        />,
+      );
+    });
+
+    const cardText = container.textContent ?? "";
+    expect(cardText).toContain("429 요청 제한 — 마지막 성공 12/08 14:00 · 08:58 이후 재시도");
+    expect(cardText).toContain("리셋 지남 · 08:58 자동 재시도");
+    expect(cardText).not.toContain("곧 리셋");
+    expect(cardText).toContain("마지막 값 50% 사용");
+    expect(
+      container.querySelector('[data-testid="pace-marker-five_hour"]'),
+    ).toBeNull();
+    const barFill = container.querySelector(
+      '[data-testid="quota-bar-fill-five_hour"]',
+    );
+    expect(barFill?.className).toContain("bg-slate-600/60");
+    const refreshBtn = container.querySelector(
+      '[data-testid="refresh-account-claude-cli-1"]',
+    ) as HTMLButtonElement | null;
+    expect(refreshBtn?.disabled).toBe(true);
+
+    // Floating widget compact bar shows stale badge + 리셋 지남
+    const makeWidgetPulse = (
+      expanded: boolean,
+    ): ReturnType<typeof useUsagePulseState> => ({
+      accounts: [rlAccount],
+      snapshots: { [rlAccount.accountId]: stalePastSnap },
+      settings: { ...DEFAULT_SETTINGS, widgetExpanded: expanded },
+      tokenAnalytics: null,
+      tokenAnalyticsError: null,
+      selectedTokenMonth: null,
+      selectTokenMonth: () => {},
+      pricingCatalog: null,
+      detectedCli: { claudeCliFound: false, geminiCliFound: false },
+      antigravityDetection: {
+        installed: false,
+        running: false,
+        lsVersion: null,
+      },
+      isRefreshing: false,
+      nowMs,
+      reloadAll: async () => {},
+      applySettingsFromBackend: () => {},
+      updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+      triggerRefreshAll: async () => {},
+      triggerRefreshAccount: async () => {},
+    });
+
+    act(() => {
+      root.render(<FloatingWidgetView pulse={makeWidgetPulse(false)} />);
+    });
+    expect(
+      container.querySelector('[data-testid="widget-stale-badge-claude-cli-1"]')
+        ?.textContent,
+    ).toBe("429");
+    expect(container.textContent).toContain("리셋 지남");
+
+    // Floating widget expanded card shows 429 banner even though authStatus !== "active"
+    act(() => {
+      root.render(<FloatingWidgetView pulse={makeWidgetPulse(true)} />);
+    });
+    const widgetBanner = container.querySelector(
+      '[data-testid="widget-stale-banner-claude-cli-1"]',
+    );
+    expect(widgetBanner?.textContent).toContain("429 요청 제한");
+    expect(container.textContent).toContain("리셋 지남");
+    expect(container.textContent).toContain("마지막 50%");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

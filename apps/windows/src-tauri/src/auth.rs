@@ -46,7 +46,9 @@ struct ClaudeCliCredentialsFile {
 #[serde(rename_all = "camelCase")]
 struct ClaudeCliOauthSection {
     access_token: String,
+    #[allow(dead_code)]
     refresh_token: Option<String>,
+    #[allow(dead_code)]
     expires_at: Option<i64>,
     subscription_type: Option<String>,
     rate_limit_tier: Option<String>,
@@ -132,11 +134,13 @@ pub fn infer_claude_plan(
     }
 }
 
+/// Connects a read-only Claude CLI account backed directly by `%USERPROFILE%\.claude\.credentials.json`.
+/// Never copies tokens into Windows Credential Manager and never refreshes OAuth tokens
+/// (refreshing rotates Claude Code's refresh token and logs the CLI out).
 pub fn import_claude_cli_from_home(
     home_dir: &Path,
     alias: &str,
     storage: &AppStorage,
-    vault: &dyn CredentialVault,
 ) -> Result<ProviderAccount, AuthError> {
     let path = home_dir.join(".claude").join(".credentials.json");
     if !path.exists() {
@@ -161,17 +165,6 @@ pub fn import_claude_cli_from_home(
         oauth.rate_limit_tier.as_deref(),
     );
 
-    let account_id = Uuid::new_v4().to_string();
-    let creds = AccountCredentials::ClaudeOauth {
-        access_token: oauth.access_token,
-        refresh_token: oauth.refresh_token,
-        expires_at_ms: oauth.expires_at,
-    };
-
-    vault
-        .put_credentials(ProviderType::Claude, &account_id, &creds)
-        .map_err(|e| AuthError::Vault(e.to_string()))?;
-
     let normalized_alias = if alias.trim().is_empty() {
         "Claude CLI".to_string()
     } else {
@@ -179,10 +172,10 @@ pub fn import_claude_cli_from_home(
     };
 
     let account = ProviderAccount {
-        account_id,
+        account_id: Uuid::new_v4().to_string(),
         provider: ProviderType::Claude,
         alias: normalized_alias,
-        email_or_identifier: Some("~/.claude/.credentials.json".to_string()),
+        email_or_identifier: Some("~/.claude/.credentials.json (읽기 전용)".to_string()),
         organization_id: None,
         auth_method: AuthMethod::CliOauth,
         plan_label: Some(plan_label),
@@ -390,10 +383,16 @@ mod tests {
         let vault = InMemoryVault::new();
 
         let claude_acct =
-            import_claude_cli_from_home(fake_home.path(), "Work Claude", &storage, &vault).unwrap();
+            import_claude_cli_from_home(fake_home.path(), "Work Claude", &storage).unwrap();
         assert_eq!(claude_acct.alias, "Work Claude");
         assert_eq!(claude_acct.plan_label.as_deref(), Some("Claude Max (5x)"));
         assert_eq!(claude_acct.monthly_subscription_usd, 100.0);
+
+        // Claude CLI import is strictly read-only and NEVER copies tokens into the vault (D8).
+        assert!(matches!(
+            vault.get_credentials(ProviderType::Claude, &claude_acct.account_id),
+            Err(VaultError::NotFound(_))
+        ));
 
         let gemini_acct =
             import_gemini_cli_from_home(fake_home.path(), "Personal Gemini", &storage).unwrap();

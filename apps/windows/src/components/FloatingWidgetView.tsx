@@ -11,10 +11,15 @@ import { useEffect } from "react";
 import {
   formatKrw,
   formatResetCompact,
+  formatShortLocalTime,
+  formatStalePastResetLabel,
   formatTokenCount,
   formatUsd,
+  isResetPast,
   resolveDisplayPercentage,
+  type StaleContext,
 } from "../core";
+import type { AccountQuotaSnapshot, ProviderAccount } from "../types/models";
 import type { useUsagePulseState } from "../hooks/useUsagePulseState";
 import {
   openDashboardWindow,
@@ -44,6 +49,85 @@ type PulseState = ReturnType<typeof useUsagePulseState>;
 
 interface FloatingWidgetViewProps {
   pulse: PulseState;
+}
+
+interface WidgetStaleInfo {
+  badgeText: string;
+  bannerText: string;
+  badgeClass: string;
+  bannerClass: string;
+  staleContext: StaleContext;
+}
+
+function buildWidgetStaleInfo(
+  acct: ProviderAccount,
+  snap: AccountQuotaSnapshot | undefined,
+  nowMs: number,
+): WidgetStaleInfo | null {
+  const isNonFresh = Boolean(snap?.isStale || acct.authStatus !== "active");
+  if (!isNonFresh) return null;
+
+  const lastSuccess = formatShortLocalTime(acct.lastSuccessAt, nowMs);
+  const retryTime = formatShortLocalTime(acct.backoffUntil, nowMs);
+  const staleContext: StaleContext = {
+    isStale: true,
+    authStatus: acct.authStatus,
+    authMethod: acct.authMethod,
+    provider: acct.provider,
+    backoffUntil: acct.backoffUntil,
+    errorMessage: snap?.errorMessage,
+  };
+
+  if (acct.authStatus === "rate_limited") {
+    const parts = [
+      lastSuccess ? `마지막 ${lastSuccess}` : null,
+      retryTime ? `${retryTime} 재시도` : "자동 재시도 대기",
+    ].filter(Boolean);
+    return {
+      badgeText: "429",
+      bannerText: `429 요청 제한 · ${parts.join(" · ")}`,
+      badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+      bannerClass: "border-amber-500/30 bg-amber-500/10 text-amber-200",
+      staleContext,
+    };
+  }
+
+  if (acct.authStatus === "auth_expired") {
+    const msg =
+      acct.authMethod === "oauth_pkce"
+        ? "지원 종료 · 계정 삭제 필요"
+        : "인증 만료 · 다시 로그인 필요";
+    return {
+      badgeText: "만료",
+      bannerText: lastSuccess ? `${msg} · 마지막 ${lastSuccess}` : msg,
+      badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
+      bannerClass: "border-rose-500/30 bg-rose-500/10 text-rose-200",
+      staleContext,
+    };
+  }
+
+  if (acct.authStatus === "error") {
+    const parts = [
+      lastSuccess ? `마지막 ${lastSuccess}` : null,
+      retryTime ? `${retryTime} 재시도` : "연결 확인 후 재시도",
+    ].filter(Boolean);
+    return {
+      badgeText: "오류",
+      bannerText: `조회 오류 · ${parts.join(" · ")}`,
+      badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
+      bannerClass: "border-rose-500/30 bg-rose-500/10 text-rose-200",
+      staleContext,
+    };
+  }
+
+  const baseMsg = snap?.errorMessage || "이전 스냅샷 표시 중";
+  return {
+    badgeText: "지연",
+    bannerText: lastSuccess ? `${baseMsg} · 마지막 ${lastSuccess}` : baseMsg,
+    badgeClass: "border-sky-500/40 bg-sky-500/15 text-sky-300",
+    bannerClass: "border-sky-500/25 bg-sky-500/10 text-sky-200",
+    staleContext,
+  };
 }
 
 export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
@@ -224,6 +308,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             ) : (
               enabledAccounts.map((acct) => {
                 const snap = snapshots[acct.accountId];
+                const staleInfo = buildWidgetStaleInfo(acct, snap, nowMs);
                 const win5h = snap?.windows[0];
                 const win7d = snap?.windows[1];
                 const p1 = win5h
@@ -238,15 +323,17 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                       settings.quotaDisplayMode,
                     )
                   : null;
+                const win5hStalePast = Boolean(
+                  staleInfo && win5h && isResetPast(win5h.resetsAt, nowMs),
+                );
+                const win7dStalePast = Boolean(
+                  staleInfo && win7d && isResetPast(win7d.resetsAt, nowMs),
+                );
 
                 return (
                   <div
                     key={acct.accountId}
-                    title={
-                      snap?.isStale && snap.errorMessage
-                        ? snap.errorMessage
-                        : undefined
-                    }
+                    title={staleInfo?.bannerText}
                     className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] shrink-0"
                   >
                     <span
@@ -259,32 +346,56 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                     <span className="max-w-[68px] truncate font-medium text-slate-200">
                       {acct.alias}
                     </span>
+                    {staleInfo && (
+                      <span
+                        data-testid={`widget-stale-badge-${acct.accountId}`}
+                        className={`rounded border px-1 py-0.2 text-[9px] font-semibold ${staleInfo.badgeClass}`}
+                      >
+                        {staleInfo.badgeText}
+                      </span>
+                    )}
                     {p1 && win5h ? (
                       <>
                         <span
-                          className={`font-bold tabular-nums ${p1.threshold.textClass}`}
+                          className={`font-bold tabular-nums ${
+                            win5hStalePast ? "text-slate-400" : p1.threshold.textClass
+                          }`}
                         >
                           {win5h.shortLabel} {p1.formattedPercent}
                         </span>
                         {p2 && win7d && (
                           <span
-                            className={`tabular-nums ${p2.threshold.textClass}`}
+                            className={`tabular-nums ${
+                              win7dStalePast ? "text-slate-400" : p2.threshold.textClass
+                            }`}
                           >
                             · {win7d.shortLabel} {p2.formattedPercent}
                           </span>
                         )}
-                        <button
-                          type="button"
-                          onClick={handleToggleCompactReset}
-                          className="rounded px-1 text-[10px] tabular-nums text-slate-400 hover:bg-slate-800 hover:text-white"
-                        >
-                          {formatResetCompact(
-                            win5h.resetsAt,
-                            win5h.windowKind,
-                            settings.compactResetMode,
-                            nowMs,
-                          )}
-                        </button>
+                        {win5hStalePast && staleInfo ? (
+                          <span
+                            title={formatStalePastResetLabel(
+                              staleInfo.staleContext,
+                              nowMs,
+                            )}
+                            className="rounded px-1 text-[10px] text-amber-300/90"
+                          >
+                            리셋 지남
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleToggleCompactReset}
+                            className="rounded px-1 text-[10px] tabular-nums text-slate-400 hover:bg-slate-800 hover:text-white"
+                          >
+                            {formatResetCompact(
+                              win5h.resetsAt,
+                              win5h.windowKind,
+                              settings.compactResetMode,
+                              nowMs,
+                            )}
+                          </button>
+                        )}
                       </>
                     ) : (
                       <span className="text-slate-500">--%</span>
@@ -300,6 +411,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
               {enabledAccounts.map((acct) => {
                 const snap = snapshots[acct.accountId];
+                const staleInfo = buildWidgetStaleInfo(acct, snap, nowMs);
                 return (
                   <div
                     key={acct.accountId}
@@ -323,13 +435,14 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                       </span>
                     </div>
 
-                    {snap?.isStale &&
-                      snap.errorMessage &&
-                      acct.authStatus === "active" && (
-                        <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-200">
-                          {snap.errorMessage}
-                        </div>
-                      )}
+                    {staleInfo && (
+                      <div
+                        data-testid={`widget-stale-banner-${acct.accountId}`}
+                        className={`rounded-md border px-2 py-1 text-[10px] ${staleInfo.bannerClass}`}
+                      >
+                        {staleInfo.bannerText}
+                      </div>
+                    )}
 
                     {snap?.windows.slice(0, 3).map((win) => (
                       <QuotaBarWithPace
@@ -341,6 +454,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                         compactResetMode={settings.compactResetMode}
                         onToggleCompactResetMode={handleToggleCompactReset}
                         showPaceMarker={settings.showPaceMarker}
+                        staleContext={staleInfo?.staleContext}
                       />
                     ))}
                   </div>

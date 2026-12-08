@@ -1,4 +1,9 @@
-import { calculatePace, resolveDisplayPercentage } from "../core";
+import {
+  calculatePace,
+  isResetPast,
+  resolveDisplayPercentage,
+  type StaleContext,
+} from "../core";
 import type {
   CompactResetMode,
   QuotaDisplayMode,
@@ -16,6 +21,7 @@ interface QuotaBarWithPaceProps {
   timeZone?: string;
   /** User setting (UI_DATA_SPEC.md §4.3); `false` hides tick, verdict badge & elapsed %. */
   showPaceMarker?: boolean;
+  staleContext?: StaleContext;
 }
 
 export function QuotaBarWithPace({
@@ -27,14 +33,18 @@ export function QuotaBarWithPace({
   onToggleCompactResetMode,
   timeZone,
   showPaceMarker = true,
+  staleContext,
 }: QuotaBarWithPaceProps) {
   const pct = resolveDisplayPercentage(
     window.usedPercent,
     displayMode,
     compact ? 0 : 1,
   );
+  const isStalePastReset = Boolean(
+    staleContext?.isStale && isResetPast(window.resetsAt, nowMs),
+  );
   const pace = calculatePace(window, nowMs, displayMode);
-  const showPace = showPaceMarker && pace.showPaceMarker;
+  const showPace = !isStalePastReset && showPaceMarker && pace.showPaceMarker;
 
   const extraCreditBadge =
     window.windowKind === "monthly_extra" &&
@@ -50,8 +60,8 @@ export function QuotaBarWithPace({
           <span
             className={
               compact
-                ? "truncate text-xs font-medium text-slate-200"
-                : "truncate text-sm font-medium text-slate-100"
+                ? `truncate text-xs font-medium ${isStalePastReset ? "text-slate-400" : "text-slate-200"}`
+                : `truncate text-sm font-medium ${isStalePastReset ? "text-slate-400" : "text-slate-100"}`
             }
           >
             {compact ? window.shortLabel : window.label}
@@ -86,15 +96,27 @@ export function QuotaBarWithPace({
               compactMode={compactResetMode}
               onToggleCompactMode={onToggleCompactResetMode}
               timeZone={timeZone}
+              staleContext={staleContext}
             />
           )}
-          <span
-            className={`font-semibold tabular-nums ${
-              compact ? "text-xs" : "text-sm"
-            } ${pct.threshold.textClass}`}
-          >
-            {compact ? pct.formattedPercent : pct.formattedWithVerb}
-          </span>
+          {isStalePastReset ? (
+            <span
+              data-testid={`stale-last-value-${window.windowId}`}
+              className={`tabular-nums text-slate-400 ${compact ? "text-[11px]" : "text-xs"}`}
+            >
+              {compact
+                ? `마지막 ${pct.formattedPercent}`
+                : `마지막 값 ${pct.formattedWithVerb}`}
+            </span>
+          ) : (
+            <span
+              className={`font-semibold tabular-nums ${
+                compact ? "text-xs" : "text-sm"
+              } ${pct.threshold.textClass}`}
+            >
+              {compact ? pct.formattedPercent : pct.formattedWithVerb}
+            </span>
+          )}
         </div>
       </div>
 
@@ -105,7 +127,10 @@ export function QuotaBarWithPace({
         }`}
       >
         <div
-          className={`h-full rounded-full transition-all duration-300 ${pct.threshold.bgBarClass}`}
+          data-testid={`quota-bar-fill-${window.windowId}`}
+          className={`h-full rounded-full transition-all duration-300 ${
+            isStalePastReset ? "bg-slate-600/60" : pct.threshold.bgBarClass
+          }`}
           style={{ width: `${pct.barFillPercent}%` }}
         />
 
@@ -130,6 +155,7 @@ export function QuotaBarWithPace({
             windowKind={window.windowKind}
             nowMs={nowMs}
             timeZone={timeZone}
+            staleContext={staleContext}
           />
           {showPace && (
             <span className="text-[11px] tabular-nums text-slate-500">

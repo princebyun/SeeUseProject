@@ -26,7 +26,7 @@ Never batch multiple micro-tasks into a single commit. For **every single micro-
 4. **Checkpoint**:
    - Mark the task `[x]` in `TASKS.md`.
    - Update `HANDOFF.md` with completed summary, modified files, verification output, and the **exact first shell command** for the next micro-task.
-   - Commit immediately: `git add -A && git commit -m "feat(<scope>): complete <TaskID> - <short summary>"`.
+   - Commit immediately: `git add -A; git commit -m "feat(<scope>): <TaskID> 완료 - <한글 요약>"` (commit messages in Korean, see §5).
 
 ---
 
@@ -148,3 +148,4 @@ seeUseProject/
 - **File Paths in Docs/Commits**: Keep code cross-platform clean (`std::path::PathBuf` in Rust), and handle `%USERPROFILE%\.claude` / `%USERPROFILE%\.gemini` seamlessly on Windows.
 - **Release Packaging Rule (User Instruction, 2026-12-08)**: When building distributables (`releases/`), build and package **production Release artifacts only** (`UsagePulse_Windows_Setup_v<ver>_x64.exe`, `UsagePulse_Windows_Portable_v<ver>.exe`, `UsagePulse_Android_Release_v<ver>.apk`). **Never** build or package test/debug distributables (such as Android Debug APKs via `assembleDebug` or `UsagePulse_Android_Debug_v*.apk`) into `releases/`. (Running unit tests like `testDebugUnitTest` for verification is still required.)
 - **Release Cleanup Rule (User Instruction, 2026-12-08)**: `releases/` holds **only the current version** (exactly the 3 Release artifacts above for the version in `apps/windows/package.json` / Android `versionName`). After copying a new version's artifacts into `releases/` and confirming all 3 are present, delete every older-version file in `releases/` (`UsagePulse_*_v<old-ver>*`) without asking again, and report the removed files in `HANDOFF.md` and to the user. Never delete the current version's files or anything outside `releases/`.
+- **Commit Message Language Rule (User Instruction, 2026-12-08)**: Write every commit message **in Korean** (summary line and body). Keep the conventional prefix `<type>(<scope>):` and identifiers (task IDs, file/function names, versions) as-is, e.g. `feat(windows): T9.1 완료 - 로컬 토큰 스캔 동시 실행 방지 및 손상 캐시 자동 복구`. Required trailers such as `Co-Authored-By:` stay unchanged.

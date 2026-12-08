@@ -167,7 +167,7 @@ QuotaSummaryBucket {
   - **A weekly Gemini bucket exists** (`window` mentions week/7d, or `resetTime` is more than 24 h ahead) → `T9.3` full scope.
   - **No weekly bucket** → tell the user that Antigravity (Google AI Pro) exposes no weekly limit, and implement only the 5 h cycle part of `T9.3` (no new RPC in the app).
   - **Error** (`unimplemented`, `invalid_argument` about `project`, `401`, …) → record it, report to the user, and do not try other RPCs (no `LoadCodeAssist`, etc.).
-- **Commit**: `docs(spec): complete T9.2 - record Antigravity RetrieveUserQuotaSummary probe`.
+- **Commit**: `docs(spec): T9.2 완료 - Antigravity RetrieveUserQuotaSummary 조회 결과 기록` (commit messages are in Korean: Commit Message Language Rule, `AGENTS.md` §5).
 
 ```powershell
 # PowerShell: pass live agy.exe PIDs to the probe

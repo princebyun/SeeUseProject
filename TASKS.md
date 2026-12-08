@@ -71,3 +71,11 @@ Legend:
 - [x] **T7.4**: Windows integration: `antigravity_local` account (detect + connect in Account Manager, no vault credential), scheduler polling with a stale "Antigravity not running" state (not auth-expired), dashboard / floating widget / tray display + Rust & TS tests.
 - [x] **T7.5**: Windows: remove the browser Google OAuth login and the embedded Gemini CLI client ID/secret (token refresh, env overrides, IPC command, UI button), make Gemini CLI import read-only (re-read `oauth_creds.json` every poll, no vault copy, no refresh, legacy vault copy removed) + tests; no real Google OAuth client values left under `apps/` or `shared/`.
 - [x] **T7.6**: README update, version 0.2.0 (Windows + Android `versionCode` 2), full monorepo verification, rebuild `releases/` v0.2.0.
+
+---
+
+## Phase 8: Pace Marker Display Toggle (`showPaceMarker`)
+> Handoff brief for Claude Opus 5.5 (user approved Option 1 on 2026-12-08): [`docs/PHASE8_HANDOFF.md`](docs/PHASE8_HANDOFF.md).
+- [ ] **T8.1**: Document `showPaceMarker` (default `true`) in `shared/UI_DATA_SPEC.md` and implement the Windows Pace Marker On/Off toggle across Rust `AppSettings` (`#[serde(default = "default_true")]`), TypeScript bridge/state, Dashboard UI toggle, `AccountQuotaCard`, `FloatingWidgetView`, and `QuotaBarWithPace` (hides vertical tick, verdict badge, and `시간 경과 %` when `false`) + Rust & Vitest tests.
+- [ ] **T8.2**: Implement Android `showPaceMarker: Boolean = true` in `AndroidAppSettings`, add Switch in `MobileSettingsDialog`, wire through `MobileAccountCard` to `QuotaGaugeRow` (hides Canvas tick, verdict badge, and `경과 %` when `false`) + JUnit legacy-default & persistence tests.
+- [ ] **T8.3**: Bump version to `0.2.1` (`versionCode = 3`), run full monorepo tests, and build/package **Release-only** `releases/` artifacts (Windows Setup, Windows Portable, Android Release APK — no Debug APK per 2026-12-08 rule).

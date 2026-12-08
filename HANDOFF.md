@@ -1,20 +1,20 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Active Agent**: Gemini 4 Neon
-- **Current Task**: Phase 7 COMPLETE (`T7.1` ~ `T7.6` all `[x]`, v0.2.0 released & verified; no active task)
-- **Phase 7 Briefing**: completed per `docs/PHASE7_HANDOFF.md` and `docs/PHASE7_PLAN.md` (approved 2026-12-08 with defaults D1–D4).
+- **Active Agent**: Gemini 4 Neon → handing off to **Claude Opus 5.5**
+- **Current Task**: `T8.1` (READY) — **User approved Option 1 on `2026-12-08`** (add `showPaceMarker` On/Off setting toggle across Windows & Android; explicitly handed off to Claude Opus 5.5 without starting code).
+- **Phase 8 Briefing**: read `docs/PHASE8_HANDOFF.md` (self-contained task briefs, exact file pointers, backward-compat rules, Release-only packaging rule, and verification commands).
 - **Files Being Edited**: none
-- **Last Completed Task**: `T7.6` — Updated `README.md` (Android Claude-only, Windows Antigravity + read-only Gemini CLI setup, removed Google OAuth client-secret docs), bumped versions to `0.2.0` (`package.json`, `Cargo.toml`/`Cargo.lock`, `tauri.conf.json`, `build.gradle.kts` `versionCode = 2`), verified full monorepo (`pnpm typecheck`, `pnpm test` 11/11, `cargo test --offline` 25/25 + 1 ignored, `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin assembleRelease assembleDebug` 14/14, `git grep` secret check 0 matches), and built/packaged all 4 `releases/` v0.2.0 distributables.
+- **Last Completed Task**: Phase 7 complete (`T7.1` ~ `T7.6`, `8cddb35`) + Release-Only Packaging Rule (`3285017`) + `releases/` v0.2.0 rebuilt with 3 Release-only files (Windows Setup, Windows Portable, Android Release APK — Debug APKs removed per user instruction `2026-12-08`; user confirmed keeping both Windows Setup & Portable).
 - **T7.3 Antigravity Live Observations (2026-12-08, `lsVersion` 2.38.0)**:
   - **`httpPort` (plain HTTP)**: **Confirmed HTTP 200** for `GetUserStatus`; `antigravity.rs` prefers `http://127.0.0.1:<httpPort>` without TLS bypass and uses `httpsPort` only as fallback.
   - **`groupedModels`**: Maps model families (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) to UI thinking levels (`Low`/`Medium`/`High`/`Extra High`), NOT quota pools. Pool grouping therefore groups `clientModelConfigs` by identical `(resetTime, remainingFraction)` and emits only pools containing a `Gemini` model.
   - **Quota cycle**: At `2026-12-07T23:28:09Z`, active Gemini pool (`9.3%` used) had `resetTime = 2026-12-08T03:52:33Z` (`4h 24m` remaining) and unused Claude pool (`0%` used) had `resetTime = 2026-12-08T04:25:32Z` (`4h 57m` remaining), consistent with a ~5h rolling window starting on first use; because the schema does not declare a cycle length field, `antigravity.rs` keeps `WindowKind::Unknown` / `cycleDurationSeconds: None` (Pace marker omitted) conservatively.
-- **Earlier**: `T7.5` (`9bd1ad1`) Windows Google OAuth removal + read-only Gemini CLI; `T7.4` (`12bcdd9`) Windows Antigravity integration; `T7.3` (`d87c54c`) Antigravity provider; `T7.2` (`8314940`) Android Claude-only; `T7.1` (`f859c9a`) Phase 7 specs/architecture docs.
-- **Working Tree State**: clean after `T7.6` commit & push.
-- **Releases**: `releases/` v0.2.0 binaries built on 2026-12-08 (not tracked in git).
+- **Earlier**: `3285017` Release-only rule; `8cddb35` `T7.6` (v0.2.0); `9bd1ad1` `T7.5`; `12bcdd9` `T7.4`; `d87c54c` `T7.3`; `8314940` `T7.2`; `f859c9a` `T7.1`.
+- **Working Tree State**: clean after Phase 8 handoff docs commit & push.
+- **Releases**: `releases/` v0.2.0 Release-only binaries rebuilt on 2026-12-08 (not tracked in git).
 - **Remote (user instruction, 2026-12-07)**: version control lives at `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit, run `git push origin main`.
-- **Next Command**: `git status; git log -n 8 --oneline` — Phase 7 is complete; await next user goal or Phase 8 scope.
+- **Next Command**: `git status; git log -n 5 --oneline` — read `docs/PHASE8_HANDOFF.md`, then start `T8.1` pre-flight (`[ ]` → `[~]` in `TASKS.md`).
 
 ## Phase 6 Field Report (2026-12-07) — Verified Root Causes
 User report: Windows v0.1.0 Google account connect failed with `network/OAuth error: error sending request for url (https://oauth2.googleapis.com/token)`.

@@ -2,14 +2,32 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5 → handing off to the next relay agent (all Phase 0 ~ Phase 11 tasks complete; read-only duplication/abstraction audit recorded on 2026-12-09).
-- **Current Task**: **IDLE (`v0.2.4` released)** — A refactor audit is recorded in [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md). The user **deferred implementation**: no Phase 12 tasks are registered in `TASKS.md` and no source code was changed. Ask the user before opening Phase 12.
+- **Current Task**: **IDLE (`v0.2.4` released)** — Two user-reported field issues (F1 Antigravity, F2 Claude CLI 429) and a refactor audit are recorded in [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md). The user **deferred implementation**: no Phase 12 tasks are registered in `TASKS.md` and no source code was changed. Ask the user before opening Phase 12; fix F1/F2 first.
 - **Files Being Edited**: none
 - **Working Tree State**: clean, synced with `origin/main` after the audit-docs commit.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (open decisions D1–D6 in §8).
+- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (open decisions D1–D9 in §8).
 
-## Duplication & Abstraction Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
+## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
+
+### User-reported field issues (brief §0A) — fix first
+- **F1 — Antigravity stale notice while Antigravity runs** (root cause verified):
+  - Antigravity's self-updater (agy `1.5.26`, 12-09 07:57) renamed the **running** binary to `agy.exe.old.<hash>`.
+  - `is_pid_running_agy` (`antigravity.rs:301-306`) accepts only the exact name `agy.exe`, so the live hub is rejected and every poll reports `SourceNotRunning` without even connecting.
+  - Fix: also accept `agy.exe.old.*` inside `~/.gemini/bin`, and keep the most specific error.
+  - Workaround: restart Antigravity.
+- **F2 — Claude CLI stuck on 429 since 12-08 14:00**:
+  - Polling the internal `/api/oauth/usage` every 15 s triggers long server `Retry-After` (≈ 51 min). This cause is inferred.
+  - Manual refresh bypasses backoff (verified).
+  - The app keeps using the access token it copied into the vault at import (verified). Claude Code rotates that token every 8 h (the file was rewritten 12-09 07:56), so the account cannot recover by itself.
+  - Fix:
+    - Read `.credentials.json` on every poll; never refresh the token.
+    - Poll Claude quota at most every 180 s.
+    - Make manual refresh honor `Retry-After`.
+    - Show the last success and next retry time in the banner and the widget.
+
+### Duplication & abstraction audit
 - **Scope**: read-only review of all ~14k lines of Rust / TS / Kotlin source plus a clone detector. Line numbers refer to commit `56a8d1a`. The TS core ↔ Kotlin core parity duplication is intentional and excluded.
 - **Estimated payoff**: about 1,800 lines removable (about 400 of them in tests).
 - **Verified bugs caused by duplication** (details and fix direction in brief §2):
@@ -30,7 +48,7 @@
   - Rust provider helpers: HTTP status policy, snapshot/window factories, scheduler `PollOutcome`.
   - Windows `<Modal>` / `PROVIDER_META` / `PeriodCostCard`.
   - Android `QuotaSyncCoordinator` and a shared widget row model.
-- **Proposed order**: `T12.1`–`T12.15` are listed in brief §9. They are not yet in `TASKS.md`.
+- **Proposed order**: `T12.1`–`T12.17` are listed in brief §9 (`T12.1` = F1, `T12.2` = F2). They are not yet in `TASKS.md`.
 
 ## Recent Completed Work (2026-12-08, Gemini 4 Neon)
 

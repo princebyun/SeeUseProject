@@ -1,7 +1,7 @@
-# Refactor Audit Handoff Brief: Duplication & Abstraction (post-`v0.2.4`)
+# Handoff Brief: Field Issues F1–F2 & Duplication/Abstraction Audit (post-`v0.2.4`)
 
 > **For**: the next relay agent (Gemini 4 Carbon / Gemini 4 Neon / Claude Opus 5.5).
-> **Written**: 2026-12-09 by Claude Opus 5.5 (audit run on 2026-12-08). **Status**: **AUDIT ONLY — no code changed, no tasks registered.** The user deferred implementation and asked for this record.
+> **Written**: 2026-12-09 by Claude Opus 5.5 (audit run on 2026-12-08; field issues diagnosed on 2026-12-09 08:00–08:15 KST). **Status**: **DIAGNOSIS ONLY — no code changed, no tasks registered.** The user deferred implementation and asked for this record. Fix the field issues in §0A first.
 > **Baseline**: all line numbers refer to commit `56a8d1a` (`v0.2.4`). Re-check them with `git diff 56a8d1a -- <file>` before editing; they drift once code changes.
 > **Related**: [`HANDOFF.md`](../HANDOFF.md) · [`TASKS.md`](../TASKS.md) · [`shared/UI_DATA_SPEC.md`](../shared/UI_DATA_SPEC.md) · [`shared/PROVIDER_SPECS.md`](../shared/PROVIDER_SPECS.md) · [`shared/pricing.json`](../shared/pricing.json)
 
@@ -20,6 +20,78 @@
 
 ### Out of scope (intentional duplication)
 - TS core (`W/core/`) ↔ Kotlin core (`A/core/`) ↔ Rust `R/models.rs` implement the same rules **on purpose** (UI_DATA_SPEC parity, guarded by the §6 test vectors). Only a **second copy inside one platform** is reported as a problem.
+
+---
+
+## 0A. User-Reported Field Issues (2026-12-09) — Fix These First
+Diagnosed on the user's workstation with the running portable `v0.2.4` build, using read-only checks only. No RPC was sent, and no token or `csrfToken` value was read or printed.
+
+### F1. Antigravity keeps showing `Antigravity를 실행하면 갱신됩니다` while Antigravity is running — ROOT CAUSE VERIFIED
+- **Symptom**:
+  - The card and the floating widget keep the sky-blue stale notice.
+  - The `Gemini 5h` reset is frozen at 12:57. That is the last success (07:57:32) + 5 h: an unused 5 h bucket reports `reset = now + 5h`, so a frozen value means no fresh data.
+- **Evidence** (08:00–08:15 KST):
+  - `%APPDATA%\com.usagepulse.desktop\snapshots.json`: the gemini snapshot has `fetchedAt` 07:57:32, `isStale=true` and the hint message; `lastSuccessAt` is 07:57:32. `accounts.json` and `snapshots.json` are rewritten every ~20 s, so every poll fails.
+  - The newest hub file `~/.gemini/antigravity/daemon/hub_8091.json` (07:56:21) has pid 28164, `httpPort` 8091 and `httpsPort` 8098. The `agy` process 28164 is running and **listening on 127.0.0.1:8091 / 8098**.
+  - 25 s of TCP sampling at 0.3 s intervals: UsagePulse opened **no** loopback connection. It fails before any RPC, in hub discovery.
+  - Replicating `is_pid_running_agy` (`OpenProcess` → `GetExitCodeProcess` → `QueryFullProcessImageNameW`) for pid 28164 returns the image path `%USERPROFILE%\.gemini\bin\agy.exe.old.f382c105`.
+  - `~/.gemini/bin/`: a new `agy.exe` was written at 07:57:31, and `agy.version.json` reads `version 1.5.26`, `installedAt` 07:57:34. The previous binary was renamed to `agy.exe.old.f382c105`.
+- **Root cause**:
+  - `is_pid_running_agy` accepts a process only if its image file name equals `agy.exe` (`R/providers/antigravity.rs:301-306`).
+  - Antigravity's self-updater renames the **running** binary to `agy.exe.old.<hash>`. Until agy restarts, the live hub is rejected, `discover_live_hubs_in_dir` returns empty, and every poll ends with `SourceNotRunning` (`:862-867`).
+- **Fix**:
+  1. Extract a pure `is_agy_image_path(image: &Path, home_dir: &Path) -> bool`:
+     - Accept the file name `agy.exe` or `agy.exe.old.<suffix>` (case-insensitive).
+     - Also require the parent directory to be `~/.gemini/bin`. This keeps the PID-reuse protection: hub files are never deleted (170+ stale files since 11-02), and their PIDs get reused. For example, `hub_13529.json`'s pid 34592 is now an `Antigravity IDE.exe` process.
+  2. Unit tests: accept `agy.exe`, `AGY.EXE` and `agy.exe.old.f382c105` in `~/.gemini/bin`. Reject other directories, `Antigravity IDE.exe` and `agy.exe.bak`.
+  3. Keep the most specific error. In `fetch_antigravity_quota_from_home` (`:874-921`), the HTTPS fallback's error overwrites the HTTP error, because `last_err` wins and TLS failures count as connect errors, so they become the not-running hint.
+  4. Update `shared/PROVIDER_SPECS.md` §2.1 Source A (process-liveness rule).
+- **Workaround until fixed**: restart Antigravity. The new `agy.exe` process passes the check again.
+
+### F2. Claude CLI stuck on `429 요청 제한 보호 중` since 12-08 14:00 — FACTS VERIFIED, 429 CAUSE PARTLY INFERRED
+- **Symptom**:
+  - The amber 429 banner never clears.
+  - On 12-09 the card still shows `5h 50%` with the reset `12/08(화) 오후 6:29 (곧 리셋)`.
+  - The floating widget shows the same old values with **no warning**.
+- **Evidence** (12-09 08:07 KST):
+  - `accounts.json` for Claude CLI:
+    - `authStatus=rate_limited`
+    - `lastSuccessAt` **12-08 14:00:37**
+    - `backoffUntil` **12-09 08:58:18**, written at 08:07. That means the server sent `Retry-After` ≈ 51 min; the exponential cap is 30 min, so the value came from the header.
+  - `settings.json`: `pollingIntervalSeconds=15` (customized). Since T10.2 the Windows floor is 15 s and the default 30 s; before that the default was 180 s.
+  - **Token copy**:
+    - The account was created on 12-08 at 11:02. At import, the app copied `accessToken` from `~/.claude/.credentials.json` into the vault (`R/auth.rs:164-173`), and it only ever uses that copy (`R/providers/claude.rs:283-291`).
+    - Claude Code rotates the token: the file was rewritten on 12-09 at 07:56:21 with `expiresAt` 15:56:21 (an 8 h lifetime).
+    - So the vault copy expired by about 12-08 19:00 at the latest.
+- **Causes**:
+  1. *(inferred)* Polling Claude's internal `/api/oauth/usage` every 15–30 s (120–240 requests/h) triggers server rate limiting, which answers with a long `Retry-After`. The server's limits are unknown. It is also possible that the endpoint answers 429 to an expired token.
+  2. *(verified)* The token copy is stale. Even after the 429 window ends, the account cannot recover: the next non-429 answer will be 401, then `auth_expired`, and polling pauses.
+  3. *(verified)* Manual refresh bypasses backoff entirely (`R/providers/scheduler.rs:77-90`; the cooldown is only 5 s). Every `전체 새로고침` or card refresh click during backoff sends another request.
+  4. *(verified)* UX problems:
+     - The banner (`W/components/AccountQuotaCard.tsx:125-132`) shows neither the last success time nor the next retry time.
+     - The widget shows notices only when `authStatus === "active"` (`W/components/FloatingWidgetView.tsx:326-328`), which hides rate-limited and auth-expired staleness.
+     - Windows whose `resetsAt` has already passed read `곧 리셋`.
+  5. *(verified, = B5)* During backoff, every 5 s tick returns the cached snapshot, which redraws the tray and emits the full state.
+- **Fix**:
+  1. **Claude `cli_oauth`: read `~/.claude/.credentials.json` on every poll**, read-only, like the Gemini CLI path.
+     - Stop storing the token in the vault. For existing accounts, delete the vault entry or use it only as a fallback when the file is missing.
+     - **Never use the refresh token**: refreshing rotates Claude Code's refresh token and logs the CLI out.
+     - If the file token has expired, show the stale notice `Claude Code를 실행하면 갱신됩니다`, keep status `active` and apply no backoff, mirroring the Gemini CLI row in PROVIDER_SPECS §3.
+  2. **Remote polling floor (D7)**: poll Claude quota at most every 180 s (recommended), independent of the 15 s global setting. Local sources (Antigravity, token scan) keep the fast interval. Update PROVIDER_SPECS §3, AGENTS §4 and the dashboard `갱신` tooltip.
+  3. **Manual refresh honors an active server `Retry-After`** while `rate_limited`: disable the button or show "HH:MM 이후 재시도". Keep the bypass only for auth-related states.
+  4. **Staleness UI**:
+     - Banner text example: `429 요청 제한 — 마지막 성공 12/08 14:00 · 08:58 이후 재시도`.
+     - The widget shows a compact stale/limited badge for **every** non-fresh account.
+     - For stale snapshots, windows whose `resetsAt < now` show `리셋 지남 · 갱신 대기` instead of `곧 리셋` (D9; this is a UI_DATA_SPEC change for both platforms).
+  5. Fix B5 (`PollOutcome`) in the same area, or right after.
+- **Tests**:
+  - Manual refresh respects `Retry-After`.
+  - `cli_oauth` uses the current file token (temp home with a fixture; no real tokens).
+  - An expired file token gives the stale hint without backoff.
+  - The remote polling floor.
+- **Workaround now**:
+  1. Set `갱신` to `3분`, and do not click refresh while the banner shows.
+  2. After `backoffUntil`, re-add the Claude CLI account in `계정 관리` to load the current token. That token is valid for 8 h, so the account breaks again until fix 1 ships.
 
 ---
 
@@ -154,26 +226,37 @@
 | D4 | X1: adopt tauri-specta (or ts-rs)? | Yes, as its own task after the smaller fixes; spike first (bigint / null handling) |
 | D5 | B1: remove the polling field from the pricing modal? | Yes; the dashboard `갱신` selector becomes the only control |
 | D6 | Version bump + Release-only packaging after the phase? | Follow the usual final `T*.n` release task |
+| D7 | F2: minimum polling interval for remote Claude quota endpoints, independent of the global `갱신` value? | 180 s (or a separate "원격 조회 간격" setting); local sources keep 15–30 s |
+| D8 | F2: stop storing the Claude CLI token in the vault and read `.credentials.json` on every poll (never refresh)? | Yes |
+| D9 | F2: show stale windows whose reset time has passed as `리셋 지남 · 갱신 대기` (UI_DATA_SPEC change, both platforms)? | Yes |
 
 ---
 
 ## 9. Proposed Phase 12 Breakdown (NOT registered in `TASKS.md` yet)
-Order: bug fixes first (small, high value), then single sources of truth, then larger refactors. One commit per task; Windows tasks verify with `pnpm typecheck; pnpm test; cargo test --offline --manifest-path src-tauri/Cargo.toml`, Android tasks with `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin`.
+Order:
+1. Field issues F1/F2.
+2. The other bug fixes (small, high value).
+3. Single sources of truth.
+4. Larger refactors.
+
+One commit per task. Verify Windows tasks with `pnpm typecheck; pnpm test; cargo test --offline --manifest-path src-tauri/Cargo.toml`, and Android tasks with `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin`.
 
 | Task | Scope | Covers |
 | :--- | :--- | :--- |
-| T12.1 | Windows TS: `<Modal>` mounting content only while open; remove polling from pricing modal; add modal tests | B1, B2, W1 |
-| T12.2 | Windows Rust: presets from `pricing.json` (+ D2/D3); fix Antigravity price | B3, B4, X3, P4 |
-| T12.3 | Windows Rust: `PollOutcome`, `R/events.rs` + `broadcast_state`, tray refresh in `update_account_metadata` | B5, B9, X4, P2 |
-| T12.4 | Windows Rust: `R/quota_display.rs` (threshold, display percent, rounding) + spec §6 vectors | B6, X5, C5 |
-| T12.5 | Windows TS: reset null text via core, cooldown constant, scheduler comment | B7, B8 |
-| T12.6 | Android: `PaceCalculator` uses `parseIsoInstant` + `+00:00` parity vector; D1 widget format | B10, B11, A10 |
-| T12.7 | Android: thresholds/colours via core, `StatusBarIconRenderer` uses `resolveDisplay` | A2, A3, A5 |
-| T12.8 | Windows: settings limits single source (TS + Rust), KRW from catalog, version single source | X2 |
-| T12.9 | Windows Rust providers: `send_checked`, snapshot/window factories, CLI credential module, Proto3 helper, hint constructors | P1, P3, P5, P6, X6 |
-| T12.10 | Windows Rust core: token parsing helpers, `PeriodUsage`, `Pricer`/`RateCard`, `modify_settings`, storage `mutate`, `CommandError`, `get_or_scan` | C1-C3, C6-C10 |
-| T12.11 | Windows: tauri-specta (D4) | X1 |
-| T12.12 | Windows TS UI: `PROVIDER_META`, `PeriodCostCard`, `invokeOr`, hook helpers, toggles, formatters, small components | W2-W10 |
-| T12.13 | Android: `QuotaSyncCoordinator`, notification helpers, widget row model, settings `normalized()`, store helpers, `ClaudeWeb`, dashboard components, strings | A1, A4, A6-A9, A11, A12 |
-| T12.14 | Test fixtures on all three stacks | P9, C11, W11, A13 |
-| T12.15 | Version bump + Release-only packaging + Release Cleanup | D6 |
+| T12.1 | Windows Rust: Antigravity liveness check accepts the updater-renamed `agy.exe.old.*` in `~/.gemini/bin`; keep the most specific fetch error; PROVIDER_SPECS §2.1 | F1 |
+| T12.2 | Windows: Claude `cli_oauth` reads `.credentials.json` per poll (no vault copy, never refresh, D8); remote polling floor (D7); manual refresh honors `Retry-After`; banner/widget staleness UI (D9) | F2 |
+| T12.3 | Windows TS: `<Modal>` mounting content only while open; remove polling from pricing modal; add modal tests | B1, B2, W1 |
+| T12.4 | Windows Rust: presets from `pricing.json` (+ D2/D3); fix Antigravity price | B3, B4, X3, P4 |
+| T12.5 | Windows Rust: `PollOutcome`, `R/events.rs` + `broadcast_state`, tray refresh in `update_account_metadata` (merge into T12.2 if convenient) | B5, B9, X4, P2 |
+| T12.6 | Windows Rust: `R/quota_display.rs` (threshold, display percent, rounding) + spec §6 vectors | B6, X5, C5 |
+| T12.7 | Windows TS: reset null text via core, cooldown constant, scheduler comment | B7, B8 |
+| T12.8 | Android: `PaceCalculator` uses `parseIsoInstant` + `+00:00` parity vector; D1 widget format | B10, B11, A10 |
+| T12.9 | Android: thresholds/colours via core, `StatusBarIconRenderer` uses `resolveDisplay` | A2, A3, A5 |
+| T12.10 | Windows: settings limits single source (TS + Rust), KRW from catalog, version single source | X2 |
+| T12.11 | Windows Rust providers: `send_checked`, snapshot/window factories, CLI credential module, Proto3 helper, hint constructors | P1, P3, P5, P6, X6 |
+| T12.12 | Windows Rust core: token parsing helpers, `PeriodUsage`, `Pricer`/`RateCard`, `modify_settings`, storage `mutate`, `CommandError`, `get_or_scan` | C1-C3, C6-C10 |
+| T12.13 | Windows: tauri-specta (D4) | X1 |
+| T12.14 | Windows TS UI: `PROVIDER_META`, `PeriodCostCard`, `invokeOr`, hook helpers, toggles, formatters, small components | W2-W10 |
+| T12.15 | Android: `QuotaSyncCoordinator`, notification helpers, widget row model, settings `normalized()`, store helpers, `ClaudeWeb`, dashboard components, strings | A1, A4, A6-A9, A11, A12 |
+| T12.16 | Test fixtures on all three stacks | P9, C11, W11, A13 |
+| T12.17 | Version bump + Release-only packaging + Release Cleanup | D6 |

@@ -27,7 +27,7 @@ AI 구독 사용량(쿼터)을 실시간으로 보여주는 **Windows 데스크�
   1. **Antigravity 로컬 조회 (권장)**: PC에 Antigravity가 설치·실행 중이면 **계정 관리 → Antigravity 사용량 연결** 클릭. `127.0.0.1` 로컬 에이전트에서 읽기 전용 `GetUserStatus` · `RetrieveUserQuotaSummary` 2종만 호출해 Gemini `5h` · 주간 한도(및 Pace Marker)를 표시합니다(Antigravity 안의 Claude 모델은 제외, `ClaimBankedQuotaReset` 등 상태 변경 RPC는 호출하지 않음).
   2. **Gemini CLI 읽기 전용 연결**: `~/.gemini/oauth_creds.json`이 감지되면 **계정 관리 → Gemini CLI 읽기 전용 연결** 클릭. 조회할 때마다 파일을 직접 읽으며, 토큰을 복사하거나 앱에서 갱신하지 않습니다.
   > Antigravity나 Gemini CLI가 꺼져 있거나 토큰이 만료되면 마지막으로 확인한 값과 안내 문구(`Antigravity를 실행하면 갱신됩니다` / `Gemini CLI를 실행하면 갱신됩니다`)를 유지하고, 도구를 다시 실행하면 자동으로 갱신됩니다.
-- Claude Code · Gemini CLI 로컬 로그 분석: 오늘/최근 7일 토큰 사용량 (모델별 input · output · cache · thinking, 동시 스캔 직렬화 및 손상 캐시 자동 복구 지원)
+- Claude Code · Gemini CLI 로컬 로그 분석(현재 장비 전용): 오늘 / 이번 주(월~일) / 월별(달력 기준 1일~말일) 토큰 사용량 (모델별 input · output · cache · thinking, 대시보드에서 이전 월 조회 전환 가능, 플로팅 위젯은 당월 고정, 동시 스캔 직렬화 및 손상 캐시 자동 복구 지원)
 - API로 썼다면 얼마였을지 환산한 비용 (`$ USD` / `₩ KRW`, 일·주·월)과 구독 대비 ROI 배수 (단가·환율 직접 수정 가능)
 - 항상 위에 떠 있는 반투명 플로팅 위젯 (간단 바 ↔ 카드, 마우스 8방향 크기 조절 및 크기 저장, 투명도 조절, `위치 잠금` 및 `Ctrl+Shift+U` 클릭 투과·이동·크기 잠금)
 - 대시보드 상단 자동 갱신 주기 선택 (기본 `30초`, `15초`/`30초`/`60초`/`3분` 전환, 로컬 토큰 스캔 주기 연동, 429 제한 시 자동 백오프)

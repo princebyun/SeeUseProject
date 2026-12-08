@@ -100,4 +100,4 @@ Legend:
 
 ## Phase 11: Calendar-Month Token Analytics, Month Selector & Current-Month Widget (Windows) + v0.2.4
 - [x] **T11.1**: Switch Windows local token analytics from rolling 30d/7d to calendar periods (Today, Calendar Week Mon–Sun, Calendar Month `YYYY-MM`), expand index retention to 400 days with v2 cache auto-backfill, add Dashboard month selector (defaults to current month, switchable to past months), and pin Floating Widget monthly cost/ROI to current calendar month (`currentMonth`) + Rust & Vitest tests.
-- [ ] **T11.2**: Bump to `0.2.4` (Android `versionCode = 6`), update `README.md`, full monorepo verification, Release-only `releases/` packaging (Windows Setup, Windows Portable, Android Release APK), then delete `v0.2.3` files per the Release Cleanup Rule and report them.
+- [x] **T11.2**: Bump to `0.2.4` (Android `versionCode = 6`), update `README.md`, full monorepo verification, Release-only `releases/` packaging (Windows Setup, Windows Portable, Android Release APK), then delete `v0.2.3` files per the Release Cleanup Rule and report them.

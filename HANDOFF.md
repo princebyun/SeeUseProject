@@ -1,13 +1,36 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Active Agent**: Gemini 4 Neon → handing off to the next relay agent (all Phase 0 ~ Phase 11 tasks complete as of 2026-12-08).
-- **Current Task**: **IDLE / ALL PLANNED PHASES COMPLETE (`v0.2.4` released)** — Awaiting next user milestone / Phase 12 direction.
+- **Active Agent**: Claude Opus 5.5 → handing off to the next relay agent (all Phase 0 ~ Phase 11 tasks complete; read-only duplication/abstraction audit recorded on 2026-12-09).
+- **Current Task**: **IDLE (`v0.2.4` released)** — A refactor audit is recorded in [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md). The user **deferred implementation**: no Phase 12 tasks are registered in `TASKS.md` and no source code was changed. Ask the user before opening Phase 12.
 - **Files Being Edited**: none
-- **Working Tree State**: clean, synced with `origin/main`.
+- **Working Tree State**: clean, synced with `origin/main` after the audit-docs commit.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate` (verify clean tree and await next user instruction).
+- **Next Command**: `git status -sb; git log -n 8 --oneline --decorate`, then read [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md) and ask the user which items to schedule (open decisions D1–D6 in §8).
+
+## Duplication & Abstraction Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
+- **Scope**: read-only review of all ~14k lines of Rust / TS / Kotlin source plus a clone detector. Line numbers refer to commit `56a8d1a`. The TS core ↔ Kotlin core parity duplication is intentional and excluded.
+- **Estimated payoff**: about 1,800 lines removable (about 400 of them in tests).
+- **Verified bugs caused by duplication** (details and fix direction in brief §2):
+  - **B1**: Saving `PricingSettingsModal` forces polling to ≥ 60 s and can overwrite saved model price overrides, because the form state is frozen at first mount.
+  - **B2**: The account card's edit button does not open that account's edit row (same seed-once pattern).
+  - **B3**: Antigravity accounts are created at `$20.0` (`lib.rs:199`), while Gemini CLI and `pricing.json` use `$19.99`.
+  - **B4**: The Claude web-login placeholder plan `Claude Pro / Max` is never replaced by the discovered plan.
+  - **B5**: While any account is in backoff, the tray is redrawn and the full state is emitted every 5 s (`scheduler.rs` returns the cached snapshot as if fetched).
+  - **B6**: The tray tooltip (`{:.0}`, round-half-even) and the icon number (`round()`) disagree at x.5 %.
+  - **B7**: A missing reset shows `리셋 미정` on Windows but `리셋 시각 미정` in core and on Android.
+  - **B8**: The refresh tooltip says `15초 쿨다운`, but the actual cooldown is 5 s.
+  - **B9**: `update_account_metadata` never refreshes the tray.
+  - **B10**: The Android 4x2 widget uses the full reset label instead of the spec §3.3 compact format. **Needs a user decision.**
+  - **B11**: Android `PaceCalculator` uses `Instant.parse` only, so the Pace Marker likely disappears for `+00:00` timestamps on API ≤ 33. **Confirm on an emulator.**
+- **Biggest abstractions**:
+  - Generate TS types from the Rust IPC types (tauri-specta); the hand-mirrored copies have already drifted.
+  - Give settings limits, plan presets, event names and the 70/85 thresholds one source of truth each.
+  - Rust provider helpers: HTTP status policy, snapshot/window factories, scheduler `PollOutcome`.
+  - Windows `<Modal>` / `PROVIDER_META` / `PeriodCostCard`.
+  - Android `QuotaSyncCoordinator` and a shared widget row model.
+- **Proposed order**: `T12.1`–`T12.15` are listed in brief §9. They are not yet in `TASKS.md`.
 
 ## Recent Completed Work (2026-12-08, Gemini 4 Neon)
 

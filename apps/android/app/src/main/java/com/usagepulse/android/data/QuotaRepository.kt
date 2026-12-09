@@ -9,6 +9,7 @@ import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.ResetTimeFormatter
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -174,14 +175,19 @@ class QuotaRepository(
     companion object {
         private const val MANUAL_COOLDOWN_MS = 15_000L
         private const val MIN_BACKOFF_SECONDS = 60L
+        private const val MAX_BACKOFF_SECONDS = 1800L
 
+        /**
+         * PROVIDER_SPECS.md §3 (T14.4, Windows parity):
+         * `max(retryAfter ?: 0, min(1800, 60 * 2^attempt)) + jitter(0..15)`.
+         * The delay escalates on every consecutive failure even when `Retry-After` is present, so a
+         * short or zero `Retry-After` never pins retries to ~60s; a longer one is honored as-is.
+         */
         fun computeBackoffSeconds(attempt: Int, retryAfterSeconds: Long?): Long {
-            if (retryAfterSeconds != null) {
-                return retryAfterSeconds.coerceAtLeast(MIN_BACKOFF_SECONDS) + Random.nextLong(0L, 11L)
-            }
             val shift = attempt.coerceIn(0, 5)
-            val base = min(1800L, MIN_BACKOFF_SECONDS * (1L shl shift))
-            return base + Random.nextLong(0L, 16L)
+            val escalated = min(MAX_BACKOFF_SECONDS, MIN_BACKOFF_SECONDS * (1L shl shift))
+            val delay = max(retryAfterSeconds ?: 0L, escalated)
+            return delay + Random.nextLong(0L, 16L)
         }
 
         @Volatile

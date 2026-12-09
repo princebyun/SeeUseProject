@@ -33,9 +33,24 @@ class QuotaParsingAndBackoffTest {
     @Test
     fun backoffRespectsRetryAfterAnd30MinuteCeiling() {
         val dRetry = QuotaRepository.computeBackoffSeconds(0, 150L)
-        assertTrue(dRetry in 150L..160L)
+        assertTrue(dRetry in 150L..165L)
 
         val dMax = QuotaRepository.computeBackoffSeconds(9, null)
         assertTrue(dMax in 1800L..1815L)
+    }
+
+    @Test
+    fun zeroOrShortRetryAfterStillEscalatesBackoff() {
+        // `delay` within `lo..lo + 15s jitter` (PROVIDER_SPECS.md §3, T14.4).
+        fun within(delay: Long, lo: Long) = delay in lo..(lo + 15L)
+
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(0, 0L), 60L))
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(1, 0L), 120L))
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(2, 5L), 240L))
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(3, null), 480L))
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(5, 0L), 1800L))
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(10, 0L), 1800L))
+        // A long server `Retry-After` is still honored beyond the 30-minute cap.
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(0, 3600L), 3600L))
     }
 }

@@ -2,19 +2,23 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **T14.5 (READY)** — release `v0.2.7` (Android `versionCode = 9`) (Phase 14, see `TASKS.md`)
-- **Last Completed**: **T14.4** — Android `QuotaRepository.computeBackoffSeconds` now matches PROVIDER_SPECS §3: `max(retryAfter ?: 0, min(1800, 60·2^attempt)) + jitter(0..15)`, so a zero/short `Retry-After` escalates 60→120→240…→1800s instead of pinning ~60s (Android only uses the `claude.ai` web session, so base stays 60s). Added `zeroOrShortRetryAfterStillEscalatesBackoff`. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (19 tests, 0 failures).
-- **Earlier (T14.3)**: Windows UI for the T14.2 limits: `describeIntervalFloors` selector hint (`Claude Code 최소 5분`), `formatIntervalFloorReason` tooltip (`선택한 30초 대신 5분마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)`), `formatManualRefreshHint` from `pollStatus.manualRefreshCooldownSeconds` (`1분 쿨다운` for Claude Code), `CLAUDE_CODE_RATE_LIMIT_TIP` under the `429` banner of `cli_oauth` cards (recommends `Claude 내장 WebView 로그인(claude.ai)`); TS `MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS` replaced by `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS = 300`; `shared/UI_DATA_SPEC.md` §7.2 items 3/5 updated, 6/7 added. Verified `pnpm typecheck`, `pnpm test` 39/39.
-- **Earlier (T14.2)**: Claude Code (`cli_oauth`) 429 protection in the Rust scheduler: `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS = 300` replaces the 30s remote-Claude floor; `compute_backoff_delay_seconds(attempt, retryAfter, base)` = `max(retryAfter, min(1800, max(60, base)·2^attempt)) + jitter(0..15)` with `backoff_base_seconds` 300 for `cli_oauth` else 60 (so `retry-after: 0` escalates 300→600→1200→1800s); `CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS = 60` via `manual_refresh_cooldown_seconds`; failure handling moved into `QuotaScheduler::account_after_failure`; `AccountPollStatus.manualRefreshCooldownSeconds` (IPC regenerated); honest `User-Agent: UsagePulse/<version>` on both `/api/oauth/usage` requests in `claude.rs`. Updated `shared/PROVIDER_SPECS.md` (§1 Strategy B rate-limit note, §3 table) and `AGENTS.md` §4. Verified `pnpm typecheck`, `pnpm test` 36/36, `cargo test --offline` 60 passed / 2 ignored.
-- **Working Tree State**: clean after the `T14.4` commit & push.
-- **Releases**: `releases/` holds the 3 `v0.2.6` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
+- **Current Task**: **IDLE (`v0.2.7` released — Phase 14 `T14.1`–`T14.5` complete)**
+- **Last Completed**: **T14.5** — Released `v0.2.7` (Android `versionCode = 9`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`, updated `README.md` (Claude Code 5-min floor / 1-min manual cooldown / escalating 429 backoff, `claude.ai` login recommendation), verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored, `pnpm tauri build --bundles nsis` (exe/setup `ProductVersion 0.2.7`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 9` / `0.2.7`), packaged the 3 Release-only `v0.2.7` artifacts (SHA-256 verified against the build outputs), and deleted all 3 `v0.2.6` files (`UsagePulse_Android_Release_v0.2.6.apk`, `UsagePulse_Windows_Portable_v0.2.6.exe`, `UsagePulse_Windows_Setup_v0.2.6_x64.exe`).
+- **Working Tree State**: clean after the `T14.5` commit & push.
+- **Releases**: `releases/` holds the 3 `v0.2.7` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline`, then start `T14.5`: bump `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts` to `0.2.7` / `versionCode = 9`.
+- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for the next user request.
 
 ## Phase 14 Work (2026-12-09, Claude Opus 5.5) — Polling Cleanup & Claude Code 429 Protection
 - **User request**: remove the `15초` option; `429` keeps recurring on the Claude Code connection.
 - **Root cause (field state + community reports, unofficial)**: the user's Claude account is `cli_oauth`, which polls `GET https://api.anthropic.com/api/oauth/usage`. That endpoint is aggressively rate-limited (limits can last hours, and Claude Code itself also calls it), and its `429` carries `retry-after: 0` or no header. `compute_backoff_delay_seconds` returned `max(retryAfter, 60) + jitter` without escalating whenever the header was present, so the app retried about once a minute and never left the limit.
-- **Plan**: `T14.2` 5-min `cli_oauth` floor + escalating backoff `max(Retry-After, base·2^attempt)` capped at 30 min + 60s `cli_oauth` manual cooldown + honest `User-Agent: UsagePulse/<version>` (decision: **never** spoof Claude Code's User-Agent to dodge the limit); `T14.3` UI hints and a tip recommending the `claude.ai` login connection (separate endpoint and limit); `T14.4` Android backoff parity; `T14.5` `v0.2.7` release.
+- **Decision**: send an honest `User-Agent: UsagePulse/<version>`; **never** spoof Claude Code's User-Agent to get around the limit (some community tools do). Users who want frequent updates should connect via `claude.ai` (Claude 내장 WebView 로그인), which uses a different endpoint.
+- **`T14.1` (`a93f967`)**: removed the `15초` option (`30초`/`60초`/`3분`); `MIN_POLLING_INTERVAL_SECONDS` 15 → 30 (Rust & TS), saved `15` normalizes to `30`.
+- **`T14.2` (`1cc00e1`)**: `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS = 300` (replaces the 30s remote-Claude floor); `compute_backoff_delay_seconds(attempt, retryAfter, base)` = `max(retryAfter, min(1800, max(60, base)·2^attempt)) + jitter(0..15)` with `backoff_base_seconds` 300 for `cli_oauth` else 60 (`retry-after: 0` → 300→600→1200→1800s); `CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS = 60`; `QuotaScheduler::account_after_failure`; `AccountPollStatus.manualRefreshCooldownSeconds`; honest UA on both `/api/oauth/usage` requests; PROVIDER_SPECS §1/§3 + AGENTS §4.
+- **`T14.3` (`960afb5`)**: `describeIntervalFloors` hint (`Claude Code 최소 5분`), `formatIntervalFloorReason` tooltip, `formatManualRefreshHint` (`1분 쿨다운`), `CLAUDE_CODE_RATE_LIMIT_TIP` under the `429` banner of `cli_oauth` cards; UI_DATA_SPEC §7.2 items 3/5 updated, 6/7 added.
+- **`T14.4` (`2979183`)**: Android `computeBackoffSeconds` = `max(retryAfter ?: 0, min(1800, 60·2^attempt)) + jitter(0..15)` (Android is `claude.ai` web-session only, base 60s).
+- **`T14.5`**: `v0.2.7` release (`versionCode = 9`).
+- **Known limits**: `consecutiveFailures` is runtime-only, so after an app restart the Claude Code backoff starts again at 5 min, and the startup poll runs once the persisted `backoffUntil` has passed. The rate-limit behavior of `/api/oauth/usage` comes from unofficial field reports; Anthropic does not document it.
 
 ## Phase 13 Work (2026-12-09, Claude Opus 5.5) — Visible Refresh Status
 - **Goal (user request)**: the Dashboard `갱신` selector gave no visible feedback; show last refreshed time, next check countdown, and the effective interval (incl. the 30s remote Claude floor) on Windows, plus last refreshed time on Android.
@@ -99,6 +103,7 @@
 - **Phase 11 (`T11.1` ~ `T11.2`, `v0.2.4`)**: Current-device-only token notice, calendar-based token aggregation (Today / Calendar Week Mon–Sun / Calendar Month `YYYY-MM`, 400-day retention + v2 index auto-backfill), Dashboard month selector, and Floating Widget pinned to current calendar month.
 - **Phase 12 (`T12.1` ~ `T12.17`, `v0.2.5`)**: Field issue fixes (Antigravity `agy.exe.old.*` updater liveness, read-only Claude CLI polling, 30s remote floor, 429 `Retry-After` manual-refresh protection, `리셋 지남` staleness UI), B1–B11 bug fixes, offline Rust→TS IPC type generation, cross-stack Rust/TS/Android refactor (`QuotaSyncCoordinator`, shared widget row model, `<Modal>`/`PROVIDER_META`/`PeriodCostCard`/StrictMode-safe `useTauriEvent`), shared test fixtures, and Android `libs.versions.toml`.
 - **Phase 13 (`T13.1` ~ `T13.5`, `v0.2.6`)**: Visible refresh status — Windows per-account runtime poll status IPC (`get_poll_status` / `poll-status-updated`), dashboard card line `N초 전 갱신 · 다음 확인 N초 후 · N초 주기(최소)` with poll ping, `Claude 최소 30초` selector hint, widget badge/tooltip, tray `마지막 갱신 HH:MM`, Android card + notification `마지막 갱신` (`UI_DATA_SPEC.md` §7).
+- **Phase 14 (`T14.1` ~ `T14.5`, `v0.2.7`)**: Removed the `15초` polling option (floor `30s`), stopped the Claude Code (`cli_oauth`) `429` loop (5-min `/api/oauth/usage` floor, backoff escalating `300→600→1200→1800s` even on `retry-after: 0`, 60s manual cooldown, honest `UsagePulse/<version>` User-Agent), UI hints (`Claude Code 최소 5분`, `1분 쿨다운`, `claude.ai` login tip), and Android backoff parity.
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
@@ -110,6 +115,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.6.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.6_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.6.apk` (Signed installable Android Release `.apk`, `versionCode 8`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.7.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.7_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.7.apk` (Signed installable Android Release `.apk`, `versionCode 9`)

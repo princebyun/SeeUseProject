@@ -1,12 +1,14 @@
 use crate::models::{AccountQuotaSnapshot, ProviderAccount, ProviderType, QuotaWindow, WindowKind};
-use crate::net_diag::describe_reqwest_error;
-use crate::providers::{clamp_pct, parse_retry_after_header, ProviderFetchError};
+use crate::providers::cli_creds::load_gemini_cli;
+use crate::providers::{
+    read_text, resolve_remaining_fraction, seconds_until, send_checked, ProviderFetchError,
+    StatusPolicy, UnauthorizedAction,
+};
 use crate::vault::CredentialVault;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
-use std::fs;
 use std::path::Path;
 
 pub const GEMINI_CLI_REFRESH_HINT: &str = "Gemini CLI를 실행하면 갱신됩니다";
@@ -18,11 +20,12 @@ const LOAD_CODE_ASSIST_URL: &str =
 const RETRIEVE_USER_QUOTA_URL: &str =
     "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 
-#[derive(Debug, Deserialize)]
-struct GeminiCliOauthFile {
-    access_token: Option<String>,
-    expiry_date: Option<i64>,
-}
+const GEMINI_CLI_POLICY: StatusPolicy = StatusPolicy {
+    unauthorized: UnauthorizedAction::SourceNotRunning(GEMINI_CLI_REFRESH_HINT),
+    honor_429: true,
+    error_prefix: None,
+    connect_as_not_running: None,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,14 +126,9 @@ pub fn parse_gemini_quota_response(
             .model_id
             .unwrap_or_else(|| format!("tier_{}", idx + 1));
 
-        let rem_fraction = match (&bucket.remaining_fraction, &bucket.reset_time) {
-            (Some(val), _) => val.clamp(0.0, 1.0),
-            (None, Some(_)) => 0.0, // Proto3 zero-omitted exhausted bucket
-            (None, None) => 1.0,    // Untouched bucket with no active reset timer
-        };
-
-        let used_percent = clamp_pct((1.0 - rem_fraction) * 100.0);
-        let remaining_percent = clamp_pct(rem_fraction * 100.0);
+        let rem_fraction =
+            resolve_remaining_fraction(bucket.remaining_fraction, bucket.reset_time.as_deref());
+        let used_percent = (1.0 - rem_fraction) * 100.0;
 
         let (_group_key, friendly_label, short_label) = classify_gemini_tier(&raw_model_id);
         let dedup_signature = format!(
@@ -143,52 +141,39 @@ pub fn parse_gemini_quota_response(
             continue;
         }
 
-        let (window_kind, cycle_sec) = if let Some(reset_str) = &bucket.reset_time {
-            if let Ok(reset_dt) = DateTime::parse_from_rfc3339(reset_str) {
-                let diff_sec = (reset_dt.with_timezone(&Utc) - now).num_seconds();
-                if diff_sec > 86_400 {
-                    (WindowKind::Weekly7d, 604_800)
-                } else if diff_sec > 0 && diff_sec <= 18_000 && raw_model_id.contains("carbon") {
-                    (WindowKind::Rolling5h, 18_000)
-                } else {
-                    (WindowKind::Daily24h, 86_400)
-                }
-            } else {
-                (WindowKind::Daily24h, 86_400)
+        let window_kind = match bucket
+            .reset_time
+            .as_deref()
+            .and_then(|s| seconds_until(s, now))
+        {
+            Some(diff_sec) if diff_sec > 86_400 => WindowKind::Weekly7d,
+            Some(diff_sec)
+                if diff_sec > 0
+                    && diff_sec <= 18_000
+                    && raw_model_id.to_ascii_lowercase().contains("carbon") =>
+            {
+                WindowKind::Rolling5h
             }
-        } else {
-            (WindowKind::Daily24h, 86_400)
+            _ => WindowKind::Daily24h,
         };
 
-        windows.push(QuotaWindow {
-            window_id: format!("gemini_{raw_model_id}"),
-            label: friendly_label,
-            short_label: short_label.clone(),
+        windows.push(QuotaWindow::from_remaining_fraction(
+            format!("gemini_{raw_model_id}"),
+            friendly_label,
+            short_label.clone(),
             window_kind,
-            cycle_duration_seconds: Some(cycle_sec),
-            used_percent,
-            remaining_percent,
-            resets_at: bucket.reset_time,
-            model_tag: Some(short_label),
-            extra_credits_used_usd: None,
-            extra_credits_limit_usd: None,
-        });
+            rem_fraction,
+            bucket.reset_time,
+            Some(short_label),
+        ));
     }
 
-    let peak_used_percent = windows
-        .iter()
-        .map(|w| w.used_percent)
-        .fold(0.0_f64, f64::max);
-
-    Ok(AccountQuotaSnapshot {
-        account_id: account_id.to_string(),
-        provider: ProviderType::Gemini,
-        fetched_at: fetched_at_iso.to_string(),
+    Ok(AccountQuotaSnapshot::fresh(
+        account_id,
+        ProviderType::Gemini,
+        fetched_at_iso,
         windows,
-        peak_used_percent,
-        is_stale: false,
-        error_message: None,
-    })
+    ))
 }
 
 /// Reads `%USERPROFILE%\.gemini\oauth_creds.json` strictly read-only.
@@ -197,27 +182,10 @@ fn read_valid_gemini_cli_access_token(
     home_dir: &Path,
     now_ms: i64,
 ) -> Result<String, ProviderFetchError> {
-    let path = home_dir.join(".gemini").join("oauth_creds.json");
-    let raw = fs::read_to_string(&path)
-        .map_err(|_| ProviderFetchError::SourceNotRunning(GEMINI_CLI_REFRESH_HINT.to_string()))?;
-    let parsed: GeminiCliOauthFile = serde_json::from_str(&raw)
-        .map_err(|_| ProviderFetchError::SourceNotRunning(GEMINI_CLI_REFRESH_HINT.to_string()))?;
-
-    let token = parsed
-        .access_token
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| ProviderFetchError::SourceNotRunning(GEMINI_CLI_REFRESH_HINT.to_string()))?;
-
-    if let Some(expiry_ms) = parsed.expiry_date {
-        if now_ms >= expiry_ms {
-            return Err(ProviderFetchError::SourceNotRunning(
-                GEMINI_CLI_REFRESH_HINT.to_string(),
-            ));
-        }
-    }
-
-    Ok(token)
+    let parsed = load_gemini_cli(home_dir).map_err(|_| ProviderFetchError::gemini_cli_not_ready())?;
+    parsed
+        .valid_access_token(now_ms)
+        .ok_or_else(ProviderFetchError::gemini_cli_not_ready)
 }
 
 /// Polls Gemini quota by re-reading `%USERPROFILE%\.gemini\oauth_creds.json` directly on every poll.
@@ -271,10 +239,13 @@ async fn fetch_gemini_cli_quota_with_endpoints(
     {
         if assist_resp.status().is_success() {
             if let Ok(assist) = assist_resp.json::<LoadCodeAssistResponse>().await {
-                if let Some(proj) = assist.cloudaicompanion_project {
-                    if !proj.trim().is_empty() {
-                        companion_project = Some(proj);
-                    }
+                if let Some(proj) = assist
+                    .cloudaicompanion_project
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    companion_project = Some(proj.to_string());
                 }
                 discovered_plan_label = assist.current_tier.and_then(|t| t.name);
             }
@@ -286,37 +257,12 @@ async fn fetch_gemini_cli_quota_with_endpoints(
         None => json!({}),
     };
 
-    let resp = http
+    let req = http
         .post(retrieve_user_quota_url)
         .bearer_auth(&access_token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-
-    if !resp.status().is_success() {
-        let code = resp.status().as_u16();
-        if code == 429 {
-            return Err(ProviderFetchError::RateLimited {
-                retry_after_seconds: parse_retry_after_header(resp.headers(), Utc::now()),
-            });
-        }
-        if code == 401 || code == 403 {
-            // Read-only CLI source: ask user to run Gemini CLI to renew token, never mark AuthExpired.
-            return Err(ProviderFetchError::SourceNotRunning(
-                GEMINI_CLI_REFRESH_HINT.to_string(),
-            ));
-        }
-        if code >= 500 {
-            return Err(ProviderFetchError::ServerError(code));
-        }
-        return Err(ProviderFetchError::Network(format!("HTTP {code}")));
-    }
-
-    let raw = resp
-        .text()
-        .await
-        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
+        .json(&body);
+    let resp = send_checked(req, &GEMINI_CLI_POLICY, None).await?;
+    let raw = read_text(resp, None).await?;
     let now = Utc::now();
     let now_iso = now.to_rfc3339();
     let snapshot = parse_gemini_quota_response(&account.account_id, &raw, now, &now_iso)?;
@@ -332,6 +278,7 @@ mod tests {
     use super::*;
     use crate::models::{AuthMethod, AuthStatus};
     use crate::vault::{AccountCredentials, InMemoryVault, VaultError};
+    use std::fs;
     use tempfile::tempdir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

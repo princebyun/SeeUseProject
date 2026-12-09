@@ -1,5 +1,6 @@
 use crate::events::emit_account_updated;
 use crate::models::{normalize_alias, AuthMethod, ProviderAccount, ProviderType};
+use crate::providers::cli_creds::{load_claude_cli, load_gemini_cli, CliCredsLoadError};
 use crate::storage::AppStorage;
 use crate::tokens::pricing::{
     embedded_pricing_catalog, PRESET_CLAUDE_MAX_20X, PRESET_CLAUDE_MAX_5X, PRESET_CLAUDE_PENDING,
@@ -7,7 +8,6 @@ use crate::tokens::pricing::{
 };
 use crate::vault::{AccountCredentials, CredentialVault};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
@@ -40,32 +40,6 @@ pub struct DetectedCliCredentials {
     pub gemini_cli_found: bool,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClaudeCliCredentialsFile {
-    claude_ai_oauth: Option<ClaudeCliOauthSection>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClaudeCliOauthSection {
-    access_token: String,
-    #[allow(dead_code)]
-    refresh_token: Option<String>,
-    #[allow(dead_code)]
-    expires_at: Option<i64>,
-    subscription_type: Option<String>,
-    rate_limit_tier: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GeminiCliOauthFile {
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    #[allow(dead_code)]
-    expiry_date: Option<i64>,
-}
-
 pub fn resolve_user_home_dir() -> Result<PathBuf, AuthError> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -74,43 +48,21 @@ pub fn resolve_user_home_dir() -> Result<PathBuf, AuthError> {
 }
 
 pub fn detect_cli_credentials_in(home_dir: &Path) -> DetectedCliCredentials {
-    let claude_path = home_dir.join(".claude").join(".credentials.json");
     let mut claude_cli_found = false;
     let mut claude_subscription_type = None;
     let mut claude_rate_limit_tier = None;
 
-    if let Ok(raw) = fs::read_to_string(&claude_path) {
-        if let Ok(parsed) = serde_json::from_str::<ClaudeCliCredentialsFile>(&raw) {
-            if let Some(oauth) = parsed.claude_ai_oauth {
-                if !oauth.access_token.trim().is_empty() {
-                    claude_cli_found = true;
-                    claude_subscription_type = oauth.subscription_type;
-                    claude_rate_limit_tier = oauth.rate_limit_tier;
-                }
-            }
+    if let Ok(oauth) = load_claude_cli(home_dir) {
+        if oauth.trimmed_access_token().is_some() {
+            claude_cli_found = true;
+            claude_subscription_type = oauth.subscription_type;
+            claude_rate_limit_tier = oauth.rate_limit_tier;
         }
     }
 
-    let gemini_path = home_dir.join(".gemini").join("oauth_creds.json");
-    let mut gemini_cli_found = false;
-
-    if let Ok(raw) = fs::read_to_string(&gemini_path) {
-        if let Ok(parsed) = serde_json::from_str::<GeminiCliOauthFile>(&raw) {
-            let has_access = parsed
-                .access_token
-                .as_deref()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            let has_refresh = parsed
-                .refresh_token
-                .as_deref()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            if has_access || has_refresh {
-                gemini_cli_found = true;
-            }
-        }
-    }
+    let gemini_cli_found = load_gemini_cli(home_dir)
+        .map(|g| g.has_any_token())
+        .unwrap_or(false);
 
     DetectedCliCredentials {
         claude_cli_found,
@@ -146,6 +98,13 @@ pub fn infer_claude_plan(
     embedded_pricing_catalog().preset_label_and_usd(preset_id)
 }
 
+fn map_cli_load_err(err: CliCredsLoadError) -> AuthError {
+    match err {
+        CliCredsLoadError::NotFound(path) => AuthError::CliFileNotFound(path.display().to_string()),
+        CliCredsLoadError::Invalid(msg) => AuthError::InvalidFormat(msg),
+    }
+}
+
 /// Connects a read-only Claude CLI account backed directly by `%USERPROFILE%\.claude\.credentials.json`.
 /// Never copies tokens into Windows Credential Manager and never refreshes OAuth tokens
 /// (refreshing rotates Claude Code's refresh token and logs the CLI out).
@@ -154,19 +113,8 @@ pub fn import_claude_cli_from_home(
     alias: &str,
     storage: &AppStorage,
 ) -> Result<ProviderAccount, AuthError> {
-    let path = home_dir.join(".claude").join(".credentials.json");
-    if !path.exists() {
-        return Err(AuthError::CliFileNotFound(path.display().to_string()));
-    }
-
-    let raw = fs::read_to_string(&path).map_err(|e| AuthError::InvalidFormat(e.to_string()))?;
-    let parsed: ClaudeCliCredentialsFile =
-        serde_json::from_str(&raw).map_err(|e| AuthError::InvalidFormat(e.to_string()))?;
-    let oauth = parsed.claude_ai_oauth.ok_or_else(|| {
-        AuthError::InvalidFormat("missing `claudeAiOauth` section in .credentials.json".to_string())
-    })?;
-
-    if oauth.access_token.trim().is_empty() {
+    let oauth = load_claude_cli(home_dir).map_err(map_cli_load_err)?;
+    if oauth.trimmed_access_token().is_none() {
         return Err(AuthError::InvalidFormat(
             "empty `accessToken` in .credentials.json".to_string(),
         ));
@@ -202,26 +150,8 @@ pub fn import_gemini_cli_from_home(
     alias: &str,
     storage: &AppStorage,
 ) -> Result<ProviderAccount, AuthError> {
-    let path = home_dir.join(".gemini").join("oauth_creds.json");
-    if !path.exists() {
-        return Err(AuthError::CliFileNotFound(path.display().to_string()));
-    }
-
-    let raw = fs::read_to_string(&path).map_err(|e| AuthError::InvalidFormat(e.to_string()))?;
-    let parsed: GeminiCliOauthFile =
-        serde_json::from_str(&raw).map_err(|e| AuthError::InvalidFormat(e.to_string()))?;
-
-    let has_access = parsed
-        .access_token
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    let has_refresh = parsed
-        .refresh_token
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    if !has_access && !has_refresh {
+    let parsed = load_gemini_cli(home_dir).map_err(map_cli_load_err)?;
+    if !parsed.has_any_token() {
         return Err(AuthError::InvalidFormat(
             "oauth_creds.json contains neither access_token nor refresh_token".to_string(),
         ));
@@ -363,6 +293,7 @@ pub fn launch_claude_webview_login(
 mod tests {
     use super::*;
     use crate::vault::{InMemoryVault, VaultError};
+    use std::fs;
     use tempfile::tempdir;
 
     #[test]

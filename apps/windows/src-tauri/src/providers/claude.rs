@@ -1,10 +1,12 @@
 use crate::models::{AccountQuotaSnapshot, ProviderAccount, ProviderType, QuotaWindow, WindowKind};
 use crate::net_diag::describe_reqwest_error;
-use crate::providers::{clamp_pct, parse_retry_after_header, ProviderFetchError};
+use crate::providers::cli_creds::load_claude_cli;
+use crate::providers::{
+    read_text, send_checked, ProviderFetchError, StatusPolicy, UnauthorizedAction,
+};
 use crate::vault::{AccountCredentials, CredentialVault};
 use chrono::Utc;
 use serde::Deserialize;
-use std::fs;
 use std::path::Path;
 
 pub const CLAUDE_CLI_REFRESH_HINT: &str = "Claude Code를 실행하면 갱신됩니다";
@@ -13,20 +15,19 @@ const CLAUDE_OAUTH_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage"
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClaudeCliCredentialsFile {
-    claude_ai_oauth: Option<ClaudeCliOauthSection>,
-}
+const CLAUDE_WEB_POLICY: StatusPolicy = StatusPolicy {
+    unauthorized: UnauthorizedAction::AuthExpired,
+    honor_429: true,
+    error_prefix: None,
+    connect_as_not_running: None,
+};
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClaudeCliOauthSection {
-    access_token: Option<String>,
-    expires_at: Option<i64>,
-    subscription_type: Option<String>,
-    rate_limit_tier: Option<String>,
-}
+const CLAUDE_CLI_POLICY: StatusPolicy = StatusPolicy {
+    unauthorized: UnauthorizedAction::SourceNotRunning(CLAUDE_CLI_REFRESH_HINT),
+    honor_429: true,
+    error_prefix: None,
+    connect_as_not_running: None,
+};
 
 #[derive(Debug, Deserialize)]
 struct ClaudeOrganization {
@@ -82,25 +83,19 @@ pub fn parse_claude_usage_response(
                            label: &str,
                            short_label: &str,
                            kind: WindowKind,
-                           cycle_sec: u64,
                            model_tag: Option<&str>,
                            raw: Option<ClaudeWindowRaw>| {
         if let Some(w) = raw {
             if let Some(util) = w.utilization {
-                let used = clamp_pct(util);
-                windows.push(QuotaWindow {
-                    window_id: id.to_string(),
-                    label: label.to_string(),
-                    short_label: short_label.to_string(),
-                    window_kind: kind,
-                    cycle_duration_seconds: Some(cycle_sec),
-                    used_percent: used,
-                    remaining_percent: clamp_pct(100.0 - used),
-                    resets_at: w.resets_at,
-                    model_tag: model_tag.map(str::to_string),
-                    extra_credits_used_usd: None,
-                    extra_credits_limit_usd: None,
-                });
+                windows.push(QuotaWindow::from_used_percent(
+                    id,
+                    label,
+                    short_label,
+                    kind,
+                    util,
+                    w.resets_at,
+                    model_tag.map(str::to_string),
+                ));
             }
         }
     };
@@ -110,7 +105,6 @@ pub fn parse_claude_usage_response(
         "5h 세션 한도",
         "5h",
         WindowKind::Rolling5h,
-        18_000,
         None,
         parsed.five_hour,
     );
@@ -119,7 +113,6 @@ pub fn parse_claude_usage_response(
         "7d 주간 전체",
         "7d",
         WindowKind::Weekly7d,
-        604_800,
         None,
         parsed.seven_day,
     );
@@ -128,7 +121,6 @@ pub fn parse_claude_usage_response(
         "7d Opus",
         "Opus",
         WindowKind::Weekly7d,
-        604_800,
         Some("Opus"),
         parsed.seven_day_opus,
     );
@@ -137,15 +129,9 @@ pub fn parse_claude_usage_response(
         "7d Sonnet",
         "Sonnet",
         WindowKind::Weekly7d,
-        604_800,
         Some("Sonnet"),
         parsed.seven_day_sonnet,
     );
-
-    let peak_used_percent = windows
-        .iter()
-        .map(|w| w.used_percent)
-        .fold(0.0_f64, f64::max);
 
     if let Some(extra) = parsed.extra_usage {
         if extra.is_enabled {
@@ -158,36 +144,32 @@ pub fn parse_claude_usage_response(
                     0.0
                 }
             });
-            let used = clamp_pct(util);
-            windows.push(QuotaWindow {
-                window_id: "extra_usage".to_string(),
-                label: "추가 사용량 (Extra)".to_string(),
-                short_label: "Extra".to_string(),
-                window_kind: WindowKind::MonthlyExtra,
-                cycle_duration_seconds: Some(2_592_000),
-                used_percent: used,
-                remaining_percent: clamp_pct(100.0 - used),
-                resets_at: None,
-                model_tag: None,
-                extra_credits_used_usd: Some((used_cents / 100.0).max(0.0)),
-                extra_credits_limit_usd: if limit_cents > 0.0 {
-                    Some(limit_cents / 100.0)
-                } else {
-                    None
-                },
-            });
+            let mut extra_win = QuotaWindow::from_used_percent(
+                "extra_usage",
+                "추가 사용량 (Extra)",
+                "Extra",
+                WindowKind::MonthlyExtra,
+                util,
+                None,
+                None,
+            );
+            extra_win.extra_credits_used_usd = Some((used_cents / 100.0).max(0.0));
+            extra_win.extra_credits_limit_usd = if limit_cents > 0.0 {
+                Some(limit_cents / 100.0)
+            } else {
+                None
+            };
+            windows.push(extra_win);
         }
     }
 
-    Ok(AccountQuotaSnapshot {
-        account_id: account_id.to_string(),
-        provider: ProviderType::Claude,
-        fetched_at: fetched_at_iso.to_string(),
+    // AccountQuotaSnapshot::fresh explicitly excludes MonthlyExtra from peak_used_percent (§1.4).
+    Ok(AccountQuotaSnapshot::fresh(
+        account_id,
+        ProviderType::Claude,
+        fetched_at_iso,
         windows,
-        peak_used_percent,
-        is_stale: false,
-        error_message: None,
-    })
+    ))
 }
 
 fn select_best_organization(orgs: &[ClaudeOrganization]) -> Option<&ClaudeOrganization> {
@@ -207,50 +189,6 @@ fn select_best_organization(orgs: &[ClaudeOrganization]) -> Option<&ClaudeOrgani
         })
 }
 
-fn map_status_error(resp: &reqwest::Response) -> Option<ProviderFetchError> {
-    let status = resp.status();
-    if status.is_success() {
-        return None;
-    }
-    let code = status.as_u16();
-    if code == 429 {
-        return Some(ProviderFetchError::RateLimited {
-            retry_after_seconds: parse_retry_after_header(resp.headers(), Utc::now()),
-        });
-    }
-    if code == 401 || code == 403 {
-        return Some(ProviderFetchError::AuthExpired(format!("HTTP {code}")));
-    }
-    if code >= 500 {
-        return Some(ProviderFetchError::ServerError(code));
-    }
-    Some(ProviderFetchError::Network(format!("HTTP {code}")))
-}
-
-fn map_cli_status_error(resp: &reqwest::Response) -> Option<ProviderFetchError> {
-    let status = resp.status();
-    if status.is_success() {
-        return None;
-    }
-    let code = status.as_u16();
-    if code == 429 {
-        return Some(ProviderFetchError::RateLimited {
-            retry_after_seconds: parse_retry_after_header(resp.headers(), Utc::now()),
-        });
-    }
-    if code == 401 || code == 403 {
-        // Read-only Claude CLI source: stay active with refresh hint so recovery is automatic
-        // when Claude Code rotates ~/.claude/.credentials.json.
-        return Some(ProviderFetchError::SourceNotRunning(
-            CLAUDE_CLI_REFRESH_HINT.to_string(),
-        ));
-    }
-    if code >= 500 {
-        return Some(ProviderFetchError::ServerError(code));
-    }
-    Some(ProviderFetchError::Network(format!("HTTP {code}")))
-}
-
 /// Reads `%USERPROFILE%\.claude\.credentials.json` strictly read-only.
 /// Never refreshes tokens (refreshing rotates Claude Code's refresh token and logs the CLI out).
 /// Returns `SourceNotRunning(CLAUDE_CLI_REFRESH_HINT)` when missing, unreadable, empty, or expired.
@@ -258,40 +196,21 @@ fn read_valid_claude_cli_access_token(
     home_dir: &Path,
     now_ms: i64,
 ) -> Result<(String, Option<String>), ProviderFetchError> {
-    let path = home_dir.join(".claude").join(".credentials.json");
-    let raw = fs::read_to_string(&path)
-        .map_err(|_| ProviderFetchError::SourceNotRunning(CLAUDE_CLI_REFRESH_HINT.to_string()))?;
-    let parsed: ClaudeCliCredentialsFile = serde_json::from_str(&raw)
-        .map_err(|_| ProviderFetchError::SourceNotRunning(CLAUDE_CLI_REFRESH_HINT.to_string()))?;
-    let oauth = parsed
-        .claude_ai_oauth
-        .ok_or_else(|| ProviderFetchError::SourceNotRunning(CLAUDE_CLI_REFRESH_HINT.to_string()))?;
-
+    let oauth = load_claude_cli(home_dir).map_err(|_| ProviderFetchError::claude_cli_not_ready())?;
     let token = oauth
-        .access_token
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| {
-            ProviderFetchError::SourceNotRunning(CLAUDE_CLI_REFRESH_HINT.to_string())
-        })?;
+        .valid_access_token(now_ms)
+        .ok_or_else(ProviderFetchError::claude_cli_not_ready)?;
 
-    if let Some(expiry_ms) = oauth.expires_at {
-        if now_ms >= expiry_ms {
-            return Err(ProviderFetchError::SourceNotRunning(
-                CLAUDE_CLI_REFRESH_HINT.to_string(),
-            ));
-        }
-    }
-
-    let discovered_plan_label = if oauth.subscription_type.is_some() || oauth.rate_limit_tier.is_some() {
-        let (label, _) = crate::auth::infer_claude_plan(
-            oauth.subscription_type.as_deref(),
-            oauth.rate_limit_tier.as_deref(),
-        );
-        Some(label)
-    } else {
-        None
-    };
+    let discovered_plan_label =
+        if oauth.subscription_type.is_some() || oauth.rate_limit_tier.is_some() {
+            let (label, _) = crate::auth::infer_claude_plan(
+                oauth.subscription_type.as_deref(),
+                oauth.rate_limit_tier.as_deref(),
+            );
+            Some(label)
+        } else {
+            None
+        };
 
     Ok((token, discovered_plan_label))
 }
@@ -320,25 +239,16 @@ async fn fetch_claude_cli_quota_with_endpoint(
     let _ = vault.delete_credentials(ProviderType::Claude, &account.account_id);
 
     let now_ms = Utc::now().timestamp_millis();
-    let (access_token, discovered_plan_label) = read_valid_claude_cli_access_token(home_dir, now_ms)?;
+    let (access_token, discovered_plan_label) =
+        read_valid_claude_cli_access_token(home_dir, now_ms)?;
 
-    let resp = http
+    let req = http
         .get(usage_url)
         .bearer_auth(access_token.trim())
         .header("anthropic-beta", "oauth-2025-04-20")
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-
-    if let Some(err) = map_cli_status_error(&resp) {
-        return Err(err);
-    }
-
-    let raw = resp
-        .text()
-        .await
-        .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
+        .header(reqwest::header::ACCEPT, "application/json");
+    let resp = send_checked(req, &CLAUDE_CLI_POLICY, None).await?;
+    let raw = read_text(resp, None).await?;
     let now_iso = Utc::now().to_rfc3339();
     let snapshot = parse_claude_usage_response(&account.account_id, &raw, &now_iso)?;
 
@@ -364,18 +274,12 @@ pub async fn fetch_claude_quota(
             let org_id = if let Some(existing_org) = &account.organization_id {
                 existing_org.clone()
             } else {
-                let org_resp = http
+                let org_req = http
                     .get("https://claude.ai/api/organizations")
                     .header(reqwest::header::COOKIE, &cookie_header)
                     .header(reqwest::header::USER_AGENT, BROWSER_USER_AGENT)
-                    .header(reqwest::header::ACCEPT, "application/json")
-                    .send()
-                    .await
-                    .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-
-                if let Some(err) = map_status_error(&org_resp) {
-                    return Err(err);
-                }
+                    .header(reqwest::header::ACCEPT, "application/json");
+                let org_resp = send_checked(org_req, &CLAUDE_WEB_POLICY, None).await?;
 
                 let orgs: Vec<ClaudeOrganization> = org_resp
                     .json()
@@ -394,23 +298,13 @@ pub async fn fetch_claude_quota(
             };
 
             let usage_url = format!("https://claude.ai/api/organizations/{org_id}/usage");
-            let usage_resp = http
+            let usage_req = http
                 .get(&usage_url)
                 .header(reqwest::header::COOKIE, &cookie_header)
                 .header(reqwest::header::USER_AGENT, BROWSER_USER_AGENT)
-                .header(reqwest::header::ACCEPT, "application/json")
-                .send()
-                .await
-                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-
-            if let Some(err) = map_status_error(&usage_resp) {
-                return Err(err);
-            }
-
-            let raw = usage_resp
-                .text()
-                .await
-                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
+                .header(reqwest::header::ACCEPT, "application/json");
+            let usage_resp = send_checked(usage_req, &CLAUDE_WEB_POLICY, None).await?;
+            let raw = read_text(usage_resp, None).await?;
             let now_iso = Utc::now().to_rfc3339();
             let snapshot = parse_claude_usage_response(&account.account_id, &raw, &now_iso)?;
 
@@ -423,23 +317,13 @@ pub async fn fetch_claude_quota(
 
         // Strategy B (Secondary Fallback): api.anthropic.com/api/oauth/usage
         AccountCredentials::ClaudeOauth { access_token, .. } => {
-            let resp = http
-                .get("https://api.anthropic.com/api/oauth/usage")
+            let req = http
+                .get(CLAUDE_OAUTH_USAGE_URL)
                 .bearer_auth(access_token.trim())
                 .header("anthropic-beta", "oauth-2025-04-20")
-                .header(reqwest::header::ACCEPT, "application/json")
-                .send()
-                .await
-                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
-
-            if let Some(err) = map_status_error(&resp) {
-                return Err(err);
-            }
-
-            let raw = resp
-                .text()
-                .await
-                .map_err(|e| ProviderFetchError::Network(describe_reqwest_error(&e)))?;
+                .header(reqwest::header::ACCEPT, "application/json");
+            let resp = send_checked(req, &CLAUDE_WEB_POLICY, None).await?;
+            let raw = read_text(resp, None).await?;
             let now_iso = Utc::now().to_rfc3339();
             let snapshot = parse_claude_usage_response(&account.account_id, &raw, &now_iso)?;
 
@@ -461,6 +345,7 @@ mod tests {
     use super::*;
     use crate::models::{AuthMethod, AuthStatus};
     use crate::vault::{InMemoryVault, VaultError};
+    use std::fs;
     use tempfile::tempdir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -545,6 +430,14 @@ mod tests {
         assert_eq!(snap.windows[3].window_id, "extra_usage");
         assert_eq!(snap.windows[3].extra_credits_used_usd, Some(12.5));
         assert_eq!(snap.windows[3].extra_credits_limit_usd, Some(50.0));
+
+        // Verify MonthlyExtra is explicitly excluded from peak_used_percent even if higher (X6)
+        let higher_extra = r#"{
+          "five_hour": { "utilization": 30.0, "resets_at": "2026-12-07T07:30:00Z" },
+          "extra_usage": { "is_enabled": true, "monthly_limit": 1000, "used_credits": 950, "utilization": 95.0 }
+        }"#;
+        let snap2 = parse_claude_usage_response("acct-c2", higher_extra, "2026-12-07T03:00:00Z").unwrap();
+        assert_eq!(snap2.peak_used_percent, 30.0);
     }
 
     #[tokio::test]

@@ -2,9 +2,9 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.11 (READY)** — `T12.10` (Windows X2: centralized settings limits/defaults in `settingsLimits.ts` + `models.rs`/`storage.rs`, KRW default from catalog, dropped duplicate `version` from `tauri.conf.json`, 22/22 Vitest + 49/49 Rust) completed and verified. Next: `T12.11` (Windows Rust providers P1/P3/P5/P6/P7/P8/X6: `StatusPolicy` + `send_checked`/`read_text`, unified CLI creds module, `WindowKind::default_cycle_seconds` & `QuotaWindow`/`AccountQuotaSnapshot` factories excluding `MonthlyExtra` from peak, `resolve_remaining_fraction`, hint constructors & `seconds_until`).
+- **Current Task**: **T12.12 (READY)** — `T12.11` (Rust providers `StatusPolicy`/`send_checked`/`read_text`, unified `cli_creds.rs`, `QuotaWindow`/`AccountQuotaSnapshot` factories excluding `MonthlyExtra` from peak, `resolve_remaining_fraction`, hint constructors & `seconds_until`, 49/49 passed) completed and verified. Next: `T12.12` (Windows Rust core C1–C3, C6–C10: `TokenScanCache::get_or_scan`, `AppStorage::find_account`/`modify_settings`/`mutate`/`read_json_or_quarantine`, token parsing helpers & `PeriodUsage`, `Pricer`/`RateCard`, shared app/tray constants).
 - **Files Being Edited**: none
-- **Working Tree State**: clean after `T12.10` commit & push.
+- **Working Tree State**: clean after `T12.11` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` — then start `T12.2` (`apps/windows/src-tauri/src/auth.rs`, `providers/claude.rs`, `providers/scheduler.rs`, `apps/windows/src/core/resetFormatter.ts`, `components/`, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `AGENTS.md`).

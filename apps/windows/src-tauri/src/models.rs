@@ -50,6 +50,24 @@ pub enum WindowKind {
     Unknown,
 }
 
+impl WindowKind {
+    pub fn default_cycle_seconds(self) -> Option<u64> {
+        match self {
+            WindowKind::Rolling5h => Some(18_000),
+            WindowKind::Daily24h => Some(86_400),
+            WindowKind::Weekly7d => Some(604_800),
+            WindowKind::MonthlyExtra => Some(2_592_000),
+            WindowKind::Unknown => None,
+        }
+    }
+
+    /// Per `UI_DATA_SPEC.md` §1.4, `peakUsedPercent` is the maximum across primary/model windows
+    /// (`rolling_5h`, `daily_24h`, `weekly_7d`, `unknown`), explicitly excluding `monthly_extra`.
+    pub fn counts_toward_peak(self) -> bool {
+        !matches!(self, WindowKind::MonthlyExtra)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuotaDisplayMode {
@@ -141,6 +159,70 @@ pub struct QuotaWindow {
     pub extra_credits_limit_usd: Option<f64>,
 }
 
+impl QuotaWindow {
+    fn clamp_pct_local(val: f64) -> f64 {
+        if !val.is_finite() {
+            0.0
+        } else {
+            val.clamp(0.0, 100.0)
+        }
+    }
+
+    pub fn from_used_percent(
+        window_id: impl Into<String>,
+        label: impl Into<String>,
+        short_label: impl Into<String>,
+        window_kind: WindowKind,
+        used_percent: f64,
+        resets_at: Option<String>,
+        model_tag: Option<String>,
+    ) -> Self {
+        let used = Self::clamp_pct_local(used_percent);
+        Self {
+            window_id: window_id.into(),
+            label: label.into(),
+            short_label: short_label.into(),
+            window_kind,
+            cycle_duration_seconds: window_kind.default_cycle_seconds(),
+            used_percent: used,
+            remaining_percent: Self::clamp_pct_local(100.0 - used),
+            resets_at,
+            model_tag,
+            extra_credits_used_usd: None,
+            extra_credits_limit_usd: None,
+        }
+    }
+
+    pub fn from_remaining_fraction(
+        window_id: impl Into<String>,
+        label: impl Into<String>,
+        short_label: impl Into<String>,
+        window_kind: WindowKind,
+        remaining_fraction: f64,
+        resets_at: Option<String>,
+        model_tag: Option<String>,
+    ) -> Self {
+        let rem = if remaining_fraction.is_finite() {
+            remaining_fraction.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        Self {
+            window_id: window_id.into(),
+            label: label.into(),
+            short_label: short_label.into(),
+            window_kind,
+            cycle_duration_seconds: window_kind.default_cycle_seconds(),
+            used_percent: Self::clamp_pct_local((1.0 - rem) * 100.0),
+            remaining_percent: Self::clamp_pct_local(rem * 100.0),
+            resets_at,
+            model_tag,
+            extra_credits_used_usd: None,
+            extra_credits_limit_usd: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountQuotaSnapshot {
@@ -151,6 +233,51 @@ pub struct AccountQuotaSnapshot {
     pub peak_used_percent: f64,
     pub is_stale: bool,
     pub error_message: Option<String>,
+}
+
+impl AccountQuotaSnapshot {
+    pub fn compute_peak_used(windows: &[QuotaWindow]) -> f64 {
+        windows
+            .iter()
+            .filter(|w| w.window_kind.counts_toward_peak())
+            .map(|w| w.used_percent)
+            .fold(0.0_f64, f64::max)
+    }
+
+    pub fn fresh(
+        account_id: impl Into<String>,
+        provider: ProviderType,
+        fetched_at: impl Into<String>,
+        windows: Vec<QuotaWindow>,
+    ) -> Self {
+        let peak_used_percent = Self::compute_peak_used(&windows);
+        Self {
+            account_id: account_id.into(),
+            provider,
+            fetched_at: fetched_at.into(),
+            windows,
+            peak_used_percent,
+            is_stale: false,
+            error_message: None,
+        }
+    }
+
+    pub fn stale_empty(
+        account_id: impl Into<String>,
+        provider: ProviderType,
+        fetched_at: impl Into<String>,
+        error_message: String,
+    ) -> Self {
+        Self {
+            account_id: account_id.into(),
+            provider,
+            fetched_at: fetched_at.into(),
+            windows: Vec::new(),
+            peak_used_percent: 0.0,
+            is_stale: true,
+            error_message: Some(error_message),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

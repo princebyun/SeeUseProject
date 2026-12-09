@@ -5,12 +5,8 @@ use crate::models::{
     MIN_POLLING_INTERVAL_SECONDS, MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
 };
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
-use crate::providers::claude::{
-    fetch_claude_cli_quota_from_home, fetch_claude_quota, CLAUDE_CLI_REFRESH_HINT,
-};
-use crate::providers::gemini::{
-    fetch_gemini_cli_quota_from_home, GEMINI_CLI_REFRESH_HINT, LEGACY_OAUTH_PKCE_HINT,
-};
+use crate::providers::claude::{fetch_claude_cli_quota_from_home, fetch_claude_quota};
+use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
 use crate::providers::{compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError};
 use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
@@ -201,9 +197,7 @@ impl QuotaScheduler {
                             discovered_plan_label: o.discovered_plan_label,
                             discovered_email: o.discovered_email,
                         }),
-                    None => Err(ProviderFetchError::SourceNotRunning(
-                        crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT.to_string(),
-                    )),
+                    None => Err(ProviderFetchError::antigravity_not_running()),
                 },
                 (ProviderType::Gemini, AuthMethod::CliOauth) => match home_dir {
                     Some(dir) => {
@@ -216,9 +210,7 @@ impl QuotaScheduler {
                                 discovered_email: None,
                             })
                     }
-                    None => Err(ProviderFetchError::SourceNotRunning(
-                        GEMINI_CLI_REFRESH_HINT.to_string(),
-                    )),
+                    None => Err(ProviderFetchError::gemini_cli_not_ready()),
                 },
                 (ProviderType::Gemini, AuthMethod::OauthPkce) => Err(
                     ProviderFetchError::AuthExpired(LEGACY_OAUTH_PKCE_HINT.to_string()),
@@ -234,9 +226,7 @@ impl QuotaScheduler {
                                 discovered_email: None,
                             })
                     }
-                    None => Err(ProviderFetchError::SourceNotRunning(
-                        CLAUDE_CLI_REFRESH_HINT.to_string(),
-                    )),
+                    None => Err(ProviderFetchError::claude_cli_not_ready()),
                 },
                 (ProviderType::Claude, _) | (ProviderType::Gemini, AuthMethod::WebSession) => {
                     let creds = match vault.get_credentials(account.provider, &account.account_id) {
@@ -390,15 +380,12 @@ impl QuotaScheduler {
                 snap.error_message = Some(error_message);
                 snap
             }
-            None => AccountQuotaSnapshot {
-                account_id: account.account_id.clone(),
-                provider: account.provider,
-                fetched_at: Utc::now().to_rfc3339(),
-                windows: Vec::new(),
-                peak_used_percent: 0.0,
-                is_stale: true,
-                error_message: Some(error_message),
-            },
+            None => AccountQuotaSnapshot::stale_empty(
+                account.account_id.clone(),
+                account.provider,
+                Utc::now().to_rfc3339(),
+                error_message,
+            ),
         };
         let _ = storage.save_snapshot(stale.clone());
         stale
@@ -430,6 +417,7 @@ mod tests {
     use super::*;
     use crate::models::{QuotaWindow, WindowKind};
     use crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT;
+    use crate::providers::claude::CLAUDE_CLI_REFRESH_HINT;
     use crate::vault::InMemoryVault;
     use tempfile::tempdir;
 

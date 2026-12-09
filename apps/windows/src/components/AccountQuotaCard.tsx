@@ -1,7 +1,10 @@
 import { AlertTriangle, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
 import {
+  CLAUDE_CODE_RATE_LIMIT_TIP,
+  formatManualRefreshHint,
   formatShortLocalTime,
   getThresholdStyle,
+  isClaudeCodeConnection,
   MANUAL_REFRESH_COOLDOWN_SECONDS,
   type StaleContext,
 } from "../core";
@@ -149,7 +152,10 @@ export function AccountQuotaCard({
               title={
                 isRateLimitedBackoffActive && retryTimeText
                   ? `${retryTimeText} 이후 재시도 가능 (429 요청 제한)`
-                  : `이 계정 즉시 새로고침 (${MANUAL_REFRESH_COOLDOWN_SECONDS}초 쿨다운)`
+                  : formatManualRefreshHint(
+                      pollStatus?.manualRefreshCooldownSeconds ??
+                        MANUAL_REFRESH_COOLDOWN_SECONDS,
+                    )
               }
             >
               <RefreshCw
@@ -189,6 +195,14 @@ export function AccountQuotaCard({
           className="mb-3"
         >
           {rateLimitedBannerText}
+          {isClaudeCodeConnection(account) && (
+            <span
+              data-testid={`rate-limit-tip-${account.accountId}`}
+              className="mt-1 block text-[11px] text-amber-200/80"
+            >
+              {CLAUDE_CODE_RATE_LIMIT_TIP}
+            </span>
+          )}
         </NoticeBanner>
       )}
 

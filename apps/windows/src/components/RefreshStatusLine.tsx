@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   formatEffectiveInterval,
+  formatIntervalFloorReason,
   formatLastRefreshed,
   formatNextCheck,
   formatRefreshedAgo,
-  MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
 } from "../core";
 import type { AccountPollStatus, PollState } from "../types/models";
 
@@ -129,9 +129,7 @@ export function RefreshStatusLine({
   const pollState: PollState = pollStatus?.pollState ?? "scheduled";
   const tooltipLines = [
     formatLastRefreshed(fetchedAt, nowMs, timeZone),
-    pollStatus?.intervalFloorApplied
-      ? `선택한 ${pollStatus.configuredIntervalSeconds}초 대신 ${pollStatus.effectiveIntervalSeconds}초마다 조회합니다 (Claude 원격 조회는 최소 ${MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS}초)`
-      : null,
+    pollStatus ? formatIntervalFloorReason(pollStatus) : null,
   ].filter(Boolean);
 
   return (

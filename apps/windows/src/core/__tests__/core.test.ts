@@ -12,6 +12,12 @@ import {
   formatNextCheck,
   formatRefreshedAgo,
   indexPollStatuses,
+  CLAUDE_CODE_RATE_LIMIT_TIP,
+  describeIntervalFloors,
+  formatIntervalFloorReason,
+  formatManualRefreshHint,
+  isClaudeCodeConnection,
+  MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
   formatKoreanYearMonth,
   formatPlainUsd,
   formatResetCompact,
@@ -26,6 +32,7 @@ import {
   toErrorMessage,
 } from "../index";
 import { normalizeSettings } from "../../services/tauriBridge";
+import type { AccountPollStatus } from "../../types/models";
 import pricingJson from "../../../../../shared/pricing.json";
 
 describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
@@ -369,5 +376,60 @@ describe("UI_DATA_SPEC.md §7 Refresh Status (Asia/Seoul KST)", () => {
     ]);
     expect(Object.keys(map)).toEqual(["a"]);
     expect(map.a.effectiveIntervalSeconds).toBe(30);
+  });
+
+  it("describes the Claude Code 5-minute floor, manual cooldown and 429 tip (T14.3)", () => {
+    expect(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS).toBe(300);
+    expect(isClaudeCodeConnection({ provider: "claude", authMethod: "cli_oauth" })).toBe(true);
+    expect(isClaudeCodeConnection({ provider: "claude", authMethod: "web_session" })).toBe(false);
+    expect(isClaudeCodeConnection({ provider: "gemini", authMethod: "cli_oauth" })).toBe(false);
+
+    const floored = {
+      configuredIntervalSeconds: 30,
+      effectiveIntervalSeconds: 300,
+      intervalFloorApplied: true,
+    };
+    expect(formatIntervalFloorReason(floored)).toBe(
+      "선택한 30초 대신 5분마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)",
+    );
+    expect(
+      formatIntervalFloorReason({ ...floored, effectiveIntervalSeconds: 30, intervalFloorApplied: false }),
+    ).toBeNull();
+
+    const status = (
+      accountId: string,
+      overrides: Partial<AccountPollStatus> = {},
+    ): AccountPollStatus => ({
+      accountId,
+      configuredIntervalSeconds: 30,
+      effectiveIntervalSeconds: 30,
+      intervalFloorApplied: false,
+      pollState: "scheduled",
+      manualRefreshCooldownSeconds: 5,
+      ...overrides,
+    });
+    const accounts = [
+      { accountId: "cli", provider: "claude", authMethod: "cli_oauth" },
+      { accountId: "web", provider: "claude", authMethod: "web_session" },
+      { accountId: "agy", provider: "gemini", authMethod: "antigravity_local" },
+    ] as const;
+    const statuses = {
+      cli: status("cli", { effectiveIntervalSeconds: 300, intervalFloorApplied: true }),
+      web: status("web"),
+      agy: status("agy"),
+    };
+    expect(describeIntervalFloors(accounts, statuses)).toEqual(["Claude Code 최소 5분"]);
+    expect(
+      describeIntervalFloors(accounts, {
+        ...statuses,
+        cli: { ...statuses.cli, pollState: "paused" },
+      }),
+    ).toEqual([]);
+
+    expect(formatManualRefreshHint(5)).toBe("이 계정 즉시 새로고침 (5초 쿨다운)");
+    expect(formatManualRefreshHint(60)).toBe("이 계정 즉시 새로고침 (1분 쿨다운)");
+    expect(CLAUDE_CODE_RATE_LIMIT_TIP).toBe(
+      "Claude Code 연결은 요청 제한이 엄격해 최소 5분 간격으로 조회합니다. 더 자주 갱신하려면 계정 관리 → Claude 내장 WebView 로그인(claude.ai)으로 연결해 보세요.",
+    );
   });
 });

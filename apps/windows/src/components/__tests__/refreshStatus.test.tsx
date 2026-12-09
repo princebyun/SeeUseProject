@@ -36,9 +36,9 @@ const snapshot: AccountQuotaSnapshot = {
 function makeStatus(overrides: Partial<AccountPollStatus> = {}): AccountPollStatus {
   return {
     accountId: "acct-1",
-    configuredIntervalSeconds: 15,
+    configuredIntervalSeconds: 30,
     effectiveIntervalSeconds: 30,
-    intervalFloorApplied: true,
+    intervalFloorApplied: false,
     lastAttemptAt: "2026-12-07T05:47:48Z",
     nextPollAt: "2026-12-07T05:48:18Z", // 18s after NOW
     pollState: "scheduled",
@@ -47,17 +47,40 @@ function makeStatus(overrides: Partial<AccountPollStatus> = {}): AccountPollStat
   };
 }
 
-function renderCard(pollStatus?: AccountPollStatus) {
+/** Claude Code (`cli_oauth`): 30s selected, floored to 5 minutes, 60s manual cooldown (T14.2). */
+const cliAccount: ProviderAccount = {
+  ...account,
+  accountId: "cli-1",
+  alias: "Claude Code",
+  authMethod: "cli_oauth",
+};
+
+function makeCliStatus(overrides: Partial<AccountPollStatus> = {}): AccountPollStatus {
+  return makeStatus({
+    accountId: "cli-1",
+    effectiveIntervalSeconds: 300,
+    intervalFloorApplied: true,
+    nextPollAt: "2026-12-07T05:52:48Z", // 4m 48s after NOW
+    manualRefreshCooldownSeconds: 60,
+    ...overrides,
+  });
+}
+
+function renderCard(
+  pollStatus?: AccountPollStatus,
+  cardAccount: ProviderAccount = account,
+) {
   return (
     <AccountQuotaCard
-      account={account}
-      snapshot={snapshot}
+      account={cardAccount}
+      snapshot={{ ...snapshot, accountId: cardAccount.accountId }}
       displayMode="used"
       compactResetMode="datetime"
       onToggleCompactResetMode={() => {}}
       nowMs={Date.parse(NOW)}
       timeZone="Asia/Seoul"
       pollStatus={pollStatus}
+      onRefreshAccount={() => {}}
     />
   );
 }
@@ -72,16 +95,21 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
     vi.useRealTimers();
   });
 
-  it("shows refreshed-ago, live next-check countdown, and the floored interval", () => {
+  it("shows refreshed-ago, live next-check countdown, and the selected interval", () => {
     const view = mount(renderCard(makeStatus()));
     const line = () =>
       view.container.querySelector('[data-testid="refresh-status-acct-1"]');
 
     expect(line()?.textContent).toContain("12초 전 갱신");
     expect(line()?.textContent).toContain("다음 확인 18초 후");
-    expect(line()?.textContent).toContain("30초 주기(최소)");
-    expect(line()?.getAttribute("title")).toContain("마지막 갱신 14:47");
-    expect(line()?.getAttribute("title")).toContain("선택한 15초 대신 30초마다");
+    expect(line()?.textContent).toContain("30초 주기");
+    expect(line()?.textContent).not.toContain("(최소)");
+    expect(line()?.getAttribute("title")).toBe("마지막 갱신 14:47");
+    expect(
+      view.container
+        .querySelector('[data-testid="refresh-account-acct-1"]')
+        ?.getAttribute("title"),
+    ).toBe("이 계정 즉시 새로고침 (5초 쿨다운)");
 
     act(() => {
       vi.advanceTimersByTime(5000);
@@ -141,6 +169,55 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
     view.unmount();
   });
 
+  it("explains the Claude Code 5-minute floor and its 1-minute manual cooldown (T14.3)", () => {
+    const view = mount(renderCard(makeCliStatus(), cliAccount));
+    const line = view.container.querySelector('[data-testid="refresh-status-cli-1"]');
+
+    expect(line?.textContent).toContain("다음 확인 4분 48초 후");
+    expect(line?.textContent).toContain("5분 주기(최소)");
+    expect(line?.getAttribute("title")).toContain(
+      "선택한 30초 대신 5분마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)",
+    );
+    expect(
+      view.container
+        .querySelector('[data-testid="refresh-account-cli-1"]')
+        ?.getAttribute("title"),
+    ).toBe("이 계정 즉시 새로고침 (1분 쿨다운)");
+    view.unmount();
+  });
+
+  it("adds the claude.ai login tip only to rate-limited Claude Code cards", () => {
+    const backoffUntil = "2026-12-07T06:10:00Z";
+    const limitedCli: ProviderAccount = {
+      ...cliAccount,
+      authStatus: "rate_limited",
+      backoffUntil,
+    };
+    const view = mount(
+      renderCard(
+        makeCliStatus({ pollState: "backoff", nextPollAt: backoffUntil }),
+        limitedCli,
+      ),
+    );
+    const tip = view.container.querySelector('[data-testid="rate-limit-tip-cli-1"]');
+    expect(view.container.textContent).toContain("429 요청 제한");
+    expect(tip?.textContent).toContain("최소 5분 간격으로 조회합니다");
+    expect(tip?.textContent).toContain("Claude 내장 WebView 로그인(claude.ai)");
+    view.unmount();
+
+    const limitedWeb: ProviderAccount = {
+      ...account,
+      authStatus: "rate_limited",
+      backoffUntil,
+    };
+    const web = mount(renderCard(makeStatus({ pollState: "backoff" }), limitedWeb));
+    expect(web.container.textContent).toContain("429 요청 제한");
+    expect(
+      web.container.querySelector('[data-testid="rate-limit-tip-acct-1"]'),
+    ).toBeNull();
+    web.unmount();
+  });
+
   it("still shows the last refreshed time when no poll status is available", () => {
     const view = mount(renderCard(undefined));
     const text =
@@ -153,21 +230,40 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
 });
 
 describe("Dashboard polling selector floor hint (UI_DATA_SPEC.md §7.2.5)", () => {
-  it("shows 'Claude 최소 30초' only while an active account is floored", () => {
+  it("shows 'Claude Code 최소 5분' only while an active account is floored", () => {
     const floored = mount(
       <DashboardView
         pulse={makePulse({
-          accounts: [account],
-          snapshots: { "acct-1": snapshot },
-          pollStatuses: { "acct-1": makeStatus() },
+          accounts: [account, cliAccount],
+          snapshots: {
+            "acct-1": snapshot,
+            "cli-1": { ...snapshot, accountId: "cli-1" },
+          },
+          pollStatuses: { "acct-1": makeStatus(), "cli-1": makeCliStatus() },
         })}
       />,
     );
     const hint = floored.container.querySelector(
       '[data-testid="polling-floor-hint"]',
     );
-    expect(hint?.textContent).toBe("Claude 최소 30초");
+    expect(hint?.textContent).toBe("Claude Code 최소 5분");
     floored.unmount();
+
+    const paused = mount(
+      <DashboardView
+        pulse={makePulse({
+          accounts: [cliAccount],
+          snapshots: { "cli-1": { ...snapshot, accountId: "cli-1" } },
+          pollStatuses: {
+            "cli-1": makeCliStatus({ pollState: "paused", nextPollAt: null }),
+          },
+        })}
+      />,
+    );
+    expect(
+      paused.container.querySelector('[data-testid="polling-floor-hint"]'),
+    ).toBeNull();
+    paused.unmount();
 
     const normal = mount(
       <DashboardView
@@ -221,7 +317,7 @@ describe("Floating widget refresh status (T13.3)", () => {
     const title = badge()?.getAttribute("title") ?? "";
     expect(title).toContain("마지막 갱신 ");
     expect(title).toContain("다음 확인 18초 후");
-    expect(title).toContain("30초 주기(최소)");
+    expect(title).toContain("30초 주기");
 
     act(() => {
       vi.advanceTimersByTime(3000);
@@ -238,7 +334,7 @@ describe("Floating widget refresh status (T13.3)", () => {
     const title = row?.getAttribute("title") ?? "";
     expect(title).toContain("마지막 갱신 ");
     expect(title).toContain("다음 확인 18초 후");
-    expect(title).toContain("30초 주기(최소)");
+    expect(title).toContain("30초 주기");
     view.unmount();
   });
 });

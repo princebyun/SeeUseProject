@@ -1,5 +1,6 @@
-import type { AccountPollStatus } from "../types/models";
+import type { AccountPollStatus, ProviderAccount } from "../types/models";
 import { formatShortLocalTime } from "./resetFormatter";
+import { MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS } from "./settingsLimits";
 
 /**
  * Refresh status formatting per UI_DATA_SPEC.md §7 (Phase 13): lets users see that
@@ -87,6 +88,51 @@ export function formatEffectiveInterval(
   const base = `${formatIntervalLabel(status.effectiveIntervalSeconds)} 주기`;
   return status.intervalFloorApplied ? `${base}(최소)` : base;
 }
+
+/** `true` for Claude Code read-only connections (`/api/oauth/usage`, strict rate limit, T14.2). */
+export function isClaudeCodeConnection(
+  account: Pick<ProviderAccount, "provider" | "authMethod">,
+): boolean {
+  return account.provider === "claude" && account.authMethod === "cli_oauth";
+}
+
+/** §7.2.3 tooltip: why this account polls less often than the selected interval. */
+export function formatIntervalFloorReason(
+  status: Pick<
+    AccountPollStatus,
+    "configuredIntervalSeconds" | "effectiveIntervalSeconds" | "intervalFloorApplied"
+  >,
+): string | null {
+  if (!status.intervalFloorApplied) return null;
+  return `선택한 ${formatIntervalLabel(status.configuredIntervalSeconds)} 대신 ${formatIntervalLabel(status.effectiveIntervalSeconds)}마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)`;
+}
+
+/** §7.2.5: selector hints such as `Claude Code 최소 5분` (deduplicated, paused accounts skipped). */
+export function describeIntervalFloors(
+  accounts: ReadonlyArray<Pick<ProviderAccount, "accountId" | "provider" | "authMethod">>,
+  pollStatuses: Readonly<Record<string, AccountPollStatus>>,
+): string[] {
+  const hints = new Set<string>();
+  for (const account of accounts) {
+    const status = pollStatuses[account.accountId];
+    if (!status?.intervalFloorApplied || status.pollState === "paused") continue;
+    const source = isClaudeCodeConnection(account)
+      ? "Claude Code"
+      : account.provider === "claude"
+        ? "Claude"
+        : "Gemini";
+    hints.add(`${source} 최소 ${formatIntervalLabel(status.effectiveIntervalSeconds)}`);
+  }
+  return [...hints];
+}
+
+/** §7.2.6: refresh button tooltip, e.g. `이 계정 즉시 새로고침 (1분 쿨다운)`. */
+export function formatManualRefreshHint(cooldownSeconds: number): string {
+  return `이 계정 즉시 새로고침 (${formatIntervalLabel(cooldownSeconds)} 쿨다운)`;
+}
+
+/** §7.2.7: extra line under the `429` banner of Claude Code connections. */
+export const CLAUDE_CODE_RATE_LIMIT_TIP = `Claude Code 연결은 요청 제한이 엄격해 최소 ${formatIntervalLabel(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS)} 간격으로 조회합니다. 더 자주 갱신하려면 계정 관리 → Claude 내장 WebView 로그인(claude.ai)으로 연결해 보세요.`;
 
 /** Converts the `get_poll_status` list into a lookup keyed by `accountId`. */
 export function indexPollStatuses(

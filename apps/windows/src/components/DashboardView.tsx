@@ -7,8 +7,9 @@ import {
   Unlock,
 } from "lucide-react";
 import { useState } from "react";
+import { describeIntervalFloors, formatIntervalLabel } from "../core/refreshStatus";
 import {
-  MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
+  MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
   POLLING_INTERVAL_OPTIONS,
 } from "../core/settingsLimits";
 import { setWidgetClickThrough } from "../services/tauriBridge";
@@ -53,10 +54,9 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     triggerRefreshAccount,
   } = pulse;
 
-  // UI_DATA_SPEC.md §7.2.5: make the 30s remote Claude floor visible next to the selector.
-  const floorApplied = Object.values(pollStatuses).some(
-    (status) => status.intervalFloorApplied && status.pollState !== "paused",
-  );
+  // UI_DATA_SPEC.md §7.2.5: name each source whose own floor overrides the selection
+  // (e.g. `Claude Code 최소 5분`).
+  const floorHints = describeIntervalFloors(accounts, pollStatuses);
 
   const togglePositionLock = async () => {
     const next = !settings.widgetClickThrough;
@@ -100,7 +100,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
             />
 
             <label
-              title="사용량(%) 및 로컬 토큰 자동 갱신 주기 (Claude 원격 조회는 최소 30초 · 429 제한 시 자동 백오프)"
+              title={`사용량(%) 및 로컬 토큰 자동 갱신 주기 (Claude Code 연결은 요청 제한 보호를 위해 최소 ${formatIntervalLabel(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS)} · 429 제한 시 자동 백오프)`}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300"
             >
               <Clock className="h-3.5 w-3.5 text-slate-400" />
@@ -137,12 +137,12 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                   </option>
                 )}
               </select>
-              {floorApplied && (
+              {floorHints.length > 0 && (
                 <span
                   data-testid="polling-floor-hint"
                   className="border-l border-slate-700 pl-1.5 text-[11px] text-sky-400/90"
                 >
-                  Claude 최소 {MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS}초
+                  {floorHints.join(" · ")}
                 </span>
               )}
             </label>

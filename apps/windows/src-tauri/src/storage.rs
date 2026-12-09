@@ -1,8 +1,10 @@
 use crate::models::{
     AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
-    DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_WIDTH, LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS,
-    MIN_POLLING_INTERVAL_SECONDS,
+    DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_OPACITY, DEFAULT_WIDGET_WIDTH,
+    LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS, MAX_WIDGET_OPACITY, MIN_POLLING_INTERVAL_SECONDS,
+    MIN_WIDGET_OPACITY, WIDGET_COMPACT_MAX_HEIGHT, WIDGET_COMPACT_MIN_HEIGHT,
+    WIDGET_EXPANDED_MAX_HEIGHT, WIDGET_EXPANDED_MIN_HEIGHT, WIDGET_MAX_WIDTH, WIDGET_MIN_WIDTH,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -35,13 +37,6 @@ pub struct AppStorage {
     state: Mutex<PersistedState>,
 }
 
-const WIDGET_MIN_WIDTH: f64 = 260.0;
-const WIDGET_MAX_WIDTH: f64 = 1200.0;
-const WIDGET_COMPACT_MIN_HEIGHT: f64 = 76.0;
-const WIDGET_COMPACT_MAX_HEIGHT: f64 = 480.0;
-const WIDGET_EXPANDED_MIN_HEIGHT: f64 = 160.0;
-const WIDGET_EXPANDED_MAX_HEIGHT: f64 = 900.0;
-
 fn clamp_dimension(val: f64, fallback: f64, min: f64, max: f64) -> f64 {
     if !val.is_finite() {
         fallback
@@ -55,9 +50,11 @@ fn sanitize_settings(settings: &mut AppSettings) {
         settings.polling_interval_seconds = MIN_POLLING_INTERVAL_SECONDS;
     }
     settings.widget_opacity = if settings.widget_opacity.is_finite() {
-        settings.widget_opacity.clamp(0.25, 1.0)
+        settings
+            .widget_opacity
+            .clamp(MIN_WIDGET_OPACITY, MAX_WIDGET_OPACITY)
     } else {
-        0.92
+        DEFAULT_WIDGET_OPACITY
     };
     settings.widget_compact_width = clamp_dimension(
         settings.widget_compact_width,
@@ -308,6 +305,12 @@ mod tests {
         store.upsert_account(acct).expect("upsert");
 
         let mut custom_settings = AppSettings::default();
+        assert_eq!(
+            custom_settings.usd_to_krw_rate,
+            crate::tokens::pricing::embedded_pricing_catalog()
+                .currency_defaults
+                .usd_to_krw
+        );
         custom_settings.polling_interval_seconds = 10; // below 15s floor
         let saved = store.update_settings(custom_settings).expect("settings");
         assert_eq!(saved.polling_interval_seconds, MIN_POLLING_INTERVAL_SECONDS);

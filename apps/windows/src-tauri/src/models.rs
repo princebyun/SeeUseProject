@@ -231,9 +231,20 @@ pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 15;
 pub const MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS: u64 = 30;
 pub const LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 180;
 
+pub const DEFAULT_WIDGET_OPACITY: f64 = 0.92;
+pub const MIN_WIDGET_OPACITY: f64 = 0.25;
+pub const MAX_WIDGET_OPACITY: f64 = 1.0;
+
 pub const DEFAULT_WIDGET_WIDTH: f64 = 392.0;
 pub const DEFAULT_WIDGET_COMPACT_HEIGHT: f64 = 96.0;
 pub const DEFAULT_WIDGET_EXPANDED_HEIGHT: f64 = 356.0;
+
+pub const WIDGET_MIN_WIDTH: f64 = 260.0;
+pub const WIDGET_MAX_WIDTH: f64 = 1200.0;
+pub const WIDGET_COMPACT_MIN_HEIGHT: f64 = 76.0;
+pub const WIDGET_COMPACT_MAX_HEIGHT: f64 = 480.0;
+pub const WIDGET_EXPANDED_MIN_HEIGHT: f64 = 160.0;
+pub const WIDGET_EXPANDED_MAX_HEIGHT: f64 = 900.0;
 
 fn default_true() -> bool {
     true
@@ -253,15 +264,17 @@ fn default_widget_expanded_height() -> f64 {
 
 impl Default for AppSettings {
     fn default() -> Self {
+        let default_krw =
+            crate::tokens::pricing::embedded_pricing_catalog().currency_defaults.usd_to_krw;
         Self {
             quota_display_mode: QuotaDisplayMode::Used,
             compact_reset_mode: CompactResetMode::Datetime,
             polling_interval_seconds: DEFAULT_POLLING_INTERVAL_SECONDS,
             polling_interval_customized: false,
-            usd_to_krw_rate: 1420.0,
+            usd_to_krw_rate: default_krw,
             widget_always_on_top: true,
             widget_expanded: false,
-            widget_opacity: 0.92,
+            widget_opacity: DEFAULT_WIDGET_OPACITY,
             widget_click_through: false,
             widget_compact_width: DEFAULT_WIDGET_WIDTH,
             widget_compact_height: DEFAULT_WIDGET_COMPACT_HEIGHT,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   calculatePace,
+  DEFAULT_POLLING_INTERVAL_SECONDS,
+  DEFAULT_USD_TO_KRW_RATE,
   evaluateThreshold,
   formatCountdown,
   formatResetCompact,
@@ -8,8 +10,11 @@ import {
   formatShortLocalTime,
   formatStalePastResetLabel,
   isResetPast,
+  MIN_POLLING_INTERVAL_SECONDS,
   resolveDisplayPercentage,
 } from "../index";
+import { normalizeSettings } from "../../services/tauriBridge";
+import pricingJson from "../../../../../shared/pricing.json";
 
 describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
   const TZ = "Asia/Seoul";
@@ -243,5 +248,15 @@ describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
         TZ,
       ),
     ).toBe("리셋 지남 · 연결 확인 후 자동 재시도");
+  });
+
+  it("derives default KRW rate from shared/pricing.json and clamps polling floor (X2)", () => {
+    expect(DEFAULT_USD_TO_KRW_RATE).toBe(pricingJson.currencyDefaults.usdToKrw);
+    expect(DEFAULT_POLLING_INTERVAL_SECONDS).toBe(30);
+    expect(MIN_POLLING_INTERVAL_SECONDS).toBe(15);
+
+    const normalized = normalizeSettings({ pollingIntervalSeconds: 5 });
+    expect(normalized.pollingIntervalSeconds).toBe(MIN_POLLING_INTERVAL_SECONDS);
+    expect(normalized.usdToKrwRate).toBe(pricingJson.currencyDefaults.usdToKrw);
   });
 });

@@ -2,6 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import pricingFallback from "../../../../shared/pricing.json";
+import {
+  DEFAULT_POLLING_INTERVAL_SECONDS,
+  DEFAULT_USD_TO_KRW_RATE,
+  DEFAULT_WIDGET_COMPACT_HEIGHT,
+  DEFAULT_WIDGET_EXPANDED_HEIGHT,
+  DEFAULT_WIDGET_OPACITY,
+  DEFAULT_WIDGET_WIDTH,
+  MIN_POLLING_INTERVAL_SECONDS,
+} from "../core/settingsLimits";
 
 export type WidgetResizeDirection =
   | "East"
@@ -84,17 +93,17 @@ export function isTauriRuntime(): boolean {
 export const DEFAULT_SETTINGS: AppSettings = {
   quotaDisplayMode: "used" as QuotaDisplayMode,
   compactResetMode: "datetime" as CompactResetMode,
-  pollingIntervalSeconds: 30,
+  pollingIntervalSeconds: DEFAULT_POLLING_INTERVAL_SECONDS,
   pollingIntervalCustomized: false,
-  usdToKrwRate: pricingFallback.currencyDefaults.usdToKrw,
+  usdToKrwRate: DEFAULT_USD_TO_KRW_RATE,
   widgetAlwaysOnTop: true,
   widgetExpanded: false,
-  widgetOpacity: 0.92,
+  widgetOpacity: DEFAULT_WIDGET_OPACITY,
   widgetClickThrough: false,
-  widgetCompactWidth: 392,
-  widgetCompactHeight: 96,
-  widgetExpandedWidth: 392,
-  widgetExpandedHeight: 356,
+  widgetCompactWidth: DEFAULT_WIDGET_WIDTH,
+  widgetCompactHeight: DEFAULT_WIDGET_COMPACT_HEIGHT,
+  widgetExpandedWidth: DEFAULT_WIDGET_WIDTH,
+  widgetExpandedHeight: DEFAULT_WIDGET_EXPANDED_HEIGHT,
   showPaceMarker: true,
   customModelPricing: {},
 };
@@ -111,7 +120,7 @@ export function normalizeSettings(
     ...DEFAULT_SETTINGS,
     ...settings,
     pollingIntervalSeconds: Math.max(
-      15,
+      MIN_POLLING_INTERVAL_SECONDS,
       settings?.pollingIntervalSeconds ?? DEFAULT_SETTINGS.pollingIntervalSeconds,
     ),
     pollingIntervalCustomized: settings?.pollingIntervalCustomized ?? false,

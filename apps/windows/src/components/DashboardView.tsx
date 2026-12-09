@@ -7,6 +7,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { useState } from "react";
+import { POLLING_INTERVAL_OPTIONS } from "../core/settingsLimits";
 import { setWidgetClickThrough } from "../services/tauriBridge";
 import type { useUsagePulseState } from "../hooks/useUsagePulseState";
 import type { ProviderAccount } from "../types/models";
@@ -15,16 +16,6 @@ import { AccountQuotaCard } from "./AccountQuotaCard";
 import { DisplayModeToggle } from "./DisplayModeToggle";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
-
-const POLLING_INTERVAL_OPTIONS: ReadonlyArray<{
-  seconds: number;
-  label: string;
-}> = [
-  { seconds: 15, label: "15초" },
-  { seconds: 30, label: "30초" },
-  { seconds: 60, label: "60초" },
-  { seconds: 180, label: "3분" },
-];
 
 type PulseState = ReturnType<typeof useUsagePulseState>;
 

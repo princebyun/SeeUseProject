@@ -1,5 +1,6 @@
 import { RotateCcw } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { DEFAULT_USD_TO_KRW_RATE, MIN_USD_TO_KRW_RATE } from "../core/settingsLimits";
 import type { PricingCatalogPayload } from "../services/tauriBridge";
 import type { AppSettings, ModelPricingEntry } from "../types/models";
 import { Modal } from "./ui/Modal";
@@ -26,7 +27,8 @@ function PricingSettingsForm({
   onSave,
   onClose,
 }: Omit<PricingSettingsModalProps, "open">) {
-  const defaultKrw = catalog?.currencyDefaults.usdToKrw ?? 1420;
+  const defaultKrw =
+    catalog?.currencyDefaults.usdToKrw ?? DEFAULT_USD_TO_KRW_RATE;
   const [krwRate, setKrwRate] = useState<string>(
     String(settings.usdToKrwRate || defaultKrw),
   );
@@ -53,7 +55,10 @@ function PricingSettingsForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const nextKrw = Math.max(100, Number(krwRate) || defaultKrw);
+    const nextKrw = Math.max(
+      MIN_USD_TO_KRW_RATE,
+      Number(krwRate) || defaultKrw,
+    );
     await onSave({
       usdToKrwRate: nextKrw,
       customModelPricing: overrides,
@@ -95,7 +100,7 @@ function PricingSettingsForm({
           <input
             type="number"
             step="1"
-            min="100"
+            min={MIN_USD_TO_KRW_RATE}
             data-testid="pricing-krw-input"
             value={krwRate}
             onChange={(e) => setKrwRate(e.target.value)}

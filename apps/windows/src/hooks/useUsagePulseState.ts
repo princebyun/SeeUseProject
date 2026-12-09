@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MIN_POLLING_INTERVAL_SECONDS } from "../core/settingsLimits";
 import {
   DEFAULT_SETTINGS,
   detectAntigravity,
@@ -164,7 +165,9 @@ export function useUsagePulseState() {
 
   // Keep local token analytics refresh cadence synchronized with the selected polling interval.
   useEffect(() => {
-    const intervalMs = Math.max(15, settings.pollingIntervalSeconds) * 1000;
+    const intervalMs =
+      Math.max(MIN_POLLING_INTERVAL_SECONDS, settings.pollingIntervalSeconds) *
+      1000;
     const tokenTimer = window.setInterval(() => {
       void refreshTokenAnalytics();
     }, intervalMs);

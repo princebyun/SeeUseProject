@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import {
+  DEFAULT_WIDGET_OPACITY,
   formatKrw,
   formatResetCompact,
   formatShortLocalTime,
@@ -16,7 +17,12 @@ import {
   formatTokenCount,
   formatUsd,
   isResetPast,
+  MAX_WIDGET_OPACITY,
+  MIN_WIDGET_OPACITY,
   resolveDisplayPercentage,
+  SLIDER_MIN_WIDGET_OPACITY,
+  WIDGET_RESIZE_GUARD_MIN_HEIGHT,
+  WIDGET_RESIZE_GUARD_MIN_WIDTH,
   type StaleContext,
 } from "../core";
 import type { AccountQuotaSnapshot, ProviderAccount } from "../types/models";
@@ -146,7 +152,10 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   const enabledAccounts = accounts.filter((a) => a.enabled);
   const expanded = settings.widgetExpanded;
   const isLocked = settings.widgetClickThrough;
-  const opacity = Math.min(1, Math.max(0.25, settings.widgetOpacity || 0.92));
+  const opacity = Math.min(
+    MAX_WIDGET_OPACITY,
+    Math.max(MIN_WIDGET_OPACITY, settings.widgetOpacity || DEFAULT_WIDGET_OPACITY),
+  );
 
   // Widget always displays the current calendar month's token cost & ROI (never switched by Dashboard).
   const currentMonthSummary =
@@ -173,7 +182,10 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
       timerId = window.setTimeout(() => {
         const w = Math.round(window.innerWidth);
         const h = Math.round(window.innerHeight);
-        if (w >= 200 && h >= 60) {
+        if (
+          w >= WIDGET_RESIZE_GUARD_MIN_WIDTH &&
+          h >= WIDGET_RESIZE_GUARD_MIN_HEIGHT
+        ) {
           void saveWidgetSize(w, h)
             .then((saved) => applySettingsFromBackend(saved))
             .catch(() => {});
@@ -484,8 +496,8 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                   <span>투명도</span>
                   <input
                     type="range"
-                    min="0.35"
-                    max="1"
+                    min={SLIDER_MIN_WIDGET_OPACITY}
+                    max={MAX_WIDGET_OPACITY}
                     step="0.05"
                     value={opacity}
                     onChange={(e) =>

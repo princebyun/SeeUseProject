@@ -31,30 +31,22 @@ class QuotaParsingAndBackoffTest {
     }
 
     @Test
-    fun backoffRespectsRetryAfterAnd30MinuteCeiling() {
-        val dRetry = QuotaRepository.computeRateLimitBackoffSeconds(150L)
+    fun backoffRespectsRetryAfter() {
+        val dRetry = QuotaRepository.computeBackoffSeconds(150L)
         assertTrue(dRetry in 150L..165L)
-
-        val dMax = QuotaRepository.computeErrorBackoffSeconds(9)
-        assertTrue(dMax in 1800L..1815L)
     }
 
     @Test
-    fun rateLimitDelayIsFixedWhileErrorBackoffEscalates() {
-        // `delay` within `lo..lo + 15s jitter` (PROVIDER_SPECS.md §3, T15.2).
+    fun backoffDelayIsFixedForRateLimitAndErrors() {
+        // `delay` within `lo..lo + 15s jitter` (PROVIDER_SPECS.md §3, T15.2 / T16.2).
         fun within(delay: Long, lo: Long) = delay in lo..(lo + 15L)
 
-        // `429`: fixed 60s for `retry-after: 0`, a short value or none — no growth.
-        repeat(5) { assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(0L), 60L)) }
-        assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(5L), 60L))
-        assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(null), 60L))
+        // `429` with `retry-after: 0` / a short value, and `5xx` / network errors (no
+        // `Retry-After`): fixed 60s on every repeat — no growth.
+        repeat(5) { assertTrue(within(QuotaRepository.computeBackoffSeconds(0L), 60L)) }
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(5L), 60L))
+        repeat(5) { assertTrue(within(QuotaRepository.computeBackoffSeconds(null), 60L)) }
         // A long server `Retry-After` is honored as-is.
-        assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(3600L), 3600L))
-
-        // `5xx` / network errors keep escalating: 60 → 120 → 240 … → 1800 cap.
-        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(0), 60L))
-        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(1), 120L))
-        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(2), 240L))
-        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(10), 1800L))
+        assertTrue(within(QuotaRepository.computeBackoffSeconds(3600L), 3600L))
     }
 }

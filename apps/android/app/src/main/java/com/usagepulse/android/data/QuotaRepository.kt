@@ -10,7 +10,6 @@ import com.usagepulse.android.core.ResetTimeFormatter
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.random.Random
 
 class QuotaRepository(
@@ -18,7 +17,6 @@ class QuotaRepository(
     private val claudeClient: ClaudeQuotaClient = ClaudeQuotaClient()
 ) {
     private data class RuntimePollMeta(
-        var consecutiveFailures: Int = 0,
         var lastAttemptEpochMs: Long = 0L,
         var lastManualEpochMs: Long = 0L
     )
@@ -110,7 +108,6 @@ class QuotaRepository(
                 account.planLabel
             }
 
-            meta.consecutiveFailures = 0
             store.upsertAccountMetadata(
                 account.copy(
                     authStatus = AuthStatus.ACTIVE,
@@ -123,16 +120,13 @@ class QuotaRepository(
             store.saveSnapshot(snapshot)
             snapshot
         } catch (err: QuotaFetchException) {
-            val attempt = meta.consecutiveFailures
-            meta.consecutiveFailures = (attempt + 1).coerceAtMost(10)
-
             val updatedAccount = when (err) {
                 is QuotaFetchException.RateLimited ->
-                    accountWithBackoff(account, AuthStatus.RATE_LIMITED, nowMs, attempt, err.retryAfterSeconds)
+                    accountWithBackoff(account, AuthStatus.RATE_LIMITED, nowMs, err.retryAfterSeconds)
                 is QuotaFetchException.AuthExpired ->
                     account.copy(authStatus = AuthStatus.AUTH_EXPIRED, backoffUntil = null)
                 else ->
-                    accountWithBackoff(account, AuthStatus.ERROR, nowMs, attempt, retryAfterSeconds = null)
+                    accountWithBackoff(account, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
             }
             store.upsertAccountMetadata(updatedAccount)
             markStaleSnapshot(account, err.message ?: "조회 오류")
@@ -143,14 +137,9 @@ class QuotaRepository(
         account: ProviderAccount,
         status: AuthStatus,
         nowMs: Long,
-        attempt: Int,
         retryAfterSeconds: Long?
     ): ProviderAccount {
-        val delaySec = if (status == AuthStatus.RATE_LIMITED) {
-            computeRateLimitBackoffSeconds(retryAfterSeconds)
-        } else {
-            computeErrorBackoffSeconds(attempt)
-        }
+        val delaySec = computeBackoffSeconds(retryAfterSeconds)
         return account.copy(
             authStatus = status,
             backoffUntil = Instant.ofEpochMilli(nowMs + delaySec * 1000L).toString()
@@ -179,22 +168,15 @@ class QuotaRepository(
     companion object {
         private const val MANUAL_COOLDOWN_MS = 15_000L
         private const val MIN_BACKOFF_SECONDS = 60L
-        private const val MAX_BACKOFF_SECONDS = 1800L
 
         /**
-         * `429` retry delay, PROVIDER_SPECS.md §3 (T15.2, Windows parity):
-         * fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` that does not grow with consecutive
-         * `429`s (user decision); a longer `Retry-After` is honored as-is.
+         * Retry delay for every backoff error (`429`, `5xx`, network, parse), PROVIDER_SPECS.md §3
+         * (T15.2 / T16.2, Windows parity): fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` that
+         * does not grow with consecutive failures (user decision); a longer `Retry-After` is
+         * honored as-is.
          */
-        fun computeRateLimitBackoffSeconds(retryAfterSeconds: Long?): Long =
+        fun computeBackoffSeconds(retryAfterSeconds: Long?): Long =
             max(retryAfterSeconds ?: 0L, MIN_BACKOFF_SECONDS) + Random.nextLong(0L, 16L)
-
-        /** `5xx` / network backoff: `min(1800, 60 * 2^attempt) + jitter(0..15)`. */
-        fun computeErrorBackoffSeconds(attempt: Int): Long {
-            val shift = attempt.coerceIn(0, 5)
-            return min(MAX_BACKOFF_SECONDS, MIN_BACKOFF_SECONDS * (1L shl shift)) +
-                Random.nextLong(0L, 16L)
-        }
 
         @Volatile
         private var instance: QuotaRepository? = null

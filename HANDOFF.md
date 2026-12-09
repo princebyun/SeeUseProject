@@ -2,56 +2,35 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.17 (READY)** — Release `v0.2.5` (`D6`): bump monorepo version to `0.2.5` (Android `versionCode = 7`), update `README.md`, run full monorepo verification, build/package Release-only `releases/` artifacts (Windows Setup, Windows Portable, Android Release APK), delete `v0.2.4` files per Release Cleanup Rule, and report them.
-- **Last Completed**: **T12.16** — Cross-Stack Test Fixtures (`P9`, `C11`, `W11`, `A13`): extracted Rust `src-tauri/src/test_support.rs` (`sample_account`, `write_claude_creds`, `write_gemini_creds`, `serve_sequence`, `serve_once`, `local_iso`, `claude_assistant_jsonl_line`, `gemini_chat_json`, `read_token_index`), Windows Vitest `src/components/__tests__/testHelpers.ts` (`makePeriod`, `makePulse`, `mount`, `changeSelect`), Android `TestFixtures.kt` (`sampleAccount`, `createStore`, `legacySettingsJson`), table-driven §6 parity vectors in `SharedCoreParityTest.kt`, and offline-verified Gradle version catalog (`apps/android/gradle/libs.versions.toml`). Verified: `pnpm typecheck`, `pnpm test` (24/24), `cargo test --offline` (50 passed / 2 ignored), `cargo check --offline` (0 warnings), `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (BUILD SUCCESSFUL, 0 warnings).
-- **Files Being Edited**: None (clean after `T12.16` commit & push).
-- **Working Tree State**: clean after `T12.16` commit & push.
-- **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
+- **Current Task**: **IDLE (`v0.2.5` released — Phase 12 `T12.1`–`T12.17` complete)**
+- **Last Completed**: **T12.17** — Released `v0.2.5` (Android `versionCode = 7`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml`, and `apps/android/app/build.gradle.kts`, updated `README.md`, verified full monorepo (`pnpm typecheck`, `pnpm test` 24/24, `cargo test --offline` 50 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`), packaged the 3 Release-only `v0.2.5` artifacts into `releases/`, and deleted all 3 old `v0.2.4` files (`UsagePulse_Android_Release_v0.2.4.apk`, `UsagePulse_Windows_Portable_v0.2.4.exe`, `UsagePulse_Windows_Setup_v0.2.4_x64.exe`) per the Release Cleanup Rule.
+- **Files Being Edited**: None (clean after `T12.17` commit & push).
+- **Working Tree State**: clean after `T12.17` commit & push.
+- **Releases**: `releases/` holds **only** the 3 `v0.2.5` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files (`v0.2.4` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb` — then execute `T12.17` (bump to `0.2.5` / `versionCode = 7`, update `README.md`, build Release-only artifacts, clean `v0.2.4` in `releases/`).
+- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for next user request or Phase 13 planning.
 
-## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
+## Recent Completed Work (2026-12-09, Gemini 4 Neon)
 
-### User-reported field issues (brief §0A) — fix first
-- **F1 — Antigravity stale notice while Antigravity runs** (root cause verified):
-  - Antigravity's self-updater (agy `1.5.26`, 12-09 07:57) renamed the **running** binary to `agy.exe.old.<hash>`.
-  - `is_pid_running_agy` (`antigravity.rs:301-306`) accepts only the exact name `agy.exe`, so the live hub is rejected and every poll reports `SourceNotRunning` without even connecting.
-  - Fix: also accept `agy.exe.old.*` inside `~/.gemini/bin`, and keep the most specific error.
-  - Workaround: restart Antigravity.
-- **F2 — Claude CLI stuck on 429 since 12-08 14:00**:
-  - Polling the internal `/api/oauth/usage` every 15 s triggers long server `Retry-After` (≈ 51 min). This cause is inferred.
-  - Manual refresh bypasses backoff (verified).
-  - The app keeps using the access token it copied into the vault at import (verified). Claude Code rotates that token every 8 h (the file was rewritten 12-09 07:56), so the account cannot recover by itself.
-  - Fix:
-    - Read `.credentials.json` on every poll; never refresh the token.
-    - Poll Claude quota no more often than every 30 s (D7 decided).
-    - Make manual refresh honor `Retry-After`.
-    - Show the last success and next retry time in the banner and the widget.
-
-### Duplication & abstraction audit
-- **Scope**: read-only review of all ~14k lines of Rust / TS / Kotlin source plus a clone detector. Line numbers refer to commit `56a8d1a`. The TS core ↔ Kotlin core parity duplication is intentional and excluded.
-- **Estimated payoff**: about 1,800 lines removable (about 400 of them in tests).
-- **Verified bugs caused by duplication** (details and fix direction in brief §2):
-  - **B1**: Saving `PricingSettingsModal` forces polling to ≥ 60 s and can overwrite saved model price overrides, because the form state is frozen at first mount.
-  - **B2**: The account card's edit button does not open that account's edit row (same seed-once pattern).
-  - **B3**: Antigravity accounts are created at `$20.0` (`lib.rs:199`), while Gemini CLI and `pricing.json` use `$19.99`.
-  - **B4**: The Claude web-login placeholder plan `Claude Pro / Max` is never replaced by the discovered plan.
-  - **B5**: While any account is in backoff, the tray is redrawn and the full state is emitted every 5 s (`scheduler.rs` returns the cached snapshot as if fetched).
-  - **B6**: The tray tooltip (`{:.0}`, round-half-even) and the icon number (`round()`) disagree at x.5 %.
-  - **B7**: A missing reset shows `리셋 미정` on Windows but `리셋 시각 미정` in core and on Android.
-  - **B8**: The refresh tooltip says `15초 쿨다운`, but the actual cooldown is 5 s.
-  - **B9**: `update_account_metadata` never refreshes the tray.
-  - **B10**: The Android 4x2 widget uses the full reset label instead of the spec §3.3 compact format. **Needs a user decision.**
-  - **B11**: Android `PaceCalculator` uses `Instant.parse` only, so the Pace Marker likely disappears for `+00:00` timestamps on API ≤ 33. **Confirm on an emulator.**
-- **Biggest abstractions**:
-  - Generate TS types from the Rust IPC types (tauri-specta); the hand-mirrored copies have already drifted.
-  - Give settings limits, plan presets, event names and the 70/85 thresholds one source of truth each.
-  - Rust provider helpers: HTTP status policy, snapshot/window factories, scheduler `PollOutcome`.
-  - Windows `<Modal>` / `PROVIDER_META` / `PeriodCostCard`.
-  - Android `QuotaSyncCoordinator` and a shared widget row model.
-- **Proposed order**: `T12.1`–`T12.17` are listed in brief §9 (`T12.1` = F1, `T12.2` = F2). They are not yet in `TASKS.md`.
-
-## Recent Completed Work (2026-12-08, Gemini 4 Neon)
+### Phase 12 (`v0.2.5`, Android `versionCode = 7`) — Field Issues (F1–F2), Bug Fixes (B1–B11) & Cross-Stack Refactoring
+- Reference brief & user decisions D1–D9: [`docs/REFACTOR_AUDIT_HANDOFF.md`](docs/REFACTOR_AUDIT_HANDOFF.md).
+- **`T12.1` (`7860cd9`)**: Antigravity liveness (`is_agy_image_path`) accepts updater-renamed `agy.exe.old.<suffix>` in `~/.gemini/bin`; error specificity prevents HTTPS fallback connect failure from overwriting HTTP 401/5xx/Parse errors.
+- **`T12.2` (`73a38b5`)**: Claude `cli_oauth` switched to read-only `~/.claude/.credentials.json` on every poll (no vault copy, never refresh, stale hint without backoff); enforced 30s floor for remote Claude endpoints while keeping 15s floor for local sources; manual refresh honors active `429` `backoffUntil`; implemented `리셋 지남` + cause-specific staleness UI in cards/widgets and `shared/UI_DATA_SPEC.md` §3.4.
+- **`T12.3` (`44d704d`)**: Shared `<Modal>` mounting form content only while open (fixes B1/B2 form freezing & account edit seeding), removed polling interval field from pricing modal (D5), added `useAsyncAction` + modal Vitest suite.
+- **`T12.4` (`09c9333`)**: Single-source plan presets from `shared/pricing.json` (`Claude Team` $30 + `claude_pending` placeholder), placeholder auto-replacement on discovery without overwriting user edits (`planCustomized`), Antigravity price fixed to `$19.99`, unified account/web-session registration helpers.
+- **`T12.5` (`31300eb`)**: `PollOutcome { Fetched, Skipped }` stops 5s tray redraw/broadcast spam during backoff (B5), added `events.rs` (`EVT_*`, `broadcast_state`, `poll_and_broadcast`), refreshed tray in `update_account_metadata` (B9), refactored scheduler disposition helpers.
+- **`T12.6` (`4d4da53`)**: Added `quota_display.rs` (`ThresholdLevel`, `evaluate_threshold`, `resolve_display_percent`, `format_tray_tooltip`) with spec half-away-from-zero rounding (fixes B6) and §6 parity tests.
+- **`T12.7` (`0d32cd4`)**: Removed duplicate null-reset text branch in `ResetTimeDisplay` (`리셋 시각 미정`, B7) and unified `MANUAL_REFRESH_COOLDOWN_SECONDS = 5` across UI tooltip and Rust scheduler (B8).
+- **`T12.8` (`a697ccb`)**: Android `PaceCalculator` & `QuotaRepository` now use `ResetTimeFormatter.parseIsoInstant` (fixing `+00:00` on API ≤ 33, B11); 4×2 widget `DATETIME` switched to `formatResetCompact` (D1/B10); added Android `리셋 지남` staleness parity (D9).
+- **`T12.9` (`e1fac87`)**: Centralized Android 70/85 thresholds & Compose/Glance colors in core; refactored `StatusBarIconRenderer` onto `ThresholdEvaluator.resolveDisplay` (removing dead `providerBadge` branch).
+- **`T12.10` (`0282e56`)**: Centralized Windows settings defaults/limits (`settingsLimits.ts` + Rust consts), read default KRW rate from catalog, dropped duplicate `version` from `tauri.conf.json`.
+- **`T12.11` (`8d4a491`)**: Refactored Rust providers (`StatusPolicy`/`send_checked`/`read_text`, unified `providers/cli_creds.rs`, `WindowKind::default_cycle_seconds`/`counts_toward_peak`, `QuotaWindow`/`AccountQuotaSnapshot` factories, `resolve_remaining_fraction`, `seconds_until`, hint constructors).
+- **`T12.12` (`53890b8`)**: Refactored Rust core (`TokenScanCache::get_or_scan`, `CommandError`, `AppStorage::mutate`/`find_account`/`modify_settings`/`read_json_or_quarantine`, token parser `PeriodUsage`/`u64_field`, `RateCard`/`Pricer`, shared app/tray constants).
+- **`T12.13` (`8653f85`)**: Added offline-compatible Rust → TS IPC type generator (`schemars 0.8`, `ipc_schema.rs` → `ipc.generated.ts`, `TAURI_EVENTS`, `TauriCommandMap`, excluding `vault::AccountCredentials`) enforced by `ipc_typescript_bindings_are_up_to_date` drift test.
+- **`T12.14` (`7a91d07`)**: Refactored Windows TS UI (`PROVIDER_META`/`ProviderDot`/`isDeprecatedAuth`, `NoticeBanner`, `IconButton`, `PeriodCostCard`, `ResetTimeDisplay variant="inline"`, `tauriBridge` `invokeOr`/`EMPTY_*`, StrictMode-safe `useTauriEvent` + `settingsRef` + `UsagePulseState`, `monthKey`/`formatPlainUsd`/`formatRoi`/`toErrorMessage`).
+- **`T12.15` (`0396642`)**: Refactored Android (`UsagePulseApp` + `QuotaSyncCoordinator`, `NotificationChannels`/`PendingIntents`/`markAlertFiredIfNew`, shared `WidgetState`/`WidgetPalette`/`WidgetHeader`/`buildWidgetWindowRows`, `AndroidAppSettings.normalized()`, `SecureAccountStore` helpers, `ClaudeWeb`/`ClaudeCookieParser`, `UsagePulseColors` & Compose helpers, ViewModel in-flight refresh counter).
+- **`T12.16` (`b19b984`)**: Extracted shared test fixtures across all three stacks (`test_support.rs`, `testHelpers.ts`, `TestFixtures.kt`, table-driven §6 parity vectors, offline-verified `apps/android/gradle/libs.versions.toml`).
+- **`T12.17`**: Bumped to `0.2.5` (`versionCode = 7`), updated `README.md`, verified all builds/tests, packaged 3 Release-only `v0.2.5` artifacts in `releases/`, and removed all 3 `v0.2.4` files (`UsagePulse_Android_Release_v0.2.4.apk`, `UsagePulse_Windows_Portable_v0.2.4.exe`, `UsagePulse_Windows_Setup_v0.2.4_x64.exe`).
 
 ### Phase 11 (`v0.2.4`, Android `versionCode = 6`) — Calendar-Month Token Analytics, Month Selector & Current-Month Widget
 - **`T11.1` (`d7bfc8d`)**:
@@ -103,6 +82,7 @@
 - **Phase 9 (`T9.1` ~ `T9.4`, `v0.2.2`)**: Local token scan concurrency lock / corrupt cache self-heal / Antigravity dir pruning + Antigravity `5h` & weekly Gemini quota windows (`GetUserStatus` + `RetrieveUserQuotaSummary`, [`docs/PHASE9_HANDOFF.md`](docs/PHASE9_HANDOFF.md)).
 - **Phase 10 (`T10.1` ~ `T10.3`, `v0.2.3`)**: Floating widget 8-direction mouse resize + persisted dimensions, `위치 잠금` lock (click-through + drag + resize lock), and unified `30s` default auto-polling (`15초/30초/60초/3분` Dashboard selector synced with local token scan).
 - **Phase 11 (`T11.1` ~ `T11.2`, `v0.2.4`)**: Current-device-only token notice, calendar-based token aggregation (Today / Calendar Week Mon–Sun / Calendar Month `YYYY-MM`, 400-day retention + v2 index auto-backfill), Dashboard month selector, and Floating Widget pinned to current calendar month.
+- **Phase 12 (`T12.1` ~ `T12.17`, `v0.2.5`)**: Field issue fixes (Antigravity `agy.exe.old.*` updater liveness, read-only Claude CLI polling, 30s remote floor, 429 `Retry-After` manual-refresh protection, `리셋 지남` staleness UI), B1–B11 bug fixes, offline Rust→TS IPC type generation, cross-stack Rust/TS/Android refactor (`QuotaSyncCoordinator`, shared widget row model, `<Modal>`/`PROVIDER_META`/`PeriodCostCard`/StrictMode-safe `useTauriEvent`), shared test fixtures, and Android `libs.versions.toml`.
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
@@ -114,6 +94,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.4.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.4_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.4.apk` (Signed installable Android Release `.apk`, `versionCode 6`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.5.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.5_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.5.apk` (Signed installable Android Release `.apk`, `versionCode 7`)

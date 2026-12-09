@@ -1,7 +1,5 @@
 package com.usagepulse.android.core
 
-import java.time.Instant
-
 data class PaceInfo(
     val showPaceMarker: Boolean,
     val elapsedPercent: Double,
@@ -32,11 +30,8 @@ object PaceCalculator {
             return emptyPace()
         }
 
-        val resetMs = try {
-            Instant.parse(resetsAtIso).toEpochMilli()
-        } catch (_: Exception) {
-            return emptyPace()
-        }
+        val resetMs = ResetTimeFormatter.parseIsoInstant(resetsAtIso)?.toEpochMilli()
+            ?: return emptyPace()
 
         val cycleSec = cycleDurationSeconds?.takeIf { it > 0L }
             ?: windowKind.defaultCycleSeconds

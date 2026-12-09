@@ -53,6 +53,8 @@ import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
+import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.ui.toComposeColor
 
@@ -313,6 +315,22 @@ private fun MobileAccountCard(
     val threshold = ThresholdEvaluator.evaluate(peak)
     val accent = threshold.toComposeColor()
 
+    val backoffUntilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)?.toEpochMilli()
+    val isRateLimitedBackoffActive =
+        account.authStatus == AuthStatus.RATE_LIMITED &&
+            backoffUntilMs != null &&
+            nowEpochMs < backoffUntilMs
+    val lastSuccessText = ResetTimeFormatter.formatShortLocalTime(account.lastSuccessAt, nowEpochMs)
+    val retryTimeText = ResetTimeFormatter.formatShortLocalTime(account.backoffUntil, nowEpochMs)
+    val staleContext = StaleContext(
+        isStale = snapshot?.isStale == true || account.authStatus != AuthStatus.ACTIVE,
+        authStatus = account.authStatus,
+        authMethod = account.authMethod,
+        provider = account.provider,
+        backoffUntil = account.backoffUntil,
+        errorMessage = snapshot?.errorMessage
+    )
+
     val providerBg = Color(0x33F97316)
     val providerFg = Color(0xFFFDBA74)
 
@@ -366,7 +384,10 @@ private fun MobileAccountCard(
                 }
 
                 Row {
-                    IconButton(onClick = onRefresh) {
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !isRateLimitedBackoffActive
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = "계정 새로고침")
                     }
                     IconButton(onClick = onDelete) {
@@ -380,16 +401,31 @@ private fun MobileAccountCard(
             }
 
             if (account.authStatus == AuthStatus.AUTH_EXPIRED) {
+                val suffix = lastSuccessText?.let { " (마지막 성공 $it)" }.orEmpty()
                 Text(
-                    text = "인증이 만료되었습니다. 계정을 다시 연결해 주세요.",
+                    text = "인증이 만료되었습니다. 계정을 다시 연결해 주세요.$suffix",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFFFCA5A5)
                 )
             } else if (account.authStatus == AuthStatus.RATE_LIMITED) {
+                val parts = listOfNotNull(
+                    lastSuccessText?.let { "마지막 성공 $it" },
+                    retryTimeText?.let { "$it 이후 재시도" } ?: "백오프 후 자동 재시도"
+                ).joinToString(" · ")
                 Text(
-                    text = "429 요청 제한 보호 중 — 마지막 스냅샷을 표시하며 백오프 후 자동 갱신됩니다.",
+                    text = "429 요청 제한 — $parts",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFFFCD34D)
+                )
+            } else if (account.authStatus == AuthStatus.ERROR) {
+                val parts = listOfNotNull(
+                    lastSuccessText?.let { "마지막 성공 $it" },
+                    retryTimeText?.let { "$it 이후 자동 재시도" } ?: "연결 확인 후 자동 재시도"
+                ).joinToString(" · ")
+                Text(
+                    text = "조회 오류 — $parts",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFFCA5A5)
                 )
             }
 
@@ -402,7 +438,8 @@ private fun MobileAccountCard(
                         window = win,
                         displayMode = displayMode,
                         nowEpochMs = nowEpochMs,
-                        showPaceMarker = showPaceMarker
+                        showPaceMarker = showPaceMarker,
+                        staleContext = staleContext
                     )
                 }
             } else {

@@ -25,6 +25,7 @@ import com.usagepulse.android.core.PaceVerdict
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.WindowKind
 import com.usagepulse.android.ui.toComposeColor
@@ -38,9 +39,12 @@ fun QuotaGaugeRow(
     nowEpochMs: Long,
     modifier: Modifier = Modifier,
     /** User setting (UI_DATA_SPEC.md §4.3); `false` hides tick, verdict badge & elapsed %. */
-    showPaceMarker: Boolean = true
+    showPaceMarker: Boolean = true,
+    staleContext: StaleContext? = null
 ) {
     val pct = ThresholdEvaluator.resolveDisplay(window.usedPercent, displayMode, decimals = 1)
+    val isStalePastReset = staleContext?.isStale == true &&
+        ResetTimeFormatter.isResetPast(window.resetsAt, nowEpochMs)
     val pace = PaceCalculator.calculate(
         windowKind = window.windowKind,
         cycleDurationSeconds = window.cycleDurationSeconds,
@@ -49,8 +53,8 @@ fun QuotaGaugeRow(
         nowEpochMs = nowEpochMs,
         displayMode = displayMode
     )
-    val renderPace = showPaceMarker && pace.showPaceMarker
-    val barColor = pct.threshold.toComposeColor()
+    val renderPace = !isStalePastReset && showPaceMarker && pace.showPaceMarker
+    val barColor = if (isStalePastReset) Color(0xFF475569) else pct.threshold.toComposeColor()
     val trackColor = Color(0xFF1E293B)
 
     val extraBadge = if (
@@ -85,7 +89,11 @@ fun QuotaGaugeRow(
                     text = window.label,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (isStalePastReset) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
                 )
 
                 if (renderPace) {
@@ -119,10 +127,22 @@ fun QuotaGaugeRow(
             }
 
             Text(
-                text = pct.formattedWithVerb,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                color = barColor
+                text = if (isStalePastReset) {
+                    "마지막 값 ${pct.formattedWithVerb}"
+                } else {
+                    pct.formattedWithVerb
+                },
+                style = if (isStalePastReset) {
+                    MaterialTheme.typography.labelMedium
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                fontWeight = if (isStalePastReset) FontWeight.Normal else FontWeight.Bold,
+                color = if (isStalePastReset) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    barColor
+                }
             )
         }
 
@@ -175,14 +195,26 @@ fun QuotaGaugeRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = ResetTimeFormatter.formatResetFull(
+            val resetText = if (isStalePastReset) {
+                ResetTimeFormatter.formatStalePastResetLabel(
+                    ctx = requireNotNull(staleContext),
+                    nowEpochMs = nowEpochMs
+                )
+            } else {
+                ResetTimeFormatter.formatResetFull(
                     resetIso = window.resetsAt,
                     windowKind = window.windowKind,
                     nowEpochMs = nowEpochMs
-                ),
+                )
+            }
+            Text(
+                text = resetText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isStalePastReset) {
+                    Color(0xFFFCD34D)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
 
             if (renderPace) {

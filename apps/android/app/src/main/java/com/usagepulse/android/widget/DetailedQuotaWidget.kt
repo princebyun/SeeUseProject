@@ -30,6 +30,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.usagepulse.android.MainActivity
+import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.ThresholdEvaluator
@@ -142,26 +143,31 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                         )
                                     )
                                 } else {
+                                    val isAccountStale =
+                                        snap?.isStale == true || acct.authStatus != AuthStatus.ACTIVE
                                     windows.forEach { win ->
                                         val pct = ThresholdEvaluator.resolveDisplay(
                                             win.usedPercent,
                                             settings.quotaDisplayMode
                                         )
-                                        val resetLabel =
-                                            if (settings.compactResetMode == CompactResetMode.DATETIME) {
-                                                ResetTimeFormatter.formatResetFull(
-                                                    resetIso = win.resetsAt,
-                                                    windowKind = win.windowKind,
-                                                    nowEpochMs = nowMs
-                                                )
-                                            } else {
-                                                ResetTimeFormatter.formatResetCompact(
-                                                    resetIso = win.resetsAt,
-                                                    windowKind = win.windowKind,
-                                                    mode = CompactResetMode.COUNTDOWN,
-                                                    nowEpochMs = nowMs
-                                                )
-                                            }
+                                        val isStalePast = isAccountStale &&
+                                            ResetTimeFormatter.isResetPast(win.resetsAt, nowMs)
+                                        // D1 / B10: follow UI_DATA_SPEC.md §3.3 compact format in both modes
+                                        val resetLabel = if (isStalePast) {
+                                            "리셋 지남"
+                                        } else {
+                                            ResetTimeFormatter.formatResetCompact(
+                                                resetIso = win.resetsAt,
+                                                windowKind = win.windowKind,
+                                                mode = settings.compactResetMode,
+                                                nowEpochMs = nowMs
+                                            )
+                                        }
+                                        val barColor = if (isStalePast) {
+                                            ColorProvider(Color(0xFF475569))
+                                        } else {
+                                            UsagePulseWidgetUpdater.thresholdColorProvider(pct.threshold)
+                                        }
 
                                         Column(
                                             modifier = GlanceModifier
@@ -175,7 +181,9 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                 Text(
                                                     text = win.shortLabel,
                                                     style = TextStyle(
-                                                        color = ColorProvider(Color(0xFFCBD5E1)),
+                                                        color = ColorProvider(
+                                                            if (isStalePast) Color(0xFF94A3B8) else Color(0xFFCBD5E1)
+                                                        ),
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Medium
                                                     )
@@ -184,7 +192,9 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                 Text(
                                                     text = resetLabel,
                                                     style = TextStyle(
-                                                        color = ColorProvider(Color(0xFF94A3B8)),
+                                                        color = ColorProvider(
+                                                            if (isStalePast) Color(0xFFFCD34D) else Color(0xFF94A3B8)
+                                                        ),
                                                         fontSize = 10.sp
                                                     ),
                                                     modifier = GlanceModifier
@@ -194,13 +204,21 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                         )
                                                 )
                                                 Text(
-                                                    text = pct.formattedPercent,
+                                                    text = if (isStalePast) {
+                                                        "마지막 ${pct.formattedPercent}"
+                                                    } else {
+                                                        pct.formattedPercent
+                                                    },
                                                     style = TextStyle(
-                                                        color = UsagePulseWidgetUpdater.thresholdColorProvider(
-                                                            pct.threshold
-                                                        ),
+                                                        color = if (isStalePast) {
+                                                            ColorProvider(Color(0xFF94A3B8))
+                                                        } else {
+                                                            UsagePulseWidgetUpdater.thresholdColorProvider(
+                                                                pct.threshold
+                                                            )
+                                                        },
                                                         fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = if (isStalePast) FontWeight.Normal else FontWeight.Bold
                                                     )
                                                 )
                                             }
@@ -211,9 +229,7 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                     .fillMaxWidth()
                                                     .height(6.dp)
                                                     .padding(top = 2.dp),
-                                                color = UsagePulseWidgetUpdater.thresholdColorProvider(
-                                                    pct.threshold
-                                                ),
+                                                color = barColor,
                                                 backgroundColor = ColorProvider(Color(0xFF1E293B))
                                             )
                                         }

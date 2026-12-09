@@ -26,6 +26,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.usagepulse.android.MainActivity
+import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.data.SecureAccountStore
@@ -89,7 +90,10 @@ class CompactQuotaWidget : GlanceAppWidget() {
                     )
                 } else {
                     accounts.take(2).forEach { acct ->
-                        val win = snapshots[acct.accountId]?.windows?.firstOrNull()
+                        val snap = snapshots[acct.accountId]
+                        val win = snap?.windows?.firstOrNull()
+                        val isAccountStale =
+                            snap?.isStale == true || acct.authStatus != AuthStatus.ACTIVE
                         Row(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
@@ -110,25 +114,37 @@ class CompactQuotaWidget : GlanceAppWidget() {
                                     win.usedPercent,
                                     settings.quotaDisplayMode
                                 )
-                                val resetCompact = ResetTimeFormatter.formatResetCompact(
-                                    resetIso = win.resetsAt,
-                                    windowKind = win.windowKind,
-                                    mode = settings.compactResetMode,
-                                    nowEpochMs = nowMs
-                                )
+                                val isStalePast = isAccountStale &&
+                                    ResetTimeFormatter.isResetPast(win.resetsAt, nowMs)
+                                val resetCompact = if (isStalePast) {
+                                    "리셋 지남"
+                                } else {
+                                    ResetTimeFormatter.formatResetCompact(
+                                        resetIso = win.resetsAt,
+                                        windowKind = win.windowKind,
+                                        mode = settings.compactResetMode,
+                                        nowEpochMs = nowMs
+                                    )
+                                }
                                 Text(
                                     text = "${win.shortLabel} ${pct.formattedPercent}",
                                     style = TextStyle(
-                                        color = UsagePulseWidgetUpdater.thresholdColorProvider(pct.threshold),
+                                        color = if (isStalePast) {
+                                            ColorProvider(Color(0xFF94A3B8))
+                                        } else {
+                                            UsagePulseWidgetUpdater.thresholdColorProvider(pct.threshold)
+                                        },
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = if (isStalePast) FontWeight.Normal else FontWeight.Bold
                                     ),
                                     modifier = GlanceModifier.padding(end = 6.dp)
                                 )
                                 Text(
                                     text = resetCompact,
                                     style = TextStyle(
-                                        color = ColorProvider(Color(0xFF94A3B8)),
+                                        color = ColorProvider(
+                                            if (isStalePast) Color(0xFFFCD34D) else Color(0xFF94A3B8)
+                                        ),
                                         fontSize = 10.sp
                                     ),
                                     modifier = GlanceModifier.clickable(

@@ -163,4 +163,80 @@ class SharedCoreParityTest {
             )
         )
     }
+
+    @Test
+    fun paceCalculatorParsesClaudeOffsetTimestampsOnAllApiLevels() {
+        // B11 regression vector: Claude sends `+00:00` offset timestamps, not `Z`.
+        val nowMs = ResetTimeFormatter.parseIsoInstant("2026-12-07T05:00:00+00:00")!!.toEpochMilli()
+        val resetWithOffset = "2026-12-07T07:30:00.000000+00:00" // 2.5h left of 5h -> 50% elapsed
+
+        val pace = PaceCalculator.calculate(
+            windowKind = WindowKind.ROLLING_5H,
+            cycleDurationSeconds = 18_000L,
+            usedPercent = 72.0,
+            resetsAtIso = resetWithOffset,
+            nowEpochMs = nowMs,
+            displayMode = QuotaDisplayMode.USED
+        )
+        assertTrue(pace.showPaceMarker)
+        assertEquals(50.0, pace.elapsedPercent, 0.01)
+        assertEquals(PaceVerdict.OVER_PACE, pace.verdict)
+    }
+
+    @Test
+    fun stalePastResetLabelsMatchWindowsAndUiDataSpecSection3_4() {
+        val nowMs = ResetTimeFormatter.parseIsoInstant("2026-12-09T08:07:00+09:00")!!.toEpochMilli()
+        assertTrue(ResetTimeFormatter.isResetPast("2026-12-08T18:29:00+09:00", nowMs))
+        assertFalse(ResetTimeFormatter.isResetPast("2026-12-09T12:00:00+09:00", nowMs))
+
+        assertEquals(
+            "12/08 14:00",
+            ResetTimeFormatter.formatShortLocalTime("2026-12-08T14:00:37+09:00", nowMs, kst)
+        )
+        assertEquals(
+            "08:58",
+            ResetTimeFormatter.formatShortLocalTime("2026-12-09T08:58:18+09:00", nowMs, kst)
+        )
+
+        assertEquals(
+            "리셋 지남 · 08:58 자동 재시도",
+            ResetTimeFormatter.formatStalePastResetLabel(
+                StaleContext(
+                    isStale = true,
+                    authStatus = AuthStatus.RATE_LIMITED,
+                    authMethod = AuthMethod.WEB_SESSION,
+                    provider = ProviderType.CLAUDE,
+                    backoffUntil = "2026-12-09T08:58:18+09:00"
+                ),
+                nowMs,
+                kst
+            )
+        )
+        assertEquals(
+            "리셋 지남 · 다시 로그인 필요",
+            ResetTimeFormatter.formatStalePastResetLabel(
+                StaleContext(
+                    isStale = true,
+                    authStatus = AuthStatus.AUTH_EXPIRED,
+                    authMethod = AuthMethod.WEB_SESSION,
+                    provider = ProviderType.CLAUDE
+                ),
+                nowMs,
+                kst
+            )
+        )
+        assertEquals(
+            "리셋 지남 · 연결 확인 후 자동 재시도",
+            ResetTimeFormatter.formatStalePastResetLabel(
+                StaleContext(
+                    isStale = true,
+                    authStatus = AuthStatus.ERROR,
+                    authMethod = AuthMethod.WEB_SESSION,
+                    provider = ProviderType.CLAUDE
+                ),
+                nowMs,
+                kst
+            )
+        )
+    }
 }

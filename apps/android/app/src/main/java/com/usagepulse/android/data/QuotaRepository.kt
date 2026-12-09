@@ -5,6 +5,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
+import com.usagepulse.android.core.ResetTimeFormatter
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
@@ -68,12 +69,11 @@ class QuotaRepository(
         if (!isManual && account.authStatus == AuthStatus.AUTH_EXPIRED) return null
 
         val nowMs = System.currentTimeMillis()
-        if (!isManual && !account.backoffUntil.isNullOrBlank()) {
-            val untilMs = try {
-                Instant.parse(account.backoffUntil).toEpochMilli()
-            } catch (_: Exception) {
-                0L
-            }
+        val honorBackoff = !isManual || account.authStatus == AuthStatus.RATE_LIMITED
+        if (honorBackoff && !account.backoffUntil.isNullOrBlank()) {
+            val untilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)
+                ?.toEpochMilli()
+                ?: 0L
             if (nowMs < untilMs) {
                 return store.snapshotsFlow.value[account.accountId]
             }

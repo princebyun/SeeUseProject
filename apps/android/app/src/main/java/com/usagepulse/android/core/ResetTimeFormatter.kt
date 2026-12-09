@@ -13,6 +13,15 @@ data class CountdownStrings(
     val withSuffix: String
 )
 
+data class StaleContext(
+    val isStale: Boolean,
+    val authStatus: AuthStatus,
+    val authMethod: AuthMethod,
+    val provider: ProviderType,
+    val backoffUntil: String? = null,
+    val errorMessage: String? = null
+)
+
 object ResetTimeFormatter {
 
     private fun dayOfWeekKo(dow: DayOfWeek): String = when (dow) {
@@ -136,4 +145,75 @@ object ResetTimeFormatter {
         }
         return "${formatDateWithDayKo(resetLocal)} $time24"
     }
+
+    /**
+     * Returns true when [resetIso] parses to an instant strictly earlier than [nowEpochMs].
+     */
+    fun isResetPast(resetIso: String?, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        val resetInstant = parseIsoInstant(resetIso) ?: return false
+        return resetInstant.toEpochMilli() < nowEpochMs
+    }
+
+    /**
+     * Concise local timestamp for staleness banners & retry notices:
+     * - Same local day as [nowEpochMs]: "HH:MM" (e.g., "08:58")
+     * - Different local day: "MM/DD HH:MM" (e.g., "12/08 14:00")
+     */
+    fun formatShortLocalTime(
+        iso: String?,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String? {
+        val targetInstant = parseIsoInstant(iso) ?: return null
+        val nowLocal = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId)
+        val targetLocal = targetInstant.atZone(zoneId)
+        val time24 = formatTime24(targetLocal.hour, targetLocal.minute)
+        return if (nowLocal.toLocalDate() == targetLocal.toLocalDate()) {
+            time24
+        } else {
+            "${pad2(targetLocal.monthValue)}/${pad2(targetLocal.dayOfMonth)} $time24"
+        }
+    }
+
+    /**
+     * Cause-specific user action text for stale past-reset windows (UI_DATA_SPEC.md §3.4).
+     */
+    fun resolveStaleResetActionKo(
+        ctx: StaleContext,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        if (ctx.authStatus == AuthStatus.RATE_LIMITED) {
+            val retryText = formatShortLocalTime(ctx.backoffUntil, nowEpochMs, zoneId)
+            return if (retryText != null) "$retryText 자동 재시도" else "자동 재시도 대기"
+        }
+        if (ctx.authStatus == AuthStatus.AUTH_EXPIRED) {
+            return if (ctx.authMethod == AuthMethod.OAUTH_PKCE) {
+                "계정 삭제 필요"
+            } else {
+                "다시 로그인 필요"
+            }
+        }
+        if (ctx.authStatus == AuthStatus.ACTIVE) {
+            if (ctx.provider == ProviderType.CLAUDE && ctx.authMethod == AuthMethod.CLI_OAUTH) {
+                return "Claude Code를 실행하면 갱신됩니다"
+            }
+            if (ctx.provider == ProviderType.GEMINI && ctx.authMethod == AuthMethod.ANTIGRAVITY_LOCAL) {
+                return "Antigravity를 실행하면 갱신됩니다"
+            }
+            if (ctx.provider == ProviderType.GEMINI && ctx.authMethod == AuthMethod.CLI_OAUTH) {
+                return "Gemini CLI를 실행하면 갱신됩니다"
+            }
+        }
+        return "연결 확인 후 자동 재시도"
+    }
+
+    /**
+     * Formats stale past-reset label per UI_DATA_SPEC.md §3.4 (parity with Windows).
+     */
+    fun formatStalePastResetLabel(
+        ctx: StaleContext,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String = "리셋 지남 · ${resolveStaleResetActionKo(ctx, nowEpochMs, zoneId)}"
 }

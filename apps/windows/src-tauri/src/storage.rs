@@ -351,7 +351,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{AuthMethod, AuthStatus, ProviderType};
+    use crate::models::{AuthMethod, ProviderType};
+    use crate::test_support::sample_account;
     use tempfile::tempdir;
 
     #[test]
@@ -359,22 +360,14 @@ mod tests {
         let dir = tempdir().expect("tempdir");
         let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init store");
 
-        let acct = ProviderAccount {
-            account_id: "acct-1".to_string(),
-            provider: ProviderType::Claude,
-            alias: "Personal".to_string(),
-            email_or_identifier: Some("dev@example.com".to_string()),
-            organization_id: Some("org-123".to_string()),
-            auth_method: AuthMethod::WebSession,
-            plan_label: Some("Max 5x".to_string()),
-            monthly_subscription_usd: 100.0,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: "2026-12-07T03:00:00Z".to_string(),
-            last_success_at: None,
-            backoff_until: None,
-        };
+        let mut acct = sample_account(
+            "acct-1",
+            ProviderType::Claude,
+            "Personal",
+            AuthMethod::WebSession,
+        );
+        acct.email_or_identifier = Some("dev@example.com".to_string());
+        acct.organization_id = Some("org-123".to_string());
         store.upsert_account(acct).expect("upsert");
 
         let mut custom_settings = AppSettings::default();

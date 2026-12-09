@@ -1,11 +1,10 @@
 package com.usagepulse.android.widget
 
+import com.usagepulse.android.TestFixtures
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
-import com.usagepulse.android.core.AuthMethod
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.CompactResetMode
-import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.QuotaWindow
@@ -13,8 +12,6 @@ import com.usagepulse.android.core.StatusBarHeaderMode
 import com.usagepulse.android.core.ThresholdLevel
 import com.usagepulse.android.core.WindowKind
 import com.usagepulse.android.data.ClaudeQuotaClient
-import com.usagepulse.android.data.InMemoryKeyValueBackend
-import com.usagepulse.android.data.SecureAccountStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,13 +23,9 @@ class WidgetComponentsTest {
     @Test
     fun `buildWidgetWindowRows formats fresh and stale past-reset rows consistently for widgets`() {
         val nowMs = Instant.parse("2026-12-09T05:00:00Z").toEpochMilli()
-        val account = ProviderAccount(
+        val account = TestFixtures.sampleAccount(
             accountId = "acct-1",
-            provider = ProviderType.CLAUDE,
-            alias = "Personal",
-            authMethod = AuthMethod.WEB_SESSION,
-            authStatus = AuthStatus.RATE_LIMITED,
-            createdAt = "2026-12-08T00:00:00Z"
+            authStatus = AuthStatus.RATE_LIMITED
         )
         val snapshot = AccountQuotaSnapshot(
             accountId = "acct-1",
@@ -99,7 +92,7 @@ class WidgetComponentsTest {
 
     @Test
     fun `markAlertFiredIfNew fires once and MonthlyExtra is excluded from peak`() {
-        val store = SecureAccountStore(InMemoryKeyValueBackend(), InMemoryKeyValueBackend())
+        val (_, _, store) = TestFixtures.createStore()
         assertTrue(store.markAlertFiredIfNew("acct:5h:ts:70"))
         assertFalse(store.markAlertFiredIfNew("acct:5h:ts:70"))
         assertTrue(store.hasAlertFired("acct:5h:ts:70"))

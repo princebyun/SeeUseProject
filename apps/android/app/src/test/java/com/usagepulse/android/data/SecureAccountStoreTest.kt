@@ -1,8 +1,7 @@
 package com.usagepulse.android.data
 
+import com.usagepulse.android.TestFixtures
 import com.usagepulse.android.core.AndroidAppSettings
-import com.usagepulse.android.core.AuthMethod
-import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.StatusBarHeaderMode
 import org.junit.Assert.assertEquals
@@ -15,24 +14,17 @@ class SecureAccountStoreTest {
 
     @Test
     fun isolatesMultiAccountClaudeCredentialsAndRedactsSecretsInToString() {
-        val secretBackend = InMemoryKeyValueBackend()
-        val metadataBackend = InMemoryKeyValueBackend()
-        val store = SecureAccountStore(secretBackend, metadataBackend)
+        val (_, metadataBackend, store) = TestFixtures.createStore()
 
-        val claudePersonal = ProviderAccount(
+        val claudePersonal = TestFixtures.sampleAccount(
             accountId = "c-personal",
-            provider = ProviderType.CLAUDE,
             alias = "Personal",
-            authMethod = AuthMethod.WEB_SESSION,
-            planLabel = "Claude Max (5x)",
-            createdAt = "2026-12-07T03:00:00Z"
+            planLabel = "Claude Max (5x)"
         )
-        val claudeWork = ProviderAccount(
+        val claudeWork = TestFixtures.sampleAccount(
             accountId = "c-work",
-            provider = ProviderType.CLAUDE,
             alias = "Work",
             emailOrIdentifier = "work@company.com",
-            authMethod = AuthMethod.WEB_SESSION,
             planLabel = "Claude Pro",
             createdAt = "2026-12-07T03:05:00Z"
         )
@@ -66,26 +58,17 @@ class SecureAccountStoreTest {
 
     @Test
     fun legacyDualSettingLoadsAsSinglePeakAndPersistsNormalizedSetting() {
-        val secretBackend = InMemoryKeyValueBackend()
-        val metadataBackend = InMemoryKeyValueBackend()
-        metadataBackend.putString(
-            "settings_v1",
-            """
-            {
-              "quotaDisplayMode": "remaining",
-              "compactResetMode": "countdown",
-              "pollingIntervalSeconds": 120,
-              "statusBarEnabled": true,
-              "statusBarMode": "dual_claude_gemini",
-              "thresholdAlertsEnabled": false,
-              "resetCompletedAlertsEnabled": true
-            }
-            """.trimIndent()
-        )
+        val (_, metadataBackend, store) = TestFixtures.createStore { _, metadata ->
+            metadata.putString(
+                "settings_v1",
+                TestFixtures.legacySettingsJson(
+                    statusBarMode = "dual_claude_gemini",
+                    pollingIntervalSeconds = 120L
+                )
+            )
+        }
 
-        val store = SecureAccountStore(secretBackend, metadataBackend)
         val loaded = store.settingsFlow.value
-
         assertEquals(StatusBarHeaderMode.SINGLE_PEAK, loaded.statusBarMode)
         assertEquals(120L, loaded.pollingIntervalSeconds)
         assertFalse(loaded.thresholdAlertsEnabled)
@@ -99,25 +82,17 @@ class SecureAccountStoreTest {
 
     @Test
     fun legacySettingsWithoutShowPaceMarkerLoadAsTrueAndFalsePersists() {
-        val secretBackend = InMemoryKeyValueBackend()
-        val metadataBackend = InMemoryKeyValueBackend()
         // v0.2.0 settings_v1 written before the showPaceMarker key existed.
-        metadataBackend.putString(
-            "settings_v1",
-            """
-            {
-              "quotaDisplayMode": "remaining",
-              "compactResetMode": "countdown",
-              "pollingIntervalSeconds": 240,
-              "statusBarEnabled": true,
-              "statusBarMode": "single_peak",
-              "thresholdAlertsEnabled": false,
-              "resetCompletedAlertsEnabled": true
-            }
-            """.trimIndent()
-        )
+        val (secretBackend, metadataBackend, store) = TestFixtures.createStore { _, metadata ->
+            metadata.putString(
+                "settings_v1",
+                TestFixtures.legacySettingsJson(
+                    statusBarMode = "single_peak",
+                    pollingIntervalSeconds = 240L
+                )
+            )
+        }
 
-        val store = SecureAccountStore(secretBackend, metadataBackend)
         val loaded = store.settingsFlow.value
         assertTrue(loaded.showPaceMarker)
         // Existing values are preserved (no settings wipe).
@@ -137,69 +112,66 @@ class SecureAccountStoreTest {
 
     @Test
     fun legacyMixedAccountsPreserveClaudeAndPurgeGeminiOnce() {
-        val secretBackend = InMemoryKeyValueBackend()
-        val metadataBackend = InMemoryKeyValueBackend()
-
-        metadataBackend.putString(
-            "accounts_v1",
-            """
-            [
-              {
-                "accountId": "c-personal",
-                "provider": "claude",
-                "alias": "Personal",
-                "authMethod": "web_session",
-                "planLabel": "Claude Max",
-                "enabled": true,
-                "authStatus": "active",
-                "createdAt": "2026-12-07T03:00:00Z"
-              },
-              {
-                "accountId": "g-legacy",
-                "provider": "gemini",
-                "alias": "Work",
-                "emailOrIdentifier": "work@example.com",
-                "authMethod": "oauth_pkce",
-                "planLabel": "Google AI Pro",
-                "enabled": true,
-                "authStatus": "active",
-                "createdAt": "2026-12-07T03:05:00Z"
-              }
-            ]
-            """.trimIndent()
-        )
-        metadataBackend.putString(
-            "snapshots_v1",
-            """
-            {
-              "c-personal": {
-                "accountId": "c-personal",
-                "provider": "claude",
-                "fetchedAt": "2026-12-07T03:10:00Z",
-                "windows": [],
-                "peakUsedPercent": 42.0
-              },
-              "g-legacy": {
-                "accountId": "g-legacy",
-                "provider": "gemini",
-                "fetchedAt": "2026-12-07T03:10:00Z",
-                "windows": [],
-                "peakUsedPercent": 55.0
-              }
-            }
-            """.trimIndent()
-        )
-        secretBackend.putString(
-            "usagepulse:claude:c-personal",
-            """{"type":"claude_web","sessionKey":"sk-ant-sid-keep-me"}"""
-        )
-        // Stored legacy gemini_pkce payload is removed directly by vault key without decoding.
-        secretBackend.putString(
-            "usagepulse:gemini:g-legacy",
-            """{"type":"gemini_pkce","accessToken":"legacy-access","refreshToken":"legacy-refresh"}"""
-        )
-
-        val store = SecureAccountStore(secretBackend, metadataBackend)
+        val (secretBackend, metadataBackend, store) = TestFixtures.createStore { secret, metadata ->
+            metadata.putString(
+                "accounts_v1",
+                """
+                [
+                  {
+                    "accountId": "c-personal",
+                    "provider": "claude",
+                    "alias": "Personal",
+                    "authMethod": "web_session",
+                    "planLabel": "Claude Max",
+                    "enabled": true,
+                    "authStatus": "active",
+                    "createdAt": "2026-12-07T03:00:00Z"
+                  },
+                  {
+                    "accountId": "g-legacy",
+                    "provider": "gemini",
+                    "alias": "Work",
+                    "emailOrIdentifier": "work@example.com",
+                    "authMethod": "oauth_pkce",
+                    "planLabel": "Google AI Pro",
+                    "enabled": true,
+                    "authStatus": "active",
+                    "createdAt": "2026-12-07T03:05:00Z"
+                  }
+                ]
+                """.trimIndent()
+            )
+            metadata.putString(
+                "snapshots_v1",
+                """
+                {
+                  "c-personal": {
+                    "accountId": "c-personal",
+                    "provider": "claude",
+                    "fetchedAt": "2026-12-07T03:10:00Z",
+                    "windows": [],
+                    "peakUsedPercent": 42.0
+                  },
+                  "g-legacy": {
+                    "accountId": "g-legacy",
+                    "provider": "gemini",
+                    "fetchedAt": "2026-12-07T03:10:00Z",
+                    "windows": [],
+                    "peakUsedPercent": 55.0
+                  }
+                }
+                """.trimIndent()
+            )
+            secret.putString(
+                "usagepulse:claude:c-personal",
+                """{"type":"claude_web","sessionKey":"sk-ant-sid-keep-me"}"""
+            )
+            // Stored legacy gemini_pkce payload is removed directly by vault key without decoding.
+            secret.putString(
+                "usagepulse:gemini:g-legacy",
+                """{"type":"gemini_pkce","accessToken":"legacy-access","refreshToken":"legacy-refresh"}"""
+            )
+        }
 
         // Claude account, credential, and snapshot stay intact
         assertEquals(1, store.accountsFlow.value.size)

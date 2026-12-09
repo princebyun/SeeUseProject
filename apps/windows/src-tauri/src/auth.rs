@@ -293,6 +293,7 @@ pub fn launch_claude_webview_login(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{write_claude_creds, write_gemini_creds};
     use crate::vault::{InMemoryVault, VaultError};
     use std::fs;
     use tempfile::tempdir;
@@ -300,34 +301,14 @@ mod tests {
     #[test]
     fn detects_and_imports_mock_claude_and_read_only_gemini_cli_credentials() {
         let fake_home = tempdir().expect("fake home");
-        let claude_dir = fake_home.path().join(".claude");
-        let gemini_dir = fake_home.path().join(".gemini");
-        fs::create_dir_all(&claude_dir).unwrap();
-        fs::create_dir_all(&gemini_dir).unwrap();
-
-        fs::write(
-            claude_dir.join(".credentials.json"),
-            r#"{
-              "claudeAiOauth": {
-                "accessToken": "mock-claude-oat-token",
-                "refreshToken": "mock-claude-ort-token",
-                "expiresAt": 1890000000000,
-                "subscriptionType": "max",
-                "rateLimitTier": "default_claude_max_5x"
-              }
-            }"#,
-        )
-        .unwrap();
-
-        fs::write(
-            gemini_dir.join("oauth_creds.json"),
-            r#"{
-              "access_token": "mock-gemini-access",
-              "refresh_token": "mock-gemini-refresh",
-              "expiry_date": 1890000000000
-            }"#,
-        )
-        .unwrap();
+        write_claude_creds(
+            fake_home.path(),
+            "mock-claude-oat-token",
+            1_890_000_000_000,
+            Some("max"),
+            Some("default_claude_max_5x"),
+        );
+        write_gemini_creds(fake_home.path(), "mock-gemini-access", 1_890_000_000_000);
 
         let detected = detect_cli_credentials_in(fake_home.path());
         assert!(detected.claude_cli_found);

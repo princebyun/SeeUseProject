@@ -276,30 +276,20 @@ async fn fetch_gemini_cli_quota_with_endpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{AuthMethod, AuthStatus};
+    use crate::models::AuthMethod;
+    use crate::test_support::{sample_account, serve_once, write_gemini_creds};
     use crate::vault::{AccountCredentials, InMemoryVault, VaultError};
-    use std::fs;
     use tempfile::tempdir;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
 
     fn sample_cli_account() -> ProviderAccount {
-        ProviderAccount {
-            account_id: "acct-g-cli".to_string(),
-            provider: ProviderType::Gemini,
-            alias: "Gemini CLI".to_string(),
-            email_or_identifier: Some("~/.gemini/oauth_creds.json".to_string()),
-            organization_id: None,
-            auth_method: AuthMethod::CliOauth,
-            plan_label: Some("Google AI Pro".to_string()),
-            monthly_subscription_usd: 19.99,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: "2026-12-07T00:00:00Z".to_string(),
-            last_success_at: None,
-            backoff_until: None,
-        }
+        let mut acct = sample_account(
+            "acct-g-cli",
+            ProviderType::Gemini,
+            "Gemini CLI",
+            AuthMethod::CliOauth,
+        );
+        acct.email_or_identifier = Some("~/.gemini/oauth_creds.json".to_string());
+        acct
     }
 
     #[test]
@@ -341,63 +331,11 @@ mod tests {
         assert!((snap.windows[1].used_percent - 25.0).abs() < 1e-6);
     }
 
-    fn request_complete(raw: &[u8]) -> bool {
-        let Some(head_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-            return false;
-        };
-        let head = String::from_utf8_lossy(&raw[..head_end]).to_ascii_lowercase();
-        let content_length = head
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length:"))
-            .and_then(|value| value.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        raw.len() >= head_end + 4 + content_length
-    }
-
-    async fn serve_once(
-        status_line: &'static str,
-        body: &'static str,
-    ) -> (String, tokio::task::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/rpc", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut raw = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = socket.read(&mut buf).await.unwrap();
-                if n == 0 {
-                    break;
-                }
-                raw.extend_from_slice(&buf[..n]);
-                if request_complete(&raw) {
-                    break;
-                }
-            }
-            let response = format!(
-                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-            String::from_utf8_lossy(&raw).into_owned()
-        });
-        (url, server)
-    }
-
     #[tokio::test]
     async fn cli_poll_reads_file_directly_and_deletes_legacy_vault_copy() {
         let fake_home = tempdir().unwrap();
-        let gemini_dir = fake_home.path().join(".gemini");
-        fs::create_dir_all(&gemini_dir).unwrap();
         let future_expiry = Utc::now().timestamp_millis() + 3_600_000;
-        fs::write(
-            gemini_dir.join("oauth_creds.json"),
-            format!(
-                r#"{{"access_token":"file-token-123","expiry_date":{future_expiry}}}"#
-            ),
-        )
-        .unwrap();
+        write_gemini_creds(fake_home.path(), "file-token-123", future_expiry);
 
         let acct = sample_cli_account();
         let vault = InMemoryVault::new();
@@ -418,11 +356,13 @@ mod tests {
             .unwrap();
 
         let (assist_url, assist_srv) = serve_once(
+            "/rpc",
             "HTTP/1.1 200 OK",
             r#"{"cloudaicompanionProject":"proj-xyz","currentTier":{"name":"Google AI Pro"}}"#,
         )
         .await;
         let (quota_url, quota_srv) = serve_once(
+            "/rpc",
             "HTTP/1.1 200 OK",
             r#"{"buckets":[{"modelId":"gemini-3.1-pro","remainingFraction":0.8,"resetTime":"2026-12-08T00:00:00Z"}]}"#,
         )
@@ -457,16 +397,8 @@ mod tests {
     #[tokio::test]
     async fn expired_cli_token_returns_source_not_running_hint_without_refresh() {
         let fake_home = tempdir().unwrap();
-        let gemini_dir = fake_home.path().join(".gemini");
-        fs::create_dir_all(&gemini_dir).unwrap();
         let past_expiry = Utc::now().timestamp_millis() - 10_000;
-        fs::write(
-            gemini_dir.join("oauth_creds.json"),
-            format!(
-                r#"{{"access_token":"expired-token","expiry_date":{past_expiry}}}"#
-            ),
-        )
-        .unwrap();
+        write_gemini_creds(fake_home.path(), "expired-token", past_expiry);
 
         let acct = sample_cli_account();
         let vault = InMemoryVault::new();

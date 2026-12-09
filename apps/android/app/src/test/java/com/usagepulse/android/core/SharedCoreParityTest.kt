@@ -11,105 +11,88 @@ class SharedCoreParityTest {
 
     private val kst: ZoneId = ZoneId.of("Asia/Seoul")
 
-    @Test
-    fun vector1_sameDay5hResetFormatsIdenticallyToWindows() {
-        val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli() // 14:48 KST Mon
-        val reset = "2026-12-07T07:30:00Z" // 16:30 KST Mon
-
-        assertEquals(
-            "오늘 오후 4:30 (1h 42m 후)",
-            ResetTimeFormatter.formatResetFull(reset, WindowKind.ROLLING_5H, nowMs, kst)
-        )
-        assertEquals(
-            "오늘 16:30",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.ROLLING_5H,
-                CompactResetMode.DATETIME,
-                nowMs,
-                kst
-            )
-        )
-        assertEquals(
-            "1h 42m",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.ROLLING_5H,
-                CompactResetMode.COUNTDOWN,
-                nowMs,
-                kst
-            )
-        )
-    }
+    private data class ResetVector(
+        val name: String,
+        val nowIso: String,
+        val resetIso: String,
+        val kind: WindowKind,
+        val expectedFull: String,
+        val expectedCompactDateTime: String,
+        val expectedCompactCountdown: String
+    )
 
     @Test
-    fun vector2_midnightCrossing5hResetFormatsTomorrowWithDateAndDay() {
-        val nowMs = Instant.parse("2026-12-07T13:05:00Z").toEpochMilli() // 22:05 KST Mon 12/07
-        val reset = "2026-12-07T17:15:00Z" // 02:15 KST Tue 12/08
+    fun canonicalResetVectors1To3AndUnknownMatchWindowsParity() {
+        val vectors = listOf(
+            ResetVector(
+                name = "Vector 1: Same-day 5h reset (14:48 -> 16:30 KST Mon)",
+                nowIso = "2026-12-07T05:48:00Z",
+                resetIso = "2026-12-07T07:30:00Z",
+                kind = WindowKind.ROLLING_5H,
+                expectedFull = "오늘 오후 4:30 (1h 42m 후)",
+                expectedCompactDateTime = "오늘 16:30",
+                expectedCompactCountdown = "1h 42m"
+            ),
+            ResetVector(
+                name = "Vector 2: Midnight-crossing 5h reset (22:05 Mon -> 02:15 Tue KST)",
+                nowIso = "2026-12-07T13:05:00Z",
+                resetIso = "2026-12-07T17:15:00Z",
+                kind = WindowKind.ROLLING_5H,
+                expectedFull = "내일 12/08(화) 오전 2:15 (4h 10m 후)",
+                expectedCompactDateTime = "12/08(화) 02:15",
+                expectedCompactCountdown = "4h 10m"
+            ),
+            ResetVector(
+                name = "Vector 3: Weekly 7d reset (12:00 Mon -> 10:00 Fri KST)",
+                nowIso = "2026-12-07T03:00:00Z",
+                resetIso = "2026-12-11T01:00:00Z",
+                kind = WindowKind.WEEKLY_7D,
+                expectedFull = "12/11(금) 오전 10:00 (3d 22h 후)",
+                expectedCompactDateTime = "12/11(금) 10:00",
+                expectedCompactCountdown = "3d 22h"
+            ),
+            ResetVector(
+                name = "Unknown cycle uses short-term reset rules",
+                nowIso = "2026-12-07T05:48:00Z",
+                resetIso = "2026-12-07T07:30:00Z",
+                kind = WindowKind.UNKNOWN,
+                expectedFull = "오늘 오후 4:30 (1h 42m 후)",
+                expectedCompactDateTime = "오늘 16:30",
+                expectedCompactCountdown = "1h 42m"
+            )
+        )
 
-        assertEquals(
-            "내일 12/08(화) 오전 2:15 (4h 10m 후)",
-            ResetTimeFormatter.formatResetFull(reset, WindowKind.ROLLING_5H, nowMs, kst)
-        )
-        assertEquals(
-            "12/08(화) 02:15",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.ROLLING_5H,
-                CompactResetMode.DATETIME,
-                nowMs,
-                kst
+        for (v in vectors) {
+            val nowMs = Instant.parse(v.nowIso).toEpochMilli()
+            assertEquals(
+                "${v.name} [full]",
+                v.expectedFull,
+                ResetTimeFormatter.formatResetFull(v.resetIso, v.kind, nowMs, kst)
             )
-        )
-        assertEquals(
-            "4h 10m",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.ROLLING_5H,
-                CompactResetMode.COUNTDOWN,
-                nowMs,
-                kst
+            assertEquals(
+                "${v.name} [compact datetime]",
+                v.expectedCompactDateTime,
+                ResetTimeFormatter.formatResetCompact(v.resetIso, v.kind, CompactResetMode.DATETIME, nowMs, kst)
             )
-        )
-    }
-
-    @Test
-    fun vector3_weekly7dResetAlwaysIncludesDateWeekdayAndMeridiem() {
-        val nowMs = Instant.parse("2026-12-07T03:00:00Z").toEpochMilli() // 12:00 KST Mon 12/07
-        val reset = "2026-12-11T01:00:00Z" // 10:00 KST Fri 12/11
-
-        assertEquals(
-            "12/11(금) 오전 10:00 (3d 22h 후)",
-            ResetTimeFormatter.formatResetFull(reset, WindowKind.WEEKLY_7D, nowMs, kst)
-        )
-        assertEquals(
-            "12/11(금) 10:00",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.WEEKLY_7D,
-                CompactResetMode.DATETIME,
-                nowMs,
-                kst
+            assertEquals(
+                "${v.name} [compact countdown]",
+                v.expectedCompactCountdown,
+                ResetTimeFormatter.formatResetCompact(v.resetIso, v.kind, CompactResetMode.COUNTDOWN, nowMs, kst)
             )
-        )
-        assertEquals(
-            "3d 22h",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.WEEKLY_7D,
-                CompactResetMode.COUNTDOWN,
-                nowMs,
-                kst
-            )
-        )
+        }
     }
 
     @Test
     fun vector4_thresholdsAndRemainingModeAnchorToUsedPercent() {
-        assertEquals(ThresholdLevel.NORMAL, ThresholdEvaluator.evaluate(69.9))
-        assertEquals(ThresholdLevel.WARNING, ThresholdEvaluator.evaluate(70.0))
-        assertEquals(ThresholdLevel.WARNING, ThresholdEvaluator.evaluate(84.9))
-        assertEquals(ThresholdLevel.CRITICAL, ThresholdEvaluator.evaluate(85.0))
+        val thresholdVectors = listOf(
+            69.9 to ThresholdLevel.NORMAL,
+            70.0 to ThresholdLevel.WARNING,
+            84.9 to ThresholdLevel.WARNING,
+            85.0 to ThresholdLevel.CRITICAL
+        )
+        for ((used, expected) in thresholdVectors) {
+            assertEquals("used=$used", expected, ThresholdEvaluator.evaluate(used))
+        }
 
         val rem = ThresholdEvaluator.resolveDisplay(88.0, QuotaDisplayMode.REMAINING)
         assertEquals("12% 남음", rem.formattedWithVerb)
@@ -117,7 +100,7 @@ class SharedCoreParityTest {
     }
 
     @Test
-    fun paceMarkerMatchesWindowsCalculation() {
+    fun paceMarkerMatchesWindowsCalculationAndHandlesUnknownAndOffsetTimestamps() {
         val nowMs = Instant.parse("2026-12-07T05:00:00Z").toEpochMilli()
         val resetIso = Instant.ofEpochMilli(nowMs + 9_000_000L).toString() // 2.5h left of 5h -> 50%
 
@@ -132,55 +115,30 @@ class SharedCoreParityTest {
         assertTrue(over.showPaceMarker)
         assertEquals(50.0, over.elapsedPercent, 0.01)
         assertEquals(PaceVerdict.OVER_PACE, over.verdict)
-    }
 
-    @Test
-    fun unknownCycleOmitsPaceMarkerAndFormatsResetWithShortTermRules() {
-        val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli() // 14:48 KST Mon
-        val reset = "2026-12-07T07:30:00Z" // 16:30 KST Mon
-
-        val pace = PaceCalculator.calculate(
+        val unknown = PaceCalculator.calculate(
             windowKind = WindowKind.UNKNOWN,
             cycleDurationSeconds = null,
             usedPercent = 67.5,
-            resetsAtIso = reset,
-            nowEpochMs = nowMs,
+            resetsAtIso = "2026-12-07T07:30:00Z",
+            nowEpochMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli(),
             displayMode = QuotaDisplayMode.USED
         )
-        assertFalse(pace.showPaceMarker)
-        assertEquals(
-            "오늘 오후 4:30 (1h 42m 후)",
-            ResetTimeFormatter.formatResetFull(reset, WindowKind.UNKNOWN, nowMs, kst)
-        )
-        assertEquals(
-            "오늘 16:30",
-            ResetTimeFormatter.formatResetCompact(
-                reset,
-                WindowKind.UNKNOWN,
-                CompactResetMode.DATETIME,
-                nowMs,
-                kst
-            )
-        )
-    }
+        assertFalse(unknown.showPaceMarker)
 
-    @Test
-    fun paceCalculatorParsesClaudeOffsetTimestampsOnAllApiLevels() {
         // B11 regression vector: Claude sends `+00:00` offset timestamps, not `Z`.
-        val nowMs = ResetTimeFormatter.parseIsoInstant("2026-12-07T05:00:00+00:00")!!.toEpochMilli()
-        val resetWithOffset = "2026-12-07T07:30:00.000000+00:00" // 2.5h left of 5h -> 50% elapsed
-
-        val pace = PaceCalculator.calculate(
+        val offsetNowMs = ResetTimeFormatter.parseIsoInstant("2026-12-07T05:00:00+00:00")!!.toEpochMilli()
+        val offsetPace = PaceCalculator.calculate(
             windowKind = WindowKind.ROLLING_5H,
             cycleDurationSeconds = 18_000L,
             usedPercent = 72.0,
-            resetsAtIso = resetWithOffset,
-            nowEpochMs = nowMs,
+            resetsAtIso = "2026-12-07T07:30:00.000000+00:00",
+            nowEpochMs = offsetNowMs,
             displayMode = QuotaDisplayMode.USED
         )
-        assertTrue(pace.showPaceMarker)
-        assertEquals(50.0, pace.elapsedPercent, 0.01)
-        assertEquals(PaceVerdict.OVER_PACE, pace.verdict)
+        assertTrue(offsetPace.showPaceMarker)
+        assertEquals(50.0, offsetPace.elapsedPercent, 0.01)
+        assertEquals(PaceVerdict.OVER_PACE, offsetPace.verdict)
     }
 
     @Test
@@ -198,45 +156,29 @@ class SharedCoreParityTest {
             ResetTimeFormatter.formatShortLocalTime("2026-12-09T08:58:18+09:00", nowMs, kst)
         )
 
-        assertEquals(
-            "리셋 지남 · 08:58 자동 재시도",
-            ResetTimeFormatter.formatStalePastResetLabel(
-                StaleContext(
-                    isStale = true,
-                    authStatus = AuthStatus.RATE_LIMITED,
-                    authMethod = AuthMethod.WEB_SESSION,
-                    provider = ProviderType.CLAUDE,
-                    backoffUntil = "2026-12-09T08:58:18+09:00"
-                ),
-                nowMs,
-                kst
-            )
+        val staleVectors = listOf(
+            StaleContext(
+                isStale = true,
+                authStatus = AuthStatus.RATE_LIMITED,
+                authMethod = AuthMethod.WEB_SESSION,
+                provider = ProviderType.CLAUDE,
+                backoffUntil = "2026-12-09T08:58:18+09:00"
+            ) to "리셋 지남 · 08:58 자동 재시도",
+            StaleContext(
+                isStale = true,
+                authStatus = AuthStatus.AUTH_EXPIRED,
+                authMethod = AuthMethod.WEB_SESSION,
+                provider = ProviderType.CLAUDE
+            ) to "리셋 지남 · 다시 로그인 필요",
+            StaleContext(
+                isStale = true,
+                authStatus = AuthStatus.ERROR,
+                authMethod = AuthMethod.WEB_SESSION,
+                provider = ProviderType.CLAUDE
+            ) to "리셋 지남 · 연결 확인 후 자동 재시도"
         )
-        assertEquals(
-            "리셋 지남 · 다시 로그인 필요",
-            ResetTimeFormatter.formatStalePastResetLabel(
-                StaleContext(
-                    isStale = true,
-                    authStatus = AuthStatus.AUTH_EXPIRED,
-                    authMethod = AuthMethod.WEB_SESSION,
-                    provider = ProviderType.CLAUDE
-                ),
-                nowMs,
-                kst
-            )
-        )
-        assertEquals(
-            "리셋 지남 · 연결 확인 후 자동 재시도",
-            ResetTimeFormatter.formatStalePastResetLabel(
-                StaleContext(
-                    isStale = true,
-                    authStatus = AuthStatus.ERROR,
-                    authMethod = AuthMethod.WEB_SESSION,
-                    provider = ProviderType.CLAUDE
-                ),
-                nowMs,
-                kst
-            )
-        )
+        for ((ctx, expected) in staleVectors) {
+            assertEquals(expected, ResetTimeFormatter.formatStalePastResetLabel(ctx, nowMs, kst))
+        }
     }
 }

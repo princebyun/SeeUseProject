@@ -1,15 +1,15 @@
 import { act } from "react";
-import ReactDOM from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SETTINGS,
+  EMPTY_ANTIGRAVITY_DETECTION,
+  EMPTY_DETECTED_CLI,
   type PricingCatalogPayload,
 } from "../../services/tauriBridge";
 import type { AppSettings, ProviderAccount } from "../../types/models";
 import { AccountManagerModal } from "../AccountManagerModal";
 import { PricingSettingsModal } from "../PricingSettingsModal";
-
-(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+import { mount } from "./testHelpers";
 
 const MOCK_CATALOG: PricingCatalogPayload = {
   schemaVersion: 1,
@@ -49,10 +49,6 @@ const MOCK_CATALOG: PricingCatalogPayload = {
 
 describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
   it("PricingSettingsModal seeds fresh settings on open, removes polling input, and never overwrites pollingIntervalSeconds (B1 / D5)", async () => {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = ReactDOM.createRoot(container);
-
     const savedPatches: Array<Partial<AppSettings>> = [];
     const onClose = vi.fn();
     const onSave = async (patch: Partial<AppSettings>) => {
@@ -61,18 +57,16 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     };
 
     // 1. Mount closed with initial defaults
-    act(() => {
-      root.render(
-        <PricingSettingsModal
-          open={false}
-          settings={{ ...DEFAULT_SETTINGS, pollingIntervalSeconds: 30, usdToKrwRate: 1420 }}
-          catalog={MOCK_CATALOG}
-          onSave={onSave}
-          onClose={onClose}
-        />,
-      );
-    });
-    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const view = mount(
+      <PricingSettingsModal
+        open={false}
+        settings={{ ...DEFAULT_SETTINGS, pollingIntervalSeconds: 30, usdToKrwRate: 1420 }}
+        catalog={MOCK_CATALOG}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+    expect(view.container.querySelector('[role="dialog"]')).toBeNull();
 
     // 2. Open later after settings updated on backend (KRW 1510, saved model price override 12)
     const updatedSettings: AppSettings = {
@@ -83,34 +77,31 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
         "claude-opus-5-5": { inputPerMillionUsd: 12 },
       },
     };
-    act(() => {
-      root.render(
-        <PricingSettingsModal
-          open
-          settings={updatedSettings}
-          catalog={MOCK_CATALOG}
-          onSave={onSave}
-          onClose={onClose}
-        />,
-      );
-    });
+    view.rerender(
+      <PricingSettingsModal
+        open
+        settings={updatedSettings}
+        catalog={MOCK_CATALOG}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
 
-    const dialog = container.querySelector('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    expect(container.textContent).not.toContain("폴링 간격");
+    expect(view.container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain("폴링 간격");
 
-    const krwInput = container.querySelector(
+    const krwInput = view.container.querySelector(
       '[data-testid="pricing-krw-input"]',
     ) as HTMLInputElement;
     expect(krwInput.value).toBe("1510");
 
-    const modelInInput = container.querySelector(
+    const modelInInput = view.container.querySelector(
       '[data-testid="pricing-input-claude-opus-5-5"]',
     ) as HTMLInputElement;
     expect(modelInInput.value).toBe("12");
 
     // 3. Submit form and confirm pollingIntervalSeconds is NOT touched and saved override is preserved
-    const form = container.querySelector("form")!;
+    const form = view.container.querySelector("form")!;
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -132,17 +123,10 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     });
     expect(onClose).toHaveBeenCalledTimes(2);
 
-    act(() => {
-      root.unmount();
-    });
-    container.remove();
+    view.unmount();
   });
 
   it("AccountManagerModal opens directly into initialEditingAccount's edit row even after mounting closed (B2)", () => {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = ReactDOM.createRoot(container);
-
     const acctA: ProviderAccount = {
       accountId: "acct-a",
       provider: "claude",
@@ -168,77 +152,66 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
 
     const baseProps = {
       accounts: [acctA, acctB],
-      detectedCli: { claudeCliFound: false, geminiCliFound: false },
-      antigravityDetection: { installed: false, running: false, lsVersion: null },
+      detectedCli: { ...EMPTY_DETECTED_CLI },
+      antigravityDetection: { ...EMPTY_ANTIGRAVITY_DETECTION },
       catalog: MOCK_CATALOG,
       onChanged: async () => {},
       onClose: () => {},
     };
 
     // Mount closed with null initialEditingAccount (exact DashboardView mount state)
-    act(() => {
-      root.render(
-        <AccountManagerModal
-          {...baseProps}
-          open={false}
-          initialEditingAccount={null}
-        />,
-      );
-    });
-    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const view = mount(
+      <AccountManagerModal
+        {...baseProps}
+        open={false}
+        initialEditingAccount={null}
+      />,
+    );
+    expect(view.container.querySelector('[role="dialog"]')).toBeNull();
 
     // Open targeting acctB -> acctB's edit row opens immediately with its values
-    act(() => {
-      root.render(
-        <AccountManagerModal
-          {...baseProps}
-          open
-          initialEditingAccount={acctB}
-        />,
-      );
-    });
+    view.rerender(
+      <AccountManagerModal
+        {...baseProps}
+        open
+        initialEditingAccount={acctB}
+      />,
+    );
     expect(
-      container.querySelector('[data-testid="account-edit-row-acct-b"]'),
+      view.container.querySelector('[data-testid="account-edit-row-acct-b"]'),
     ).not.toBeNull();
     expect(
-      container.querySelector('[data-testid="account-edit-row-acct-a"]'),
+      view.container.querySelector('[data-testid="account-edit-row-acct-a"]'),
     ).toBeNull();
     expect(
-      (container.querySelector('[data-testid="edit-account-alias"]') as HTMLInputElement).value,
+      (view.container.querySelector('[data-testid="edit-account-alias"]') as HTMLInputElement).value,
     ).toBe("Antigravity");
     expect(
-      (container.querySelector('[data-testid="edit-account-usd"]') as HTMLInputElement).value,
+      (view.container.querySelector('[data-testid="edit-account-usd"]') as HTMLInputElement).value,
     ).toBe("19.99");
 
     // Close and reopen targeting acctA -> switches cleanly to acctA
-    act(() => {
-      root.render(
-        <AccountManagerModal
-          {...baseProps}
-          open={false}
-          initialEditingAccount={null}
-        />,
-      );
-    });
-    act(() => {
-      root.render(
-        <AccountManagerModal
-          {...baseProps}
-          open
-          initialEditingAccount={acctA}
-        />,
-      );
-    });
+    view.rerender(
+      <AccountManagerModal
+        {...baseProps}
+        open={false}
+        initialEditingAccount={null}
+      />,
+    );
+    view.rerender(
+      <AccountManagerModal
+        {...baseProps}
+        open
+        initialEditingAccount={acctA}
+      />,
+    );
     expect(
-      container.querySelector('[data-testid="account-edit-row-acct-a"]'),
+      view.container.querySelector('[data-testid="account-edit-row-acct-a"]'),
     ).not.toBeNull();
     expect(
-      (container.querySelector('[data-testid="edit-account-alias"]') as HTMLInputElement).value,
+      (view.container.querySelector('[data-testid="edit-account-alias"]') as HTMLInputElement).value,
     ).toBe("Personal");
 
-    act(() => {
-      root.unmount();
-    });
-    container.remove();
+    view.unmount();
   });
 });

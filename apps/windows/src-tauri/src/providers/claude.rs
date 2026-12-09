@@ -343,58 +343,20 @@ pub async fn fetch_claude_quota(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{AuthMethod, AuthStatus};
+    use crate::models::AuthMethod;
+    use crate::test_support::{sample_account, serve_once, write_claude_creds};
     use crate::vault::{InMemoryVault, VaultError};
-    use std::fs;
     use tempfile::tempdir;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
 
     fn sample_claude_cli_account() -> ProviderAccount {
-        ProviderAccount {
-            account_id: "acct-claude-cli".to_string(),
-            provider: ProviderType::Claude,
-            alias: "Claude CLI".to_string(),
-            email_or_identifier: Some("~/.claude/.credentials.json (읽기 전용)".to_string()),
-            organization_id: None,
-            auth_method: AuthMethod::CliOauth,
-            plan_label: Some("Claude Max (5x)".to_string()),
-            monthly_subscription_usd: 100.0,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: "2026-12-09T00:00:00Z".to_string(),
-            last_success_at: None,
-            backoff_until: None,
-        }
-    }
-
-    async fn serve_once(status_line: &'static str, body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let url = format!("http://{addr}/api/oauth/usage");
-        let handle = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut raw = Vec::new();
-            let mut buf = [0u8; 1024];
-            loop {
-                let n = socket.read(&mut buf).await.unwrap();
-                if n == 0 {
-                    break;
-                }
-                raw.extend_from_slice(&buf[..n]);
-                if raw.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let response = format!(
-                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-            String::from_utf8_lossy(&raw).into_owned()
-        });
-        (url, handle)
+        let mut acct = sample_account(
+            "acct-claude-cli",
+            ProviderType::Claude,
+            "Claude CLI",
+            AuthMethod::CliOauth,
+        );
+        acct.email_or_identifier = Some("~/.claude/.credentials.json (읽기 전용)".to_string());
+        acct
     }
 
     #[test]
@@ -443,24 +405,14 @@ mod tests {
     #[tokio::test]
     async fn cli_poll_reads_current_file_token_and_deletes_legacy_vault_copy() {
         let home = tempdir().unwrap();
-        let claude_dir = home.path().join(".claude");
-        fs::create_dir_all(&claude_dir).unwrap();
         let future_ms = Utc::now().timestamp_millis() + 3_600_000;
-        fs::write(
-            claude_dir.join(".credentials.json"),
-            format!(
-                r#"{{
-                  "claudeAiOauth": {{
-                    "accessToken": "fresh-rotated-cli-token",
-                    "refreshToken": "do-not-use-refresh",
-                    "expiresAt": {future_ms},
-                    "subscriptionType": "max",
-                    "rateLimitTier": "default_claude_max_5x"
-                  }}
-                }}"#
-            ),
-        )
-        .unwrap();
+        write_claude_creds(
+            home.path(),
+            "fresh-rotated-cli-token",
+            future_ms,
+            Some("max"),
+            Some("default_claude_max_5x"),
+        );
 
         let acct = sample_claude_cli_account();
         let vault = InMemoryVault::new();
@@ -478,6 +430,7 @@ mod tests {
             .unwrap();
 
         let (url, server) = serve_once(
+            "/api/oauth/usage",
             "HTTP/1.1 200 OK",
             r#"{"five_hour":{"utilization":22.0,"resets_at":"2026-12-09T12:00:00+00:00"}}"#,
         )
@@ -503,22 +456,8 @@ mod tests {
     #[tokio::test]
     async fn expired_cli_token_returns_source_not_running_hint_without_refresh() {
         let home = tempdir().unwrap();
-        let claude_dir = home.path().join(".claude");
-        fs::create_dir_all(&claude_dir).unwrap();
         let past_ms = Utc::now().timestamp_millis() - 60_000;
-        fs::write(
-            claude_dir.join(".credentials.json"),
-            format!(
-                r#"{{
-                  "claudeAiOauth": {{
-                    "accessToken": "expired-token",
-                    "refreshToken": "should-never-be-used",
-                    "expiresAt": {past_ms}
-                  }}
-                }}"#
-            ),
-        )
-        .unwrap();
+        write_claude_creds(home.path(), "expired-token", past_ms, None, None);
 
         let acct = sample_claude_cli_account();
         let vault = InMemoryVault::new();
@@ -543,20 +482,17 @@ mod tests {
     #[tokio::test]
     async fn cli_401_returns_source_not_running_hint_not_auth_expired() {
         let home = tempdir().unwrap();
-        let claude_dir = home.path().join(".claude");
-        fs::create_dir_all(&claude_dir).unwrap();
         let future_ms = Utc::now().timestamp_millis() + 3_600_000;
-        fs::write(
-            claude_dir.join(".credentials.json"),
-            format!(
-                r#"{{"claudeAiOauth":{{"accessToken":"revoked-token","expiresAt":{future_ms}}}}}"#
-            ),
-        )
-        .unwrap();
+        write_claude_creds(home.path(), "revoked-token", future_ms, None, None);
 
         let acct = sample_claude_cli_account();
         let vault = InMemoryVault::new();
-        let (url, server) = serve_once("HTTP/1.1 401 Unauthorized", r#"{"error":"unauthorized"}"#).await;
+        let (url, server) = serve_once(
+            "/api/oauth/usage",
+            "HTTP/1.1 401 Unauthorized",
+            r#"{"error":"unauthorized"}"#,
+        )
+        .await;
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let err = fetch_claude_cli_quota_with_endpoint(&http, &acct, home.path(), &vault, &url)
             .await

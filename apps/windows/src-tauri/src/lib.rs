@@ -7,6 +7,8 @@ pub mod net_diag;
 pub mod providers;
 pub mod quota_display;
 pub mod storage;
+#[cfg(test)]
+pub mod test_support;
 pub mod tokens;
 pub mod tray;
 pub mod vault;

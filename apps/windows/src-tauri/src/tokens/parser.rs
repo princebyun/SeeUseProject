@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
 
-const TOKEN_INDEX_FILENAME: &str = "token_index.json";
+pub(crate) const TOKEN_INDEX_FILENAME: &str = "token_index.json";
 const TOKEN_INDEX_CORRUPT_FILENAME: &str = "token_index.json.corrupt";
 const CURRENT_INDEX_VERSION: u32 = 2;
 const RETENTION_DAYS: i64 = 400;
@@ -656,7 +656,9 @@ pub fn scan_and_aggregate_local_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use crate::test_support::{
+        claude_assistant_jsonl_line, gemini_chat_json, local_iso, read_token_index,
+    };
     use std::io::Write;
     use std::path::PathBuf;
     use tempfile::tempdir;
@@ -677,11 +679,7 @@ mod tests {
         fs::create_dir_all(&gemini_chats).unwrap();
 
         let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(); // Tuesday -> 7d initials = W T F S S M T!
-        let today_iso = Local
-            .with_ymd_and_hms(2026, 12, 8, 10, 30, 0)
-            .single()
-            .unwrap()
-            .to_rfc3339();
+        let today_iso = local_iso(2026, 12, 8, 10, 30);
 
         let jsonl_path = claude_proj.join("session1.jsonl");
         {
@@ -689,12 +687,30 @@ mod tests {
             // Streaming chunk 1 + final chunk 2 for same message id `msg_01` (must deduplicate to max!)
             writeln!(
                 f,
-                r#"{{"type":"assistant","timestamp":"{today_iso}","message":{{"id":"msg_01","model":"claude-opus-5-5-20261001","usage":{{"input_tokens":1000,"output_tokens":50,"cache_creation_input_tokens":2000,"cache_read_input_tokens":5000}}}}}}"#
+                "{}",
+                claude_assistant_jsonl_line(
+                    &today_iso,
+                    "msg_01",
+                    "claude-opus-5-5-20261001",
+                    1000,
+                    50,
+                    2000,
+                    5000
+                )
             )
             .unwrap();
             writeln!(
                 f,
-                r#"{{"type":"assistant","timestamp":"{today_iso}","message":{{"id":"msg_01","model":"claude-opus-5-5-20261001","usage":{{"input_tokens":1000,"output_tokens":400,"cache_creation_input_tokens":2000,"cache_read_input_tokens":5000}}}}}}"#
+                "{}",
+                claude_assistant_jsonl_line(
+                    &today_iso,
+                    "msg_01",
+                    "claude-opus-5-5-20261001",
+                    1000,
+                    400,
+                    2000,
+                    5000
+                )
             )
             .unwrap();
             // Partial incomplete line without `\n` -> must NOT advance byte_offset past it yet!
@@ -704,26 +720,7 @@ mod tests {
         // Gemini session JSON with `cached` inside `input` and `thoughts`
         fs::write(
             gemini_chats.join("session-1.json"),
-            format!(
-                r#"{{
-                  "messages": [
-                    {{
-                      "id": "g_01",
-                      "type": "gemini",
-                      "timestamp": "{today_iso}",
-                      "model": "gemini-4-carbon",
-                      "tokens": {{
-                        "input": 10000,
-                        "output": 500,
-                        "cached": 8000,
-                        "thoughts": 300,
-                        "tool": 100,
-                        "total": 10900
-                      }}
-                    }}
-                  ]
-                }}"#
-            ),
+            gemini_chat_json("g_01", &today_iso, "gemini-4-carbon", 10000, 500, 8000, 300, 100, 10900),
         )
         .unwrap();
 
@@ -767,18 +764,23 @@ mod tests {
         fs::create_dir_all(&claude_proj).unwrap();
 
         let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let today_iso = Local
-            .with_ymd_and_hms(2026, 12, 8, 11, 0, 0)
-            .single()
-            .unwrap()
-            .to_rfc3339();
+        let today_iso = local_iso(2026, 12, 8, 11, 0);
 
         for idx in 0..4 {
             let mut f = File::create(claude_proj.join(format!("sess_{idx}.jsonl"))).unwrap();
             for turn in 0..10 {
                 writeln!(
                     f,
-                    r#"{{"type":"assistant","timestamp":"{today_iso}","message":{{"id":"msg_{idx}_{turn}","model":"claude-opus-5-5","usage":{{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":20,"cache_read_input_tokens":30}}}}}}"#
+                    "{}",
+                    claude_assistant_jsonl_line(
+                        &today_iso,
+                        &format!("msg_{idx}_{turn}"),
+                        "claude-opus-5-5",
+                        100,
+                        50,
+                        20,
+                        30
+                    )
                 )
                 .unwrap();
             }
@@ -811,9 +813,7 @@ mod tests {
         }
 
         // Index file on disk must parse cleanly after concurrent scans
-        let raw_index = fs::read_to_string(cache_concurrent.path().join(TOKEN_INDEX_FILENAME))
-            .expect("index exists");
-        let parsed: TokenScanIndex = serde_json::from_str(&raw_index).expect("valid index JSON");
+        let parsed = read_token_index(cache_concurrent.path());
         assert_eq!(parsed.jsonl_files.len(), 4);
     }
 
@@ -826,16 +826,13 @@ mod tests {
         fs::create_dir_all(&claude_proj).unwrap();
 
         let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let today_iso = Local
-            .with_ymd_and_hms(2026, 12, 8, 9, 15, 0)
-            .single()
-            .unwrap()
-            .to_rfc3339();
+        let today_iso = local_iso(2026, 12, 8, 9, 15);
 
         fs::write(
             claude_proj.join("session.jsonl"),
             format!(
-                "{{\"type\":\"assistant\",\"timestamp\":\"{today_iso}\",\"message\":{{\"id\":\"msg_heal\",\"model\":\"claude-opus-5-5\",\"usage\":{{\"input_tokens\":500,\"output_tokens\":250,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":1000}}}}}}\n"
+                "{}\n",
+                claude_assistant_jsonl_line(&today_iso, "msg_heal", "claude-opus-5-5", 500, 250, 0, 1000)
             ),
         )
         .unwrap();
@@ -854,8 +851,7 @@ mod tests {
             corrupt_payload
         );
 
-        let rebuilt_raw = fs::read_to_string(cache.path().join(TOKEN_INDEX_FILENAME)).unwrap();
-        let rebuilt: TokenScanIndex = serde_json::from_str(&rebuilt_raw).expect("rebuilt valid JSON");
+        let rebuilt = read_token_index(cache.path());
         assert_eq!(rebuilt.jsonl_files.len(), 1);
     }
 
@@ -865,11 +861,7 @@ mod tests {
         let cache = tempdir().unwrap();
 
         let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let today_iso = Local
-            .with_ymd_and_hms(2026, 12, 8, 12, 0, 0)
-            .single()
-            .unwrap()
-            .to_rfc3339();
+        let today_iso = local_iso(2026, 12, 8, 12, 0);
 
         // Antigravity-owned & bin directories containing valid-looking OTel JSONL that MUST be skipped
         let ignored_dirs = [
@@ -908,26 +900,7 @@ mod tests {
         fs::create_dir_all(&gemini_chats).unwrap();
         fs::write(
             gemini_chats.join("chat-1.json"),
-            format!(
-                r#"{{
-                  "messages": [
-                    {{
-                      "id": "g_cli_1",
-                      "type": "gemini",
-                      "timestamp": "{today_iso}",
-                      "model": "gemini-4-carbon",
-                      "tokens": {{
-                        "input": 2000,
-                        "output": 300,
-                        "cached": 500,
-                        "thoughts": 100,
-                        "tool": 0,
-                        "total": 2400
-                      }}
-                    }}
-                  ]
-                }}"#
-            ),
+            gemini_chat_json("g_cli_1", &today_iso, "gemini-4-carbon", 2000, 300, 500, 100, 0, 2400),
         )
         .unwrap();
 
@@ -935,8 +908,7 @@ mod tests {
         // Only the legitimate Gemini CLI chat (1500 non-cached + 300 output + 500 cached + 100 thoughts = 2400)
         assert_eq!(res.today_tokens.total_tokens, 2400);
 
-        let index_raw = fs::read_to_string(cache.path().join(TOKEN_INDEX_FILENAME)).unwrap();
-        let index: TokenScanIndex = serde_json::from_str(&index_raw).unwrap();
+        let index = read_token_index(cache.path());
         assert!(
             index.jsonl_files.is_empty(),
             "antigravity* and bin jsonl files must not be indexed: {:?}",
@@ -955,28 +927,22 @@ mod tests {
 
         // Today = Tuesday 2026-12-08 (Calendar week starts Monday 2026-12-07; current month = 2026-12)
         let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let mk_iso = |y: i32, m: u32, d: u32| {
-            Local
-                .with_ymd_and_hms(y, m, d, 12, 0, 0)
-                .single()
-                .unwrap()
-                .to_rfc3339()
-        };
 
         let jsonl_path = claude_proj.join("history.jsonl");
         {
             let mut f = File::create(&jsonl_path).unwrap();
             for (id, iso, tokens) in [
-                ("m_sep", mk_iso(2026, 9, 15), 1000u64),
-                ("m_oct", mk_iso(2026, 10, 20), 2000u64),
-                ("m_nov", mk_iso(2026, 11, 30), 3000u64), // prev month
-                ("m_dec_sun", mk_iso(2026, 12, 6), 4000u64), // prev week (Sunday) but Dec
-                ("m_dec_mon", mk_iso(2026, 12, 7), 5000u64), // current week (Monday) & Dec
-                ("m_dec_tue", mk_iso(2026, 12, 8), 6000u64), // today (Tuesday) & Dec
+                ("m_sep", local_iso(2026, 9, 15, 12, 0), 1000u64),
+                ("m_oct", local_iso(2026, 10, 20, 12, 0), 2000u64),
+                ("m_nov", local_iso(2026, 11, 30, 12, 0), 3000u64), // prev month
+                ("m_dec_sun", local_iso(2026, 12, 6, 12, 0), 4000u64), // prev week (Sunday) but Dec
+                ("m_dec_mon", local_iso(2026, 12, 7, 12, 0), 5000u64), // current week (Monday) & Dec
+                ("m_dec_tue", local_iso(2026, 12, 8, 12, 0), 6000u64), // today (Tuesday) & Dec
             ] {
                 writeln!(
                     f,
-                    r#"{{"type":"assistant","timestamp":"{iso}","message":{{"id":"{id}","model":"claude-opus-5-5","usage":{{"input_tokens":{tokens},"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}}}}"#
+                    "{}",
+                    claude_assistant_jsonl_line(&iso, id, "claude-opus-5-5", tokens, 0, 0, 0)
                 )
                 .unwrap();
             }

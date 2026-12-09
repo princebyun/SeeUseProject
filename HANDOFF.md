@@ -2,13 +2,13 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.16 (READY)** — Cross-Stack Test Fixtures (`P9`, `C11`, `W11`, `A13`): extract shared test support modules across Rust (`test_support.rs`), Windows Vitest helpers (`testHelpers.ts`), and Android (`TestFixtures.kt` + table-driven vectors + offline-safe `libs.versions.toml` if viable) + full monorepo test verification.
-- **Last Completed**: **T12.15** — Android Refactor (`A1`, `A4`, `A6`–`A9`, `A11`, `A12`): introduced `UsagePulseApp` (`AndroidManifest.xml`) + `sync/QuotaSyncCoordinator` (single refresh/alert/widget/FGS coordination), `notification/NotificationChannels.kt` (`NotificationChannels`, `PendingIntents`, preserving exact channel IDs) + `SecureAccountStore.markAlertFiredIfNew()`, `widget/WidgetComponents.kt` (`WidgetState`, `WidgetPalette`, `WidgetHeader`, pure `buildWidgetWindowRows`), `AndroidAppSettings.normalized()`/`pollingIntervalMs`, `QuotaWindow.fromUsed()`/`countsTowardPeak`, `SecureAccountStore` `persist*`/`readJson` helpers, `auth/ClaudeWeb.kt` + `auth/ClaudeCookieParser.kt`, `UsagePulseColors`/`PaceVerdict.toColors()`, Compose `Pill`/`SettingSwitchRow`/`DisplayModeChip`, `UsagePulseViewModel.launchRefresh` (in-flight counter), and `WidgetComponentsTest`. Verified: `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (BUILD SUCCESSFUL, 0 warnings).
-- **Files Being Edited**: None (clean after `T12.15` commit & push).
-- **Working Tree State**: clean after `T12.15` commit & push.
+- **Current Task**: **T12.17 (READY)** — Release `v0.2.5` (`D6`): bump monorepo version to `0.2.5` (Android `versionCode = 7`), update `README.md`, run full monorepo verification, build/package Release-only `releases/` artifacts (Windows Setup, Windows Portable, Android Release APK), delete `v0.2.4` files per Release Cleanup Rule, and report them.
+- **Last Completed**: **T12.16** — Cross-Stack Test Fixtures (`P9`, `C11`, `W11`, `A13`): extracted Rust `src-tauri/src/test_support.rs` (`sample_account`, `write_claude_creds`, `write_gemini_creds`, `serve_sequence`, `serve_once`, `local_iso`, `claude_assistant_jsonl_line`, `gemini_chat_json`, `read_token_index`), Windows Vitest `src/components/__tests__/testHelpers.ts` (`makePeriod`, `makePulse`, `mount`, `changeSelect`), Android `TestFixtures.kt` (`sampleAccount`, `createStore`, `legacySettingsJson`), table-driven §6 parity vectors in `SharedCoreParityTest.kt`, and offline-verified Gradle version catalog (`apps/android/gradle/libs.versions.toml`). Verified: `pnpm typecheck`, `pnpm test` (24/24), `cargo test --offline` (50 passed / 2 ignored), `cargo check --offline` (0 warnings), `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (BUILD SUCCESSFUL, 0 warnings).
+- **Files Being Edited**: None (clean after `T12.16` commit & push).
+- **Working Tree State**: clean after `T12.16` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb` — then start `T12.16` (Rust `test_support.rs`, Windows Vitest `testHelpers.ts`, Android `TestFixtures.kt`).
+- **Next Command**: `git status -sb` — then execute `T12.17` (bump to `0.2.5` / `versionCode = 7`, update `README.md`, build Release-only artifacts, clean `v0.2.4` in `releases/`).
 
 ## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
 

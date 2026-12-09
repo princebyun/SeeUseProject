@@ -961,9 +961,9 @@ pub async fn fetch_antigravity_quota_from_home(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::serve_sequence;
     use std::thread;
     use tempfile::tempdir;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     const REDACTED_USER_STATUS_FIXTURE: &str = r#"{
@@ -1340,52 +1340,6 @@ mod tests {
             }
             other => panic!("expected Parse error, got {other:?}"),
         }
-    }
-
-    fn request_complete(raw: &[u8]) -> bool {
-        let Some(head_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-            return false;
-        };
-        let head = String::from_utf8_lossy(&raw[..head_end]).to_ascii_lowercase();
-        let content_length = head
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length:"))
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        raw.len() >= head_end + 4 + content_length
-    }
-
-    async fn serve_sequence(
-        responses: Vec<(&'static str, &'static str)>,
-    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let handle = tokio::spawn(async move {
-            let mut captured = Vec::new();
-            for (status_line, body) in responses {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut raw = Vec::new();
-                let mut buf = [0u8; 4096];
-                loop {
-                    let n = socket.read(&mut buf).await.unwrap();
-                    if n == 0 {
-                        break;
-                    }
-                    raw.extend_from_slice(&buf[..n]);
-                    if request_complete(&raw) {
-                        break;
-                    }
-                }
-                let response = format!(
-                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                socket.write_all(response.as_bytes()).await.unwrap();
-                captured.push(String::from_utf8_lossy(&raw).into_owned());
-            }
-            captured
-        });
-        (origin, handle)
     }
 
     #[tokio::test]

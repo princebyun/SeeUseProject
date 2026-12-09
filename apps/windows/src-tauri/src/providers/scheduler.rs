@@ -418,6 +418,7 @@ mod tests {
     use crate::models::{QuotaWindow, WindowKind};
     use crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT;
     use crate::providers::claude::CLAUDE_CLI_REFRESH_HINT;
+    use crate::test_support::sample_account;
     use crate::vault::InMemoryVault;
     use tempfile::tempdir;
 
@@ -429,22 +430,13 @@ mod tests {
         let vault = InMemoryVault::new();
         let scheduler = QuotaScheduler::new();
 
-        let acct = ProviderAccount {
-            account_id: "agy-local-1".to_string(),
-            provider: ProviderType::Gemini,
-            alias: "Antigravity".to_string(),
-            email_or_identifier: None,
-            organization_id: None,
-            auth_method: AuthMethod::AntigravityLocal,
-            plan_label: Some("Google AI Pro".to_string()),
-            monthly_subscription_usd: 19.99,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: Utc::now().to_rfc3339(),
-            last_success_at: Some("2026-12-08T00:00:00Z".to_string()),
-            backoff_until: None,
-        };
+        let mut acct = sample_account(
+            "agy-local-1",
+            ProviderType::Gemini,
+            "Antigravity",
+            AuthMethod::AntigravityLocal,
+        );
+        acct.last_success_at = Some("2026-12-08T00:00:00Z".to_string());
         storage.upsert_account(acct.clone()).unwrap();
         storage
             .save_snapshot(AccountQuotaSnapshot {
@@ -504,22 +496,13 @@ mod tests {
         let vault = InMemoryVault::new();
         let scheduler = QuotaScheduler::new();
 
-        let legacy_acct = ProviderAccount {
-            account_id: "g-legacy-pkce".to_string(),
-            provider: ProviderType::Gemini,
-            alias: "Old Gemini".to_string(),
-            email_or_identifier: Some("user@example.com".to_string()),
-            organization_id: None,
-            auth_method: AuthMethod::OauthPkce,
-            plan_label: Some("Google AI Pro".to_string()),
-            monthly_subscription_usd: 19.99,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: Utc::now().to_rfc3339(),
-            last_success_at: None,
-            backoff_until: None,
-        };
+        let mut legacy_acct = sample_account(
+            "g-legacy-pkce",
+            ProviderType::Gemini,
+            "Old Gemini",
+            AuthMethod::OauthPkce,
+        );
+        legacy_acct.email_or_identifier = Some("user@example.com".to_string());
         storage.upsert_account(legacy_acct.clone()).unwrap();
 
         let snap = scheduler
@@ -558,22 +541,15 @@ mod tests {
         let scheduler = QuotaScheduler::new();
 
         let backoff_until = (Utc::now() + ChronoDuration::minutes(30)).to_rfc3339();
-        let rate_limited_acct = ProviderAccount {
-            account_id: "claude-rl-1".to_string(),
-            provider: ProviderType::Claude,
-            alias: "Claude CLI".to_string(),
-            email_or_identifier: None,
-            organization_id: None,
-            auth_method: AuthMethod::CliOauth,
-            plan_label: Some("Claude Max (5x)".to_string()),
-            monthly_subscription_usd: 100.0,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::RateLimited,
-            created_at: Utc::now().to_rfc3339(),
-            last_success_at: Some("2026-12-08T05:00:00Z".to_string()),
-            backoff_until: Some(backoff_until.clone()),
-        };
+        let mut rate_limited_acct = sample_account(
+            "claude-rl-1",
+            ProviderType::Claude,
+            "Claude CLI",
+            AuthMethod::CliOauth,
+        );
+        rate_limited_acct.auth_status = AuthStatus::RateLimited;
+        rate_limited_acct.last_success_at = Some("2026-12-08T05:00:00Z".to_string());
+        rate_limited_acct.backoff_until = Some(backoff_until.clone());
         storage.upsert_account(rate_limited_acct.clone()).unwrap();
         storage
             .save_snapshot(AccountQuotaSnapshot {
@@ -627,22 +603,12 @@ mod tests {
         let vault = InMemoryVault::new();
         let scheduler = QuotaScheduler::new();
 
-        let acct = ProviderAccount {
-            account_id: "claude-cli-expired".to_string(),
-            provider: ProviderType::Claude,
-            alias: "Claude CLI".to_string(),
-            email_or_identifier: None,
-            organization_id: None,
-            auth_method: AuthMethod::CliOauth,
-            plan_label: Some("Claude Max (5x)".to_string()),
-            monthly_subscription_usd: 100.0,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: Utc::now().to_rfc3339(),
-            last_success_at: None,
-            backoff_until: None,
-        };
+        let acct = sample_account(
+            "claude-cli-expired",
+            ProviderType::Claude,
+            "Claude CLI",
+            AuthMethod::CliOauth,
+        );
         storage.upsert_account(acct.clone()).unwrap();
 
         let snap = scheduler
@@ -665,26 +631,10 @@ mod tests {
 
     #[test]
     fn remote_claude_polling_enforces_30s_floor_while_local_sources_keep_15s() {
-        let make = |provider: ProviderType, auth_method: AuthMethod| ProviderAccount {
-            account_id: "id".to_string(),
-            provider,
-            alias: "A".to_string(),
-            email_or_identifier: None,
-            organization_id: None,
-            auth_method,
-            plan_label: None,
-            monthly_subscription_usd: 20.0,
-            plan_customized: false,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: "2026-12-09T00:00:00Z".to_string(),
-            last_success_at: None,
-            backoff_until: None,
-        };
-
-        let claude_cli = make(ProviderType::Claude, AuthMethod::CliOauth);
-        let claude_web = make(ProviderType::Claude, AuthMethod::WebSession);
-        let agy_local = make(ProviderType::Gemini, AuthMethod::AntigravityLocal);
+        let claude_cli = sample_account("id", ProviderType::Claude, "A", AuthMethod::CliOauth);
+        let claude_web = sample_account("id", ProviderType::Claude, "A", AuthMethod::WebSession);
+        let agy_local =
+            sample_account("id", ProviderType::Gemini, "A", AuthMethod::AntigravityLocal);
 
         assert_eq!(effective_polling_interval_seconds(&claude_cli, 15), 30);
         assert_eq!(effective_polling_interval_seconds(&claude_web, 15), 30);

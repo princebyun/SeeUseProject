@@ -1,8 +1,7 @@
 package com.usagepulse.android.notification
 
+import com.usagepulse.android.TestFixtures
 import com.usagepulse.android.core.AccountQuotaSnapshot
-import com.usagepulse.android.core.AuthMethod
-import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.WindowKind
@@ -16,13 +15,7 @@ class QuotaAlertEvaluatorTest {
     @Test
     fun emits70And85ThresholdAlertsOncePerResetCycleAndReArmsOnNextCycle() {
         val fired = mutableSetOf<String>()
-        val acct = ProviderAccount(
-            accountId = "c-1",
-            provider = ProviderType.CLAUDE,
-            alias = "Personal",
-            authMethod = AuthMethod.WEB_SESSION,
-            createdAt = "2026-12-07T00:00:00Z"
-        )
+        val acct = TestFixtures.sampleAccount(accountId = "c-1", alias = "Personal")
         val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli()
 
         // 1. At 72% -> fires 70% warning once
@@ -32,14 +25,12 @@ class QuotaAlertEvaluatorTest {
             fetchedAt = "2026-12-07T05:48:00Z",
             peakUsedPercent = 72.0,
             windows = listOf(
-                QuotaWindow(
+                QuotaWindow.fromUsed(
                     windowId = "five_hour",
                     label = "5h 세션 한도",
                     shortLabel = "5h",
                     windowKind = WindowKind.ROLLING_5H,
-                    cycleDurationSeconds = 18_000L,
                     usedPercent = 72.0,
-                    remainingPercent = 28.0,
                     resetsAt = "2026-12-07T07:30:00Z"
                 )
             )

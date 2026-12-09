@@ -2,14 +2,14 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **T16.3 (READY)** — `v0.2.9` release (Android `versionCode = 11`) (Phase 16, see `TASKS.md`)
-- **Last Completed**: **T16.2** — Android parity: `QuotaRepository.computeBackoffSeconds(retryAfterSeconds)` = `max(retryAfter ?: 0, 60) + jitter(0..15)` for `429` and every other `QuotaFetchException` (no escalation); removed `computeRateLimitBackoffSeconds` / `computeErrorBackoffSeconds` / `MAX_BACKOFF_SECONDS`, the runtime `consecutiveFailures` counter and the `attempt` parameter; JUnit `backoffRespectsRetryAfter` / `backoffDelayIsFixedForRateLimitAndErrors`. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (19 tests, 0 failures). Windows side done in `T16.1` (`1364517`).
-- **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed interval (no escalation), like `429` since Phase 15. `T16.1` Windows, `T16.2` Android parity, `T16.3` `v0.2.9` release (`versionCode = 11`).
+- **Current Task**: **IDLE** — Phase 16 complete; waiting for the next user request.
+- **Last Completed**: **T16.3** — Released `v0.2.9` (Android `versionCode = 11`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`; verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored, `pnpm tauri build --bundles nsis` (exe `ProductVersion 0.2.9`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 11` / `0.2.9`); packaged the 3 Release-only `v0.2.9` artifacts (SHA-256 verified) and deleted all 3 `v0.2.8` files (`UsagePulse_Android_Release_v0.2.8.apk`, `UsagePulse_Windows_Portable_v0.2.8.exe`, `UsagePulse_Windows_Setup_v0.2.8_x64.exe`).
+- **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the `T16.2` commit & push.
-- **Releases**: `releases/` holds the 3 `v0.2.8` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
+- **Working Tree State**: clean after the `T16.3` commit & push.
+- **Releases**: `releases/` holds the 3 `v0.2.9` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `Get-Process | Where-Object { $_.ProcessName -like "*usagepulse*" }` (make sure the app is not running), then set `T16.3` to `[~]` and bump `0.2.8` → `0.2.9` in `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml`, and `apps/android/app/build.gradle.kts` (`versionCode 10` → `11`).
+- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for the next user request.
 
 ## Phase 14 Work (2026-12-09, Claude Opus 5.5) — Polling Cleanup & Claude Code 429 Protection
 - **User request**: remove the `15초` option; `429` keeps recurring on the Claude Code connection.
@@ -107,6 +107,7 @@
 - **Phase 13 (`T13.1` ~ `T13.5`, `v0.2.6`)**: Visible refresh status — Windows per-account runtime poll status IPC (`get_poll_status` / `poll-status-updated`), dashboard card line `N초 전 갱신 · 다음 확인 N초 후 · N초 주기(최소)` with poll ping, `Claude 최소 30초` selector hint, widget badge/tooltip, tray `마지막 갱신 HH:MM`, Android card + notification `마지막 갱신` (`UI_DATA_SPEC.md` §7).
 - **Phase 14 (`T14.1` ~ `T14.5`, `v0.2.7`)**: Removed the `15초` polling option (floor `30s`), stopped the Claude Code (`cli_oauth`) `429` loop (5-min `/api/oauth/usage` floor, backoff escalating `300→600→1200→1800s` even on `retry-after: 0`, 60s manual cooldown, honest `UsagePulse/<version>` User-Agent), UI hints (`Claude Code 최소 5분`, `1분 쿨다운`, `claude.ai` login tip), and Android backoff parity.
 - **Phase 15 (`T15.1` ~ `T15.3`, `v0.2.8`)**: Per user decision, `429` retries at a fixed `max(Retry-After, 60s)` without escalation (Windows & Android) and the Claude Code (`cli_oauth`) minimum interval is lowered to `1 minute` (`Claude Code 최소 1분` hint when `30초` is selected).
+- **Phase 16 (`T16.1` ~ `T16.3`, `v0.2.9`)**: Per user request, `5xx` / network / parse errors also retry at a fixed `max(Retry-After, 60s)` without escalation (Windows & Android); the runtime consecutive-failure counters were removed.
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
@@ -118,6 +119,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.8.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.8_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.8.apk` (Signed installable Android Release `.apk`, `versionCode 10`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.9.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.9_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.9.apk` (Signed installable Android Release `.apk`, `versionCode 11`)

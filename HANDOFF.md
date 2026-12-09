@@ -3,12 +3,11 @@
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
 - **Current Task**: **IDLE (`v0.2.6` released — Phase 13 `T13.1`–`T13.5` complete)**
-- **Last Completed**: **T13.5** — Released `v0.2.6` (Android `versionCode = 8`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`, updated `README.md` (refresh status features), verified `pnpm typecheck`, `pnpm test` 36/36, `cargo test --offline` 55 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`, packaged the 3 Release-only `v0.2.6` artifacts, and deleted `UsagePulse_Android_Release_v0.2.5.apk` + `UsagePulse_Windows_Setup_v0.2.5_x64.exe`.
-- **Pending Cleanup**: `releases/UsagePulse_Windows_Portable_v0.2.5.exe` could **not** be deleted because the user was running it (PID 34704, file locked). Delete it once the user closes that app: `Remove-Item releases/UsagePulse_Windows_Portable_v0.2.5.exe`.
-- **Working Tree State**: clean after `T13.5` commit & push.
-- **Releases**: `releases/` holds the 3 `v0.2.6` Release-only artifacts built on 2026-12-09 (not tracked in git) plus the locked `UsagePulse_Windows_Portable_v0.2.5.exe` pending deletion.
+- **Last Completed**: **T13.5** — Released `v0.2.6` (Android `versionCode = 8`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`, updated `README.md` (refresh status features), verified `pnpm typecheck`, `pnpm test` 36/36, `cargo test --offline` 55 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`, packaged the 3 Release-only `v0.2.6` artifacts, and deleted all 3 `v0.2.5` files (`UsagePulse_Android_Release_v0.2.5.apk`, `UsagePulse_Windows_Setup_v0.2.5_x64.exe`, and — after the user closed the running app — `UsagePulse_Windows_Portable_v0.2.5.exe`).
+- **Working Tree State**: clean after the post-`T13.5` HANDOFF cleanup commit & push.
+- **Releases**: `releases/` holds the 3 `v0.2.6` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; Get-ChildItem releases` — delete the leftover v0.2.5 Portable exe if unlocked, then await the next user request.
+- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for the next user request.
 
 ## Phase 13 Work (2026-12-09, Claude Opus 5.5) — Visible Refresh Status
 - **Goal (user request)**: the Dashboard `갱신` selector gave no visible feedback; show last refreshed time, next check countdown, and the effective interval (incl. the 30s remote Claude floor) on Windows, plus last refreshed time on Android.

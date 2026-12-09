@@ -2,12 +2,13 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.13 (READY)** — `T12.12` (Windows Rust core `TokenScanCache`, `CommandError`, `AppStorage::modify_settings`/`mutate`/`read_json_or_quarantine`, `PeriodUsage`/`u64_field`, `Pricer`/`RateCard`, app/window/tray constants, 49/49 passed) completed and verified. Next: `T12.13` (X1/D4: spike `tauri-specta` offline availability & implement Rust → TS IPC type generation to eliminate hand-mirrored drift).
-- **Files Being Edited**: none
-- **Working Tree State**: clean after `T12.12` commit & push.
+- **Current Task**: **T12.14 (READY)** — Windows TS UI Refactor (`W2`–`W10`): `PROVIDER_META`/`ProviderDot`, `<PeriodCostCard>`, `invokeOr` & `EMPTY_*`, `useTauriEvent` (StrictMode fix) & hook helpers, formatting helpers (`formatRoi`, `formatPlainUsd`, `monthKey`), compact widget `ResetTimeDisplay`, core internals (`HIDDEN_PACE`, `PACE_VERDICT`), and `<NoticeBanner>`/`<IconButton>` + Vitest tests.
+- **Last Completed**: **T12.13** — Offline-compatible Rust → TS IPC type generator (`schemars = "0.8"` already in `Cargo.lock`, `apps/windows/src-tauri/src/ipc_schema.rs` → `apps/windows/src/types/ipc.generated.ts`) generating all 27 IPC models (`u64 → number`, `#[serde(flatten)]` expanded, `vault::AccountCredentials` excluded), `TAURI_EVENTS` from `events.rs`, and `TauriCommandMap` for all 20 commands, enforced by drift test `ipc_typescript_bindings_are_up_to_date`. Wired `models.ts`, `tauriBridge.ts` (`invokeTyped`, typed `subscribeTauriEvent`), `PricingSettingsModal.tsx`, `FloatingWidgetView.tsx`, `TokenAnalyticsPanel.tsx`, and `useUsagePulseState.ts`. Verified: `pnpm typecheck`, `pnpm test` (22/22), `cargo test --offline` (50 passed / 2 ignored), `cargo check --offline` (0 warnings).
+- **Files Being Edited**: None (clean after `T12.13` commit & push).
+- **Working Tree State**: clean after `T12.13` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` — then start `T12.2` (`apps/windows/src-tauri/src/auth.rs`, `providers/claude.rs`, `providers/scheduler.rs`, `apps/windows/src/core/resetFormatter.ts`, `components/`, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `AGENTS.md`).
+- **Next Command**: `git status -sb; Set-Location apps/windows; pnpm typecheck; pnpm test` — then start `T12.14` (`apps/windows/src/core/`, `services/tauriBridge.ts`, `hooks/useUsagePulseState.ts`, `components/`).
 
 ## Field Issues & Duplication Audit (2026-12-09, Claude Opus 5.5) — Pending User Decision
 

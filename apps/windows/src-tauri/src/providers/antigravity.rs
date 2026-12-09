@@ -5,6 +5,7 @@ use crate::providers::{
     StatusPolicy, UnauthorizedAction,
 };
 use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
@@ -59,7 +60,7 @@ impl fmt::Debug for HubConnectionInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AntigravityDetection {
     pub installed: bool,

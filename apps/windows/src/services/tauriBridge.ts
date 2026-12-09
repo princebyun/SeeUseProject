@@ -23,64 +23,42 @@ export type WidgetResizeDirection =
   | "West";
 import type {
   AccountQuotaSnapshot,
+  AddClaudeSessionInput,
+  AntigravityDetection,
   AppSettings,
   CompactResetMode,
+  DetectedCliCredentials,
   LocalTokenAnalytics,
-  ModelPricingEntry,
+  PersistedState,
+  PricingCatalog,
   ProviderAccount,
-  ProviderType,
   QuotaDisplayMode,
+  TauriCommandMap,
+  TauriEventName,
+  UpdateAccountMetadataInput,
 } from "../types/models";
 
-export interface PersistedStatePayload {
-  accounts: ProviderAccount[];
-  snapshots: Record<string, AccountQuotaSnapshot>;
-  settings: AppSettings;
-}
+export type PersistedStatePayload = PersistedState;
+export type PricingCatalogPayload = PricingCatalog;
+export type {
+  AddClaudeSessionInput,
+  AntigravityDetection,
+  DetectedCliCredentials,
+  UpdateAccountMetadataInput,
+};
 
-export interface DetectedCliCredentials {
-  claudeCliFound: boolean;
-  claudeSubscriptionType?: string | null;
-  claudeRateLimitTier?: string | null;
-  geminiCliFound: boolean;
-}
-
-export interface AntigravityDetection {
-  installed: boolean;
-  running: boolean;
-  lsVersion?: string | null;
-}
-
-export interface PricingCatalogPayload {
-  schemaVersion: number;
-  updatedAt: string;
-  currencyDefaults: { usdToKrw: number };
-  subscriptionPresets: Array<{
-    id: string;
-    provider: ProviderType;
-    label: string;
-    monthlyUsd: number;
-    isPlaceholder?: boolean;
-  }>;
-  models: ModelPricingEntry[];
-}
-
-export interface AddClaudeSessionInput {
-  alias: string;
-  sessionKey: string;
-  emailOrIdentifier?: string | null;
-  organizationId?: string | null;
-  planLabel?: string | null;
-  monthlySubscriptionUsd?: number | null;
-}
-
-export interface UpdateAccountMetadataInput {
-  accountId: string;
-  alias: string;
-  planLabel?: string | null;
-  monthlySubscriptionUsd: number;
-  enabled: boolean;
-  organizationId?: string | null;
+function invokeTyped<K extends keyof TauriCommandMap>(
+  command: K,
+  ...args: TauriCommandMap[K]["args"] extends undefined
+    ? []
+    : [TauriCommandMap[K]["args"]]
+): Promise<TauriCommandMap[K]["result"]> {
+  return args.length === 0
+    ? invoke<TauriCommandMap[K]["result"]>(command)
+    : invoke<TauriCommandMap[K]["result"]>(
+        command,
+        args[0] as Record<string, unknown>,
+      );
 }
 
 export function isTauriRuntime(): boolean {
@@ -205,14 +183,14 @@ export async function fetchPersistedState(): Promise<PersistedStatePayload> {
   if (!isTauriRuntime()) {
     return { accounts: [], snapshots: {}, settings: DEFAULT_SETTINGS };
   }
-  return invoke<PersistedStatePayload>("get_persisted_state");
+  return invokeTyped("get_persisted_state");
 }
 
 export async function fetchPricingCatalog(): Promise<PricingCatalogPayload> {
   if (!isTauriRuntime()) {
-    return pricingFallback as unknown as PricingCatalogPayload;
+    return pricingFallback as PricingCatalog;
   }
-  return invoke<PricingCatalogPayload>("get_pricing_catalog");
+  return invokeTyped("get_pricing_catalog");
 }
 
 export async function fetchLocalTokenAnalytics(
@@ -224,7 +202,7 @@ export async function fetchLocalTokenAnalytics(
       selectedMonthKey: monthKey ?? EMPTY_TOKEN_ANALYTICS.currentMonthKey,
     };
   }
-  return invoke<LocalTokenAnalytics>("get_local_token_analytics", {
+  return invokeTyped("get_local_token_analytics", {
     monthKey: monthKey ?? null,
   });
 }
@@ -236,7 +214,7 @@ export async function detectCliCredentials(): Promise<DetectedCliCredentials> {
       geminiCliFound: false,
     };
   }
-  return invoke<DetectedCliCredentials>("detect_local_cli_credentials");
+  return invokeTyped("detect_local_cli_credentials");
 }
 
 export async function detectAntigravity(): Promise<AntigravityDetection> {
@@ -247,13 +225,13 @@ export async function detectAntigravity(): Promise<AntigravityDetection> {
       lsVersion: null,
     };
   }
-  return invoke<AntigravityDetection>("detect_antigravity");
+  return invokeTyped("detect_antigravity");
 }
 
 export async function connectAntigravityAccount(
   alias?: string,
 ): Promise<ProviderAccount> {
-  return invoke<ProviderAccount>("connect_antigravity_account", {
+  return invokeTyped("connect_antigravity_account", {
     alias: alias || null,
   });
 }
@@ -261,56 +239,54 @@ export async function connectAntigravityAccount(
 export async function importClaudeCliAccount(
   alias: string,
 ): Promise<ProviderAccount> {
-  return invoke<ProviderAccount>("import_claude_cli_account", { alias });
+  return invokeTyped("import_claude_cli_account", { alias });
 }
 
 export async function importGeminiCliAccount(
   alias: string,
 ): Promise<ProviderAccount> {
-  return invoke<ProviderAccount>("import_gemini_cli_account", { alias });
+  return invokeTyped("import_gemini_cli_account", { alias });
 }
 
 export async function openClaudeWebviewLogin(alias: string): Promise<void> {
-  return invoke<void>("open_claude_webview_login", { alias });
+  return invokeTyped("open_claude_webview_login", { alias });
 }
 
 export async function addClaudeSessionAccount(
   input: AddClaudeSessionInput,
 ): Promise<ProviderAccount> {
-  return invoke<ProviderAccount>("add_claude_session_account", { input });
+  return invokeTyped("add_claude_session_account", { input });
 }
 
 export async function updateAccountMetadata(
   input: UpdateAccountMetadataInput,
 ): Promise<ProviderAccount> {
-  return invoke<ProviderAccount>("update_account_metadata", { input });
+  return invokeTyped("update_account_metadata", { input });
 }
 
 export async function deleteAccount(accountId: string): Promise<boolean> {
-  return invoke<boolean>("delete_account", { accountId });
+  return invokeTyped("delete_account", { accountId });
 }
 
 export async function refreshAllQuotas(): Promise<PersistedStatePayload> {
   if (!isTauriRuntime()) {
     return { accounts: [], snapshots: {}, settings: DEFAULT_SETTINGS };
   }
-  return invoke<PersistedStatePayload>("refresh_all_quotas");
+  return invokeTyped("refresh_all_quotas");
 }
 
 export async function refreshAccountQuota(
   accountId: string,
 ): Promise<AccountQuotaSnapshot | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<AccountQuotaSnapshot | null>("refresh_account_quota", {
-    accountId,
-  });
+  return invokeTyped("refresh_account_quota", { accountId });
 }
 
 export async function saveAppSettings(
   settings: AppSettings,
 ): Promise<AppSettings> {
   if (!isTauriRuntime()) return settings;
-  return invoke<AppSettings>("save_app_settings", { settings });
+  return invokeTyped("save_app_settings", { settings });
 }
 
 export async function setWidgetClickThrough(
@@ -319,9 +295,7 @@ export async function setWidgetClickThrough(
   if (!isTauriRuntime()) {
     return { ...DEFAULT_SETTINGS, widgetClickThrough: enabled };
   }
-  return invoke<AppSettings>("set_widget_click_through", {
-    enabled,
-  });
+  return invokeTyped("set_widget_click_through", { enabled });
 }
 
 export async function setWidgetExpanded(
@@ -330,7 +304,7 @@ export async function setWidgetExpanded(
   if (!isTauriRuntime()) {
     return { ...DEFAULT_SETTINGS, widgetExpanded: expanded };
   }
-  return invoke<AppSettings>("set_widget_expanded", { expanded });
+  return invokeTyped("set_widget_expanded", { expanded });
 }
 
 export async function saveWidgetSize(
@@ -344,7 +318,7 @@ export async function saveWidgetSize(
       widgetCompactHeight: height,
     };
   }
-  return invoke<AppSettings>("save_widget_size", { width, height });
+  return invokeTyped("save_widget_size", { width, height });
 }
 
 export async function startWidgetResizeDragging(
@@ -356,11 +330,11 @@ export async function startWidgetResizeDragging(
 
 export async function openDashboardWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke<void>("open_dashboard_window");
+  await invokeTyped("open_dashboard_window");
 }
 
 export async function subscribeTauriEvent<T>(
-  eventName: string,
+  eventName: TauriEventName,
   handler: (payload: T) => void,
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {

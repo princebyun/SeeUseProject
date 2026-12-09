@@ -1,6 +1,7 @@
 use crate::models::{AppSettings, ModelPricingOverride, ProviderAccount, ProviderType, TokenBucket};
 use crate::tokens::parser::{AggregatedTokenUsage, ModelTokenMap, MonthlyTokenUsage};
 use chrono::Utc;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -15,7 +16,7 @@ pub const PRESET_CLAUDE_MAX_5X: &str = "claude_max_5x";
 pub const PRESET_CLAUDE_MAX_20X: &str = "claude_max_20x";
 pub const PRESET_GEMINI_AI_PRO: &str = "gemini_ai_pro";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PricingCatalog {
     pub schema_version: u32,
@@ -26,13 +27,13 @@ pub struct PricingCatalog {
     pub fallback_pricing: FallbackPricingMap,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyDefaults {
     pub usd_to_krw: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionPreset {
     pub id: String,
@@ -43,7 +44,7 @@ pub struct SubscriptionPreset {
     pub is_placeholder: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RateCard {
     pub input_per_million_usd: f64,
@@ -69,7 +70,7 @@ impl RateCard {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelPricingEntry {
     pub id: String,
@@ -82,14 +83,14 @@ pub struct ModelPricingEntry {
 
 pub type FallbackRates = RateCard;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FallbackPricingMap {
     pub claude: FallbackRates,
     pub gemini: FallbackRates,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodCostSummary {
     pub tokens: TokenBucket,
@@ -97,7 +98,7 @@ pub struct PeriodCostSummary {
     pub cost_krw: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyTokenBar {
     pub date_key: String,
@@ -109,7 +110,7 @@ pub struct DailyTokenBar {
     pub cost_usd: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelTokenCostSummary {
     pub model_id: String,
@@ -120,7 +121,7 @@ pub struct ModelTokenCostSummary {
     pub cost_krw: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalTokenAnalytics {
     pub scanned_at: String,

@@ -1,0 +1,245 @@
+// AUTO-GENERATED from Rust IPC types via schemars (`cargo test --offline ipc_typescript_bindings_are_up_to_date`).
+// To regenerate after editing Rust IPC models, run:
+//   $env:UPDATE_IPC_TYPES='1'; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml ipc_typescript_bindings_are_up_to_date
+
+export type ProviderType = "claude" | "gemini";
+
+export type AuthMethod = "web_session" | "cli_oauth" | "antigravity_local" | "oauth_pkce";
+
+export type AuthStatus = "active" | "rate_limited" | "auth_expired" | "error";
+
+export type WindowKind = "rolling_5h" | "daily_24h" | "weekly_7d" | "monthly_extra" | "unknown";
+
+export type QuotaDisplayMode = "used" | "remaining";
+
+export type CompactResetMode = "datetime" | "countdown";
+
+export interface ProviderAccount {
+  accountId: string;
+  alias: string;
+  authMethod: AuthMethod;
+  authStatus: AuthStatus;
+  backoffUntil?: string | null;
+  createdAt: string;
+  emailOrIdentifier?: string | null;
+  enabled: boolean;
+  lastSuccessAt?: string | null;
+  monthlySubscriptionUsd: number;
+  organizationId?: string | null;
+  planCustomized?: boolean;
+  planLabel?: string | null;
+  provider: ProviderType;
+}
+
+export interface QuotaWindow {
+  cycleDurationSeconds?: number | null;
+  extraCreditsLimitUsd?: number | null;
+  extraCreditsUsedUsd?: number | null;
+  label: string;
+  modelTag?: string | null;
+  remainingPercent: number;
+  resetsAt?: string | null;
+  shortLabel: string;
+  usedPercent: number;
+  windowId: string;
+  windowKind: WindowKind;
+}
+
+export interface AccountQuotaSnapshot {
+  accountId: string;
+  errorMessage?: string | null;
+  fetchedAt: string;
+  isStale: boolean;
+  peakUsedPercent: number;
+  provider: ProviderType;
+  windows: QuotaWindow[];
+}
+
+export interface TokenBucket {
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  totalTokens: number;
+}
+
+export interface ModelPricingOverride {
+  cacheReadPerMillionUsd?: number | null;
+  cacheWritePerMillionUsd?: number | null;
+  inputPerMillionUsd?: number | null;
+  outputPerMillionUsd?: number | null;
+}
+
+export interface AppSettings {
+  compactResetMode: CompactResetMode;
+  customModelPricing: Record<string, ModelPricingOverride>;
+  pollingIntervalCustomized: boolean;
+  pollingIntervalSeconds: number;
+  quotaDisplayMode: QuotaDisplayMode;
+  showPaceMarker: boolean;
+  usdToKrwRate: number;
+  widgetAlwaysOnTop: boolean;
+  widgetClickThrough: boolean;
+  widgetCompactHeight: number;
+  widgetCompactWidth: number;
+  widgetExpanded: boolean;
+  widgetExpandedHeight: number;
+  widgetExpandedWidth: number;
+  widgetOpacity: number;
+}
+
+export interface PersistedState {
+  accounts: ProviderAccount[];
+  settings: AppSettings;
+  snapshots: Record<string, AccountQuotaSnapshot>;
+}
+
+export interface DetectedCliCredentials {
+  claudeCliFound: boolean;
+  claudeRateLimitTier?: string | null;
+  claudeSubscriptionType?: string | null;
+  geminiCliFound: boolean;
+}
+
+export interface AntigravityDetection {
+  installed: boolean;
+  lsVersion?: string | null;
+  running: boolean;
+}
+
+export interface CurrencyDefaults {
+  usdToKrw: number;
+}
+
+export interface SubscriptionPreset {
+  id: string;
+  isPlaceholder?: boolean;
+  label: string;
+  monthlyUsd: number;
+  provider: ProviderType;
+}
+
+export interface RateCard {
+  cacheReadPerMillionUsd: number;
+  cacheWritePerMillionUsd: number;
+  inputPerMillionUsd: number;
+  outputPerMillionUsd: number;
+}
+
+export interface ModelPricingEntry {
+  cacheReadPerMillionUsd: number;
+  cacheWritePerMillionUsd: number;
+  displayName: string;
+  id: string;
+  inputPerMillionUsd: number;
+  matchPrefixes: string[];
+  outputPerMillionUsd: number;
+  provider: ProviderType;
+}
+
+export interface FallbackPricingMap {
+  claude: RateCard;
+  gemini: RateCard;
+}
+
+export interface PricingCatalog {
+  currencyDefaults: CurrencyDefaults;
+  fallbackPricing: FallbackPricingMap;
+  models: ModelPricingEntry[];
+  schemaVersion: number;
+  subscriptionPresets: SubscriptionPreset[];
+  updatedAt: string;
+}
+
+export interface PeriodCostSummary {
+  costKrw: number;
+  costUsd: number;
+  tokens: TokenBucket;
+}
+
+export interface DailyTokenBar {
+  claudeTokens: number;
+  costUsd: number;
+  dateKey: string;
+  geminiTokens: number;
+  totalTokens: number;
+  weekdayInitial: string;
+  weekdayKo: string;
+}
+
+export interface ModelTokenCostSummary {
+  costKrw: number;
+  costUsd: number;
+  displayName: string;
+  modelId: string;
+  provider: ProviderType;
+  tokens: TokenBucket;
+}
+
+export interface LocalTokenAnalytics {
+  availableMonths: string[];
+  byModel30d: ModelTokenCostSummary[];
+  currentMonth: PeriodCostSummary;
+  currentMonthKey: string;
+  currentMonthRoiMultiplier?: number | null;
+  dailyBars7d: DailyTokenBar[];
+  month30d: PeriodCostSummary;
+  monthlySubscriptionTotalUsd: number;
+  roiMultiplier?: number | null;
+  scannedAt: string;
+  selectedMonthKey: string;
+  today: PeriodCostSummary;
+  todayDateKey: string;
+  week7d: PeriodCostSummary;
+  weekStartDateKey: string;
+}
+
+export interface AddClaudeSessionInput {
+  alias: string;
+  emailOrIdentifier?: string | null;
+  monthlySubscriptionUsd?: number | null;
+  organizationId?: string | null;
+  planLabel?: string | null;
+  sessionKey: string;
+}
+
+export interface UpdateAccountMetadataInput {
+  accountId: string;
+  alias: string;
+  enabled: boolean;
+  monthlySubscriptionUsd: number;
+  organizationId?: string | null;
+  planLabel?: string | null;
+}
+
+export const TAURI_EVENTS = {
+  QUOTAS_UPDATED: "usagepulse://quotas-updated",
+  ACCOUNTS_UPDATED: "usagepulse://accounts-updated",
+  SETTINGS_UPDATED: "usagepulse://settings-updated",
+} as const;
+
+export type TauriEventName = (typeof TAURI_EVENTS)[keyof typeof TAURI_EVENTS];
+
+export interface TauriCommandMap {
+  get_persisted_state: { args: undefined; result: PersistedState };
+  get_pricing_catalog: { args: undefined; result: PricingCatalog };
+  get_local_token_analytics: { args: { monthKey: string | null }; result: LocalTokenAnalytics };
+  list_accounts: { args: undefined; result: ProviderAccount[] };
+  detect_local_cli_credentials: { args: undefined; result: DetectedCliCredentials };
+  detect_antigravity: { args: undefined; result: AntigravityDetection };
+  connect_antigravity_account: { args: { alias: string | null }; result: ProviderAccount };
+  import_claude_cli_account: { args: { alias: string }; result: ProviderAccount };
+  import_gemini_cli_account: { args: { alias: string }; result: ProviderAccount };
+  open_claude_webview_login: { args: { alias: string }; result: void };
+  refresh_all_quotas: { args: undefined; result: PersistedState };
+  refresh_account_quota: { args: { accountId: string }; result: AccountQuotaSnapshot | null };
+  add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };
+  update_account_metadata: { args: { input: UpdateAccountMetadataInput }; result: ProviderAccount };
+  delete_account: { args: { accountId: string }; result: boolean };
+  save_app_settings: { args: { settings: AppSettings }; result: AppSettings };
+  set_widget_click_through: { args: { enabled: boolean }; result: AppSettings };
+  set_widget_expanded: { args: { expanded: boolean }; result: AppSettings };
+  save_widget_size: { args: { width: number; height: number }; result: AppSettings };
+  open_dashboard_window: { args: undefined; result: void };
+}

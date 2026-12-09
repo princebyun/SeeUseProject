@@ -17,11 +17,12 @@ import {
   type PersistedStatePayload,
   type PricingCatalogPayload,
 } from "../services/tauriBridge";
-import type {
-  AccountQuotaSnapshot,
-  AppSettings,
-  LocalTokenAnalytics,
-  ProviderAccount,
+import {
+  TAURI_EVENTS,
+  type AccountQuotaSnapshot,
+  type AppSettings,
+  type LocalTokenAnalytics,
+  type ProviderAccount,
 } from "../types/models";
 
 function extractErrorMessage(err: unknown): string {
@@ -125,7 +126,7 @@ export function useUsagePulseState() {
     let unlistenSettings: (() => void) | undefined;
 
     void subscribeTauriEvent<PersistedStatePayload>(
-      "usagepulse://quotas-updated",
+      TAURI_EVENTS.QUOTAS_UPDATED,
       (payload) => {
         setAccounts(payload.accounts);
         setSnapshots(payload.snapshots);
@@ -137,7 +138,7 @@ export function useUsagePulseState() {
     });
 
     void subscribeTauriEvent<ProviderAccount>(
-      "usagepulse://accounts-updated",
+      TAURI_EVENTS.ACCOUNTS_UPDATED,
       () => {
         void reloadAll();
       },
@@ -146,7 +147,7 @@ export function useUsagePulseState() {
     });
 
     void subscribeTauriEvent<AppSettings>(
-      "usagepulse://settings-updated",
+      TAURI_EVENTS.SETTINGS_UPDATED,
       (updated) => {
         setSettings(normalizeSettings(updated));
         void refreshTokenAnalytics();

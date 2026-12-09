@@ -158,12 +158,8 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   );
 
   // Widget always displays the current calendar month's token cost & ROI (never switched by Dashboard).
-  const currentMonthSummary =
-    tokenAnalytics?.currentMonth ?? tokenAnalytics?.month30d;
-  const currentMonthRoi =
-    tokenAnalytics?.currentMonthRoiMultiplier !== undefined
-      ? tokenAnalytics.currentMonthRoiMultiplier
-      : tokenAnalytics?.roiMultiplier;
+  const currentMonthSummary = tokenAnalytics?.currentMonth;
+  const currentMonthRoi = tokenAnalytics?.currentMonthRoiMultiplier ?? null;
   const currentMonthLabel = (() => {
     const key = tokenAnalytics?.currentMonthKey;
     if (!key) return "당월";

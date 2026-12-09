@@ -59,7 +59,7 @@ export function TokenAnalyticsPanel({
     !currentMonthKey ||
     effectiveSelectedMonthKey === currentMonthKey;
   const availableMonths =
-    analytics?.availableMonths && analytics.availableMonths.length > 0
+    analytics && analytics.availableMonths.length > 0
       ? analytics.availableMonths
       : effectiveSelectedMonthKey
         ? [effectiveSelectedMonthKey]

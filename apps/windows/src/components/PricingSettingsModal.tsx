@@ -2,7 +2,10 @@ import { RotateCcw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { DEFAULT_USD_TO_KRW_RATE, MIN_USD_TO_KRW_RATE } from "../core/settingsLimits";
 import type { PricingCatalogPayload } from "../services/tauriBridge";
-import type { AppSettings, ModelPricingEntry } from "../types/models";
+import type {
+  AppSettings,
+  ModelPricingOverride,
+} from "../types/models";
 import { Modal } from "./ui/Modal";
 
 interface PricingSettingsModalProps {
@@ -13,13 +16,7 @@ interface PricingSettingsModalProps {
   onClose: () => void;
 }
 
-type EditablePricingField = keyof Pick<
-  ModelPricingEntry,
-  | "inputPerMillionUsd"
-  | "outputPerMillionUsd"
-  | "cacheWritePerMillionUsd"
-  | "cacheReadPerMillionUsd"
->;
+type EditablePricingField = keyof ModelPricingOverride;
 
 function PricingSettingsForm({
   settings,
@@ -33,7 +30,7 @@ function PricingSettingsForm({
     String(settings.usdToKrwRate || defaultKrw),
   );
   const [overrides, setOverrides] = useState<
-    Record<string, Partial<ModelPricingEntry>>
+    Record<string, ModelPricingOverride>
   >(() => ({ ...settings.customModelPricing }));
 
   const models = catalog?.models ?? [];

@@ -154,6 +154,11 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
 
     const mockAnalytics: LocalTokenAnalytics = {
       scannedAt: "2026-12-08T03:00:00Z",
+      todayDateKey: "2026-12-08",
+      weekStartDateKey: "2026-12-07",
+      currentMonthKey: "2026-12",
+      selectedMonthKey: "2026-12",
+      availableMonths: ["2026-12"],
       today: {
         tokens: {
           inputTokens: 120_000,
@@ -179,6 +184,18 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
         costKrw: 125_315,
       },
       month30d: {
+        tokens: {
+          inputTokens: 4_000_000,
+          outputTokens: 1_200_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 20_000_000,
+          thinkingTokens: 400_000,
+          totalTokens: 25_600_000,
+        },
+        costUsd: 342.0,
+        costKrw: 485_640,
+      },
+      currentMonth: {
         tokens: {
           inputTokens: 4_000_000,
           outputTokens: 1_200_000,

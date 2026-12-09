@@ -31,6 +31,20 @@ const MOCK_CATALOG: PricingCatalogPayload = {
     { id: "claude_pro", provider: "claude", label: "Claude Pro", monthlyUsd: 20 },
     { id: "claude_max_5x", provider: "claude", label: "Claude Max (5x)", monthlyUsd: 100 },
   ],
+  fallbackPricing: {
+    claude: {
+      inputPerMillionUsd: 3,
+      outputPerMillionUsd: 15,
+      cacheWritePerMillionUsd: 3.75,
+      cacheReadPerMillionUsd: 0.3,
+    },
+    gemini: {
+      inputPerMillionUsd: 1.25,
+      outputPerMillionUsd: 10,
+      cacheWritePerMillionUsd: 0.31,
+      cacheReadPerMillionUsd: 0.31,
+    },
+  },
 };
 
 describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {

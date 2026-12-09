@@ -1,5 +1,7 @@
 pub mod auth;
 pub mod events;
+#[cfg(test)]
+mod ipc_schema;
 pub mod models;
 pub mod net_diag;
 pub mod providers;
@@ -23,6 +25,7 @@ use models::{
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -133,7 +136,7 @@ pub struct AppServices {
     pub token_scan_cache: Arc<TokenScanCache>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AddClaudeSessionInput {
     pub alias: String,
@@ -144,7 +147,7 @@ pub struct AddClaudeSessionInput {
     pub monthly_subscription_usd: Option<f64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAccountMetadataInput {
     pub account_id: String,

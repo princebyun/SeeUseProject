@@ -7,6 +7,7 @@ use crate::tokens::pricing::{
     PRESET_CLAUDE_PRO, PRESET_CLAUDE_TEAM, PRESET_GEMINI_AI_PRO,
 };
 use crate::vault::{AccountCredentials, CredentialVault};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,7 +32,7 @@ pub enum AuthError {
     LoginWindow(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedCliCredentials {
     pub claude_cli_found: bool,

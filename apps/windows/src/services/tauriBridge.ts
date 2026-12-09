@@ -51,6 +51,7 @@ export interface PricingCatalogPayload {
     provider: ProviderType;
     label: string;
     monthlyUsd: number;
+    isPlaceholder?: boolean;
   }>;
   models: ModelPricingEntry[];
 }

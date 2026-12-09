@@ -475,6 +475,7 @@ mod tests {
             auth_method: AuthMethod::CliOauth,
             plan_label: Some("Claude Max (5x)".to_string()),
             monthly_subscription_usd: 100.0,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: "2026-12-09T00:00:00Z".to_string(),

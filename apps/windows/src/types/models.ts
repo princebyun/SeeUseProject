@@ -32,6 +32,7 @@ export interface ProviderAccount {
   authMethod: AuthMethod;
   planLabel?: string | null;
   monthlySubscriptionUsd: number;
+  planCustomized?: boolean;
   enabled: boolean;
   authStatus: AuthStatus;
   createdAt: string;

@@ -10,12 +10,13 @@ pub mod widget;
 
 use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
-    launch_claude_webview_login, resolve_user_home_dir, DetectedCliCredentials,
+    launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir,
+    DetectedCliCredentials,
 };
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{Local, NaiveDate};
 use models::{
-    AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState, ProviderAccount,
-    ProviderType,
+    normalize_alias, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState,
+    ProviderAccount, ProviderType,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
@@ -26,11 +27,12 @@ use storage::AppStorage;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
-    build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics, PricingCatalog,
+    build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics,
+    PricingCatalog, PRESET_CLAUDE_PRO, PRESET_GEMINI_AI_PRO,
 };
 use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
-use vault::{AccountCredentials, CredentialVault, OsKeyringVault};
+use vault::{CredentialVault, OsKeyringVault};
 use widget::{
     apply_widget_window_state, register_click_through_hotkey, set_click_through_state,
     set_expanded_state, show_and_focus_dashboard,
@@ -164,12 +166,7 @@ async fn connect_antigravity_account(
     services: State<'_, AppServices>,
     alias: Option<String>,
 ) -> Result<ProviderAccount, String> {
-    let chosen_alias = alias
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Antigravity")
-        .to_string();
+    let chosen_alias = normalize_alias(alias.as_deref().unwrap_or(""), "Antigravity");
 
     // Maintain a single local Antigravity account (display metadata updates automatically on poll).
     let existing = services
@@ -188,21 +185,21 @@ async fn connect_antigravity_account(
             acct.backoff_until = None;
             acct
         }
-        None => ProviderAccount {
-            account_id: Uuid::new_v4().to_string(),
-            provider: ProviderType::Gemini,
-            alias: chosen_alias,
-            email_or_identifier: None,
-            organization_id: None,
-            auth_method: AuthMethod::AntigravityLocal,
-            plan_label: Some("Google AI Pro".to_string()),
-            monthly_subscription_usd: 20.0,
-            enabled: true,
-            auth_status: AuthStatus::Active,
-            created_at: Utc::now().to_rfc3339(),
-            last_success_at: None,
-            backoff_until: None,
-        },
+        None => {
+            let (plan_label, monthly_usd) = services
+                .pricing_catalog
+                .preset_label_and_usd(PRESET_GEMINI_AI_PRO);
+            ProviderAccount::new_active(
+                Uuid::new_v4().to_string(),
+                ProviderType::Gemini,
+                chosen_alias,
+                None,
+                None,
+                AuthMethod::AntigravityLocal,
+                Some(plan_label),
+                monthly_usd,
+            )
+        }
     };
 
     let saved = services
@@ -324,45 +321,18 @@ fn add_claude_session_account(
     services: State<'_, AppServices>,
     input: AddClaudeSessionInput,
 ) -> Result<ProviderAccount, String> {
-    let trimmed_key = input.session_key.trim();
-    if trimmed_key.is_empty() {
-        return Err("sessionKey cannot be empty".to_string());
-    }
-    let alias = if input.alias.trim().is_empty() {
-        "Personal".to_string()
-    } else {
-        input.alias.trim().to_string()
-    };
-
-    let account_id = Uuid::new_v4().to_string();
-    let creds = AccountCredentials::ClaudeWebSession {
-        session_key: trimmed_key.to_string(),
-    };
-    services
-        .vault
-        .put_credentials(ProviderType::Claude, &account_id, &creds)
-        .map_err(|e| e.to_string())?;
-
-    let account = ProviderAccount {
-        account_id,
-        provider: ProviderType::Claude,
-        alias,
-        email_or_identifier: input.email_or_identifier,
-        organization_id: input.organization_id,
-        auth_method: AuthMethod::WebSession,
-        plan_label: input.plan_label.or_else(|| Some("Claude Pro".to_string())),
-        monthly_subscription_usd: input.monthly_subscription_usd.unwrap_or(20.0),
-        enabled: true,
-        auth_status: AuthStatus::Active,
-        created_at: Utc::now().to_rfc3339(),
-        last_success_at: None,
-        backoff_until: None,
-    };
-
-    let saved = services
-        .storage
-        .upsert_account(account)
-        .map_err(|e| e.to_string())?;
+    let saved = register_claude_web_session(
+        &input.alias,
+        &input.session_key,
+        input.email_or_identifier,
+        input.organization_id,
+        input.plan_label,
+        input.monthly_subscription_usd,
+        PRESET_CLAUDE_PRO,
+        &services.storage,
+        services.vault.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
     let _ = app.emit("usagepulse://accounts-updated", &saved);
     Ok(saved)
 }
@@ -380,14 +350,15 @@ fn update_account_metadata(
         .find(|a| a.account_id == input.account_id)
         .ok_or_else(|| format!("Account `{}` not found", input.account_id))?;
 
+    let next_usd = input.monthly_subscription_usd.max(0.0);
+    let plan_changed = input.plan_label != existing.plan_label
+        || (next_usd - existing.monthly_subscription_usd).abs() > f64::EPSILON;
+
     let updated = ProviderAccount {
-        alias: if input.alias.trim().is_empty() {
-            existing.alias
-        } else {
-            input.alias.trim().to_string()
-        },
+        alias: normalize_alias(&input.alias, &existing.alias),
         plan_label: input.plan_label,
-        monthly_subscription_usd: input.monthly_subscription_usd.max(0.0),
+        monthly_subscription_usd: next_usd,
+        plan_customized: existing.plan_customized || plan_changed,
         enabled: input.enabled,
         organization_id: input.organization_id.or(existing.organization_id),
         ..existing

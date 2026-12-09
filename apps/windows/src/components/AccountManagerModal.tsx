@@ -54,7 +54,9 @@ function AccountManagerModalContent({
     initialEditingAccount?.planLabel ?? "",
   );
 
-  const presets = catalog?.subscriptionPresets ?? [];
+  const presets = (catalog?.subscriptionPresets ?? []).filter(
+    (p) => !p.isPlaceholder,
+  );
 
   const runWithReload = (fn: () => Promise<string | void>) =>
     run(async () => {

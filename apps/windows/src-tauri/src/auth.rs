@@ -1,7 +1,10 @@
-use crate::models::{AuthMethod, AuthStatus, ProviderAccount, ProviderType};
+use crate::models::{normalize_alias, AuthMethod, ProviderAccount, ProviderType};
 use crate::storage::AppStorage;
+use crate::tokens::pricing::{
+    embedded_pricing_catalog, PRESET_CLAUDE_MAX_20X, PRESET_CLAUDE_MAX_5X, PRESET_CLAUDE_PENDING,
+    PRESET_CLAUDE_PRO, PRESET_CLAUDE_TEAM, PRESET_GEMINI_AI_PRO,
+};
 use crate::vault::{AccountCredentials, CredentialVault};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -116,22 +119,30 @@ pub fn detect_cli_credentials_in(home_dir: &Path) -> DetectedCliCredentials {
     }
 }
 
-pub fn infer_claude_plan(
+pub fn infer_claude_plan_preset_id(
     subscription_type: Option<&str>,
     rate_limit_tier: Option<&str>,
-) -> (String, f64) {
+) -> &'static str {
     let tier_lower = rate_limit_tier.unwrap_or_default().to_ascii_lowercase();
     let sub_lower = subscription_type.unwrap_or_default().to_ascii_lowercase();
 
     if tier_lower.contains("20x") {
-        ("Claude Max (20x)".to_string(), 200.0)
+        PRESET_CLAUDE_MAX_20X
     } else if tier_lower.contains("5x") || sub_lower.contains("max") {
-        ("Claude Max (5x)".to_string(), 100.0)
-    } else if sub_lower.contains("team") {
-        ("Claude Team".to_string(), 30.0)
+        PRESET_CLAUDE_MAX_5X
+    } else if sub_lower.contains("team") || tier_lower.contains("team") {
+        PRESET_CLAUDE_TEAM
     } else {
-        ("Claude Pro".to_string(), 20.0)
+        PRESET_CLAUDE_PRO
     }
+}
+
+pub fn infer_claude_plan(
+    subscription_type: Option<&str>,
+    rate_limit_tier: Option<&str>,
+) -> (String, f64) {
+    let preset_id = infer_claude_plan_preset_id(subscription_type, rate_limit_tier);
+    embedded_pricing_catalog().preset_label_and_usd(preset_id)
 }
 
 /// Connects a read-only Claude CLI account backed directly by `%USERPROFILE%\.claude\.credentials.json`.
@@ -165,27 +176,18 @@ pub fn import_claude_cli_from_home(
         oauth.rate_limit_tier.as_deref(),
     );
 
-    let normalized_alias = if alias.trim().is_empty() {
-        "Claude CLI".to_string()
-    } else {
-        alias.trim().to_string()
-    };
+    let normalized_alias = normalize_alias(alias, "Claude CLI");
 
-    let account = ProviderAccount {
-        account_id: Uuid::new_v4().to_string(),
-        provider: ProviderType::Claude,
-        alias: normalized_alias,
-        email_or_identifier: Some("~/.claude/.credentials.json (읽기 전용)".to_string()),
-        organization_id: None,
-        auth_method: AuthMethod::CliOauth,
-        plan_label: Some(plan_label),
-        monthly_subscription_usd: monthly_usd,
-        enabled: true,
-        auth_status: AuthStatus::Active,
-        created_at: Utc::now().to_rfc3339(),
-        last_success_at: None,
-        backoff_until: None,
-    };
+    let account = ProviderAccount::new_active(
+        Uuid::new_v4().to_string(),
+        ProviderType::Claude,
+        normalized_alias,
+        Some("~/.claude/.credentials.json (읽기 전용)".to_string()),
+        None,
+        AuthMethod::CliOauth,
+        Some(plan_label),
+        monthly_usd,
+    );
 
     storage
         .upsert_account(account)
@@ -224,31 +226,75 @@ pub fn import_gemini_cli_from_home(
         ));
     }
 
-    let normalized_alias = if alias.trim().is_empty() {
-        "Gemini CLI".to_string()
-    } else {
-        alias.trim().to_string()
-    };
+    let normalized_alias = normalize_alias(alias, "Gemini CLI");
+    let (plan_label, monthly_usd) =
+        embedded_pricing_catalog().preset_label_and_usd(PRESET_GEMINI_AI_PRO);
 
-    let account = ProviderAccount {
-        account_id: Uuid::new_v4().to_string(),
-        provider: ProviderType::Gemini,
-        alias: normalized_alias,
-        email_or_identifier: Some("~/.gemini/oauth_creds.json (읽기 전용)".to_string()),
-        organization_id: None,
-        auth_method: AuthMethod::CliOauth,
-        plan_label: Some("Google AI Pro".to_string()),
-        monthly_subscription_usd: 19.99,
-        enabled: true,
-        auth_status: AuthStatus::Active,
-        created_at: Utc::now().to_rfc3339(),
-        last_success_at: None,
-        backoff_until: None,
-    };
+    let account = ProviderAccount::new_active(
+        Uuid::new_v4().to_string(),
+        ProviderType::Gemini,
+        normalized_alias,
+        Some("~/.gemini/oauth_creds.json (읽기 전용)".to_string()),
+        None,
+        AuthMethod::CliOauth,
+        Some(plan_label),
+        monthly_usd,
+    );
 
     storage
         .upsert_account(account)
         .map_err(|e| AuthError::Storage(e.to_string()))
+}
+
+/// Shared registration helper for Claude `web_session` accounts (used by both WebView login and
+/// manual `sessionKey` entry). Stores the secret in the vault and cleans it up if storage upsert fails.
+#[allow(clippy::too_many_arguments)]
+pub fn register_claude_web_session(
+    alias: &str,
+    session_key: &str,
+    email_or_identifier: Option<String>,
+    organization_id: Option<String>,
+    plan_label: Option<String>,
+    monthly_subscription_usd: Option<f64>,
+    default_preset_id: &str,
+    storage: &AppStorage,
+    vault: &dyn CredentialVault,
+) -> Result<ProviderAccount, AuthError> {
+    let trimmed_key = session_key.trim();
+    if trimmed_key.is_empty() {
+        return Err(AuthError::InvalidFormat(
+            "sessionKey cannot be empty".to_string(),
+        ));
+    }
+
+    let account_id = Uuid::new_v4().to_string();
+    let creds = AccountCredentials::ClaudeWebSession {
+        session_key: trimmed_key.to_string(),
+    };
+    vault
+        .put_credentials(ProviderType::Claude, &account_id, &creds)
+        .map_err(|e| AuthError::Vault(e.to_string()))?;
+
+    let (default_label, default_usd) =
+        embedded_pricing_catalog().preset_label_and_usd(default_preset_id);
+    let account = ProviderAccount::new_active(
+        account_id.clone(),
+        ProviderType::Claude,
+        normalize_alias(alias, "Personal"),
+        email_or_identifier,
+        organization_id,
+        AuthMethod::WebSession,
+        plan_label.or(Some(default_label)),
+        monthly_subscription_usd.unwrap_or(default_usd),
+    );
+
+    match storage.upsert_account(account) {
+        Ok(saved) => Ok(saved),
+        Err(err) => {
+            let _ = vault.delete_credentials(ProviderType::Claude, &account_id);
+            Err(AuthError::Storage(err.to_string()))
+        }
+    }
 }
 
 /// Spawns an isolated Tauri WebView window pointed at `https://claude.ai/login`,
@@ -271,11 +317,7 @@ pub fn launch_claude_webview_login(
     let login_window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(target_url))
         .title(format!(
             "Claude 로그인 — {}",
-            if alias.trim().is_empty() {
-                "Personal"
-            } else {
-                alias.trim()
-            }
+            normalize_alias(&alias, "Personal")
         ))
         .inner_size(520.0, 720.0)
         .data_directory(isolated_data_dir)
@@ -294,37 +336,18 @@ pub fn launch_claude_webview_login(
                 .into_iter()
                 .find(|c| c.name() == "sessionKey" && !c.value().trim().is_empty())
             {
-                let account_id = Uuid::new_v4().to_string();
-                let creds = AccountCredentials::ClaudeWebSession {
-                    session_key: session_cookie.value().to_string(),
-                };
-                if vault
-                    .put_credentials(ProviderType::Claude, &account_id, &creds)
-                    .is_ok()
-                {
-                    let normalized_alias = if alias.trim().is_empty() {
-                        "Personal".to_string()
-                    } else {
-                        alias.trim().to_string()
-                    };
-                    let account = ProviderAccount {
-                        account_id,
-                        provider: ProviderType::Claude,
-                        alias: normalized_alias,
-                        email_or_identifier: Some("claude.ai Web Session".to_string()),
-                        organization_id: None,
-                        auth_method: AuthMethod::WebSession,
-                        plan_label: Some("Claude Pro / Max".to_string()),
-                        monthly_subscription_usd: 20.0,
-                        enabled: true,
-                        auth_status: AuthStatus::Active,
-                        created_at: Utc::now().to_rfc3339(),
-                        last_success_at: None,
-                        backoff_until: None,
-                    };
-                    if let Ok(saved) = storage.upsert_account(account) {
-                        let _ = app.emit("usagepulse://accounts-updated", &saved);
-                    }
+                if let Ok(saved) = register_claude_web_session(
+                    &alias,
+                    session_cookie.value(),
+                    Some("claude.ai Web Session".to_string()),
+                    None,
+                    None,
+                    None,
+                    PRESET_CLAUDE_PENDING,
+                    storage.as_ref(),
+                    vault.as_ref(),
+                ) {
+                    let _ = app.emit("usagepulse://accounts-updated", &saved);
                 }
                 let _ = login_window.close();
                 break;

@@ -3,8 +3,17 @@ use crate::tokens::parser::{AggregatedTokenUsage, MonthlyTokenUsage};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
 const EMBEDDED_PRICING_JSON: &str = include_str!("../../../../../shared/pricing.json");
+static EMBEDDED_CATALOG: OnceLock<PricingCatalog> = OnceLock::new();
+
+pub const PRESET_CLAUDE_PENDING: &str = "claude_pending";
+pub const PRESET_CLAUDE_PRO: &str = "claude_pro";
+pub const PRESET_CLAUDE_TEAM: &str = "claude_team";
+pub const PRESET_CLAUDE_MAX_5X: &str = "claude_max_5x";
+pub const PRESET_CLAUDE_MAX_20X: &str = "claude_max_20x";
+pub const PRESET_GEMINI_AI_PRO: &str = "gemini_ai_pro";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +39,8 @@ pub struct SubscriptionPreset {
     pub provider: ProviderType,
     pub label: String,
     pub monthly_usd: f64,
+    #[serde(default)]
+    pub is_placeholder: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +131,46 @@ pub struct LocalTokenAnalytics {
 pub fn load_embedded_pricing_catalog() -> PricingCatalog {
     serde_json::from_str(EMBEDDED_PRICING_JSON)
         .expect("shared/pricing.json must conform to PricingCatalog schema")
+}
+
+pub fn embedded_pricing_catalog() -> &'static PricingCatalog {
+    EMBEDDED_CATALOG.get_or_init(load_embedded_pricing_catalog)
+}
+
+impl PricingCatalog {
+    pub fn preset(&self, id: &str) -> Option<&SubscriptionPreset> {
+        self.subscription_presets.iter().find(|p| p.id == id)
+    }
+
+    pub fn preset_label_and_usd(&self, id: &str) -> (String, f64) {
+        if let Some(p) = self.preset(id) {
+            return (p.label.clone(), p.monthly_usd);
+        }
+        // Fallback only if an unknown preset id is requested.
+        ("Claude Pro".to_string(), 20.0)
+    }
+
+    pub fn find_preset_by_label(&self, label: &str) -> Option<&SubscriptionPreset> {
+        let trimmed = label.trim();
+        self.subscription_presets
+            .iter()
+            .find(|p| !p.is_placeholder && p.label.eq_ignore_ascii_case(trimmed))
+    }
+
+    /// Returns true when the current plan label is absent, blank, or matches a catalog placeholder
+    /// (such as `"Claude Pro / Max"` for newly added Claude WebView sessions).
+    pub fn is_placeholder_plan(&self, label: Option<&str>) -> bool {
+        let Some(raw) = label else {
+            return true;
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return true;
+        }
+        self.subscription_presets
+            .iter()
+            .any(|p| p.is_placeholder && p.label.eq_ignore_ascii_case(trimmed))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -537,6 +588,7 @@ mod tests {
             auth_method: AuthMethod::WebSession,
             plan_label: Some("Max 5x".to_string()),
             monthly_subscription_usd: 100.0,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: "2026-12-07T00:00:00Z".to_string(),
@@ -570,5 +622,26 @@ mod tests {
         assert!((oct_analytics.roi_multiplier.unwrap() - 0.26).abs() < 1e-4);
         assert!((oct_analytics.current_month.cost_usd - 260.0).abs() < 1e-4);
         assert!((oct_analytics.current_month_roi_multiplier.unwrap() - 2.6).abs() < 1e-4);
+    }
+
+    #[test]
+    fn embedded_catalog_exposes_all_builtin_presets_and_placeholder_detection() {
+        let catalog = embedded_pricing_catalog();
+        assert_eq!(
+            catalog.preset_label_and_usd(PRESET_CLAUDE_TEAM),
+            ("Claude Team".to_string(), 30.0)
+        );
+        assert_eq!(
+            catalog.preset_label_and_usd(PRESET_GEMINI_AI_PRO),
+            ("Google AI Pro".to_string(), 19.99)
+        );
+        assert_eq!(
+            catalog.preset_label_and_usd(PRESET_CLAUDE_MAX_5X),
+            ("Claude Max (5x)".to_string(), 100.0)
+        );
+        assert!(catalog.is_placeholder_plan(None));
+        assert!(catalog.is_placeholder_plan(Some("Claude Pro / Max")));
+        assert!(!catalog.is_placeholder_plan(Some("Claude Pro")));
+        assert!(!catalog.is_placeholder_plan(Some("Claude Team")));
     }
 }

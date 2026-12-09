@@ -12,6 +12,7 @@ use crate::providers::gemini::{
 };
 use crate::providers::{compute_backoff_delay_seconds, ProviderFetchError};
 use crate::storage::AppStorage;
+use crate::tokens::pricing::embedded_pricing_catalog;
 use crate::vault::CredentialVault;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::collections::HashMap;
@@ -22,6 +23,40 @@ use tauri::{AppHandle, Emitter};
 
 const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
 const BACKGROUND_TICK_SECS: u64 = 5;
+
+/// Applies provider-discovered metadata onto `account` after a successful poll (B4 / D2):
+/// - Replaces `None` or catalog placeholder plans (e.g., `"Claude Pro / Max"`) with the discovered
+///   plan label and matching catalog monthly price, as long as the user has not customized the plan.
+/// - Never overwrites user edits (`plan_customized == true`).
+pub fn apply_discovered_metadata(
+    account: &mut ProviderAccount,
+    discovered_org: Option<String>,
+    discovered_plan: Option<String>,
+    discovered_email: Option<String>,
+) {
+    if let Some(org) = discovered_org {
+        account.organization_id = Some(org);
+    }
+    if account.auth_method == AuthMethod::AntigravityLocal {
+        if let Some(email) = discovered_email {
+            account.email_or_identifier = Some(email);
+        }
+    }
+    if account.plan_customized {
+        return;
+    }
+    if let Some(plan) = discovered_plan {
+        let catalog = embedded_pricing_catalog();
+        let should_replace = account.auth_method == AuthMethod::AntigravityLocal
+            || catalog.is_placeholder_plan(account.plan_label.as_deref());
+        if should_replace {
+            if let Some(preset) = catalog.find_preset_by_label(&plan) {
+                account.monthly_subscription_usd = preset.monthly_usd;
+            }
+            account.plan_label = Some(plan);
+        }
+    }
+}
 
 /// Computes the effective polling interval for a given account (D7):
 /// - Remote Claude quota endpoints (`web_session` and `cli_oauth`) never poll more often than 30s,
@@ -200,19 +235,12 @@ impl QuotaScheduler {
                 updated.auth_status = AuthStatus::Active;
                 updated.backoff_until = None;
                 updated.last_success_at = Some(snapshot.fetched_at.clone());
-                if let Some(org) = discovered_org {
-                    updated.organization_id = Some(org);
-                }
-                if account.auth_method == AuthMethod::AntigravityLocal {
-                    if let Some(plan) = discovered_plan {
-                        updated.plan_label = Some(plan);
-                    }
-                    if let Some(email) = discovered_email {
-                        updated.email_or_identifier = Some(email);
-                    }
-                } else if updated.plan_label.is_none() {
-                    updated.plan_label = discovered_plan;
-                }
+                apply_discovered_metadata(
+                    &mut updated,
+                    discovered_org,
+                    discovered_plan,
+                    discovered_email,
+                );
                 let _ = storage.upsert_account(updated);
                 let _ = storage.save_snapshot(snapshot.clone());
                 Some(snapshot)
@@ -410,7 +438,8 @@ mod tests {
             organization_id: None,
             auth_method: AuthMethod::AntigravityLocal,
             plan_label: Some("Google AI Pro".to_string()),
-            monthly_subscription_usd: 20.0,
+            monthly_subscription_usd: 19.99,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: Utc::now().to_rfc3339(),
@@ -484,6 +513,7 @@ mod tests {
             auth_method: AuthMethod::OauthPkce,
             plan_label: Some("Google AI Pro".to_string()),
             monthly_subscription_usd: 19.99,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: Utc::now().to_rfc3339(),
@@ -536,6 +566,7 @@ mod tests {
             auth_method: AuthMethod::CliOauth,
             plan_label: Some("Claude Max (5x)".to_string()),
             monthly_subscription_usd: 100.0,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::RateLimited,
             created_at: Utc::now().to_rfc3339(),
@@ -598,6 +629,7 @@ mod tests {
             auth_method: AuthMethod::CliOauth,
             plan_label: Some("Claude Max (5x)".to_string()),
             monthly_subscription_usd: 100.0,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: Utc::now().to_rfc3339(),
@@ -634,6 +666,7 @@ mod tests {
             auth_method,
             plan_label: None,
             monthly_subscription_usd: 20.0,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: "2026-12-09T00:00:00Z".to_string(),
@@ -650,5 +683,38 @@ mod tests {
         assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 60);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 15), 15);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 5), 15);
+    }
+
+    #[test]
+    fn discovered_plan_replaces_claude_placeholder_without_overwriting_user_edits() {
+        let mut acct = ProviderAccount::new_active(
+            "claude-web-1".to_string(),
+            ProviderType::Claude,
+            "Personal".to_string(),
+            Some("claude.ai Web Session".to_string()),
+            None,
+            AuthMethod::WebSession,
+            Some("Claude Pro / Max".to_string()),
+            20.0,
+        );
+
+        // Placeholder is replaced with discovered plan AND its catalog price ($100).
+        apply_discovered_metadata(
+            &mut acct,
+            Some("org-1".to_string()),
+            Some("Claude Max (5x)".to_string()),
+            None,
+        );
+        assert_eq!(acct.organization_id.as_deref(), Some("org-1"));
+        assert_eq!(acct.plan_label.as_deref(), Some("Claude Max (5x)"));
+        assert_eq!(acct.monthly_subscription_usd, 100.0);
+
+        // Once replaced with a non-placeholder plan or customized by user, discovery does not overwrite.
+        acct.plan_label = Some("Company Custom".to_string());
+        acct.monthly_subscription_usd = 45.0;
+        acct.plan_customized = true;
+        apply_discovered_metadata(&mut acct, None, Some("Claude Pro".to_string()), None);
+        assert_eq!(acct.plan_label.as_deref(), Some("Company Custom"));
+        assert_eq!(acct.monthly_subscription_usd, 45.0);
     }
 }

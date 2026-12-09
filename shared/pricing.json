@@ -9,7 +9,9 @@
     "thinkingBilledAsOutput": true
   },
   "subscriptionPresets": [
+    { "id": "claude_pending", "provider": "claude", "label": "Claude Pro / Max", "monthlyUsd": 20.0, "isPlaceholder": true },
     { "id": "claude_pro", "provider": "claude", "label": "Claude Pro", "monthlyUsd": 20.0 },
+    { "id": "claude_team", "provider": "claude", "label": "Claude Team", "monthlyUsd": 30.0 },
     { "id": "claude_max_5x", "provider": "claude", "label": "Claude Max (5x)", "monthlyUsd": 100.0 },
     { "id": "claude_max_20x", "provider": "claude", "label": "Claude Max (20x)", "monthlyUsd": 200.0 },
     { "id": "gemini_ai_pro", "provider": "gemini", "label": "Google AI Pro", "monthlyUsd": 19.99 },

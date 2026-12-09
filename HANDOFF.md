@@ -2,9 +2,9 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.4 (READY)** — `T12.3` (shared `<Modal>` mounting form content only while open, removed polling field from pricing modal, fixed account edit seeding, `useAsyncAction`, Vitest modal tests 20/20) completed and verified. Next: `T12.4` (B3/B4/X3/P4: presets from `shared/pricing.json` + D2/D3 placeholder handling & `Claude Team` $30, Antigravity `$19.99`, unified account creation/alias/web-session helpers).
+- **Current Task**: **T12.5 (READY)** — `T12.4` (presets from `shared/pricing.json` + `Claude Team` $30 + placeholder replacement without overwriting user edits + Antigravity `$19.99` + unified `ProviderAccount::new_active`/`normalize_alias`/`register_claude_web_session`) completed and verified (`pnpm typecheck`, `pnpm test` 20/20, `cargo test --offline` 47 passed / 2 ignored, `cargo check --offline` clean). Next: `T12.5` (B5/B9/X4/P2: `PollOutcome`, `events.rs` + `broadcast_state`, tray refresh in `update_account_metadata`, scheduler cleanup).
 - **Files Being Edited**: none
-- **Working Tree State**: clean after `T12.3` commit & push.
+- **Working Tree State**: clean after `T12.4` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` — then start `T12.2` (`apps/windows/src-tauri/src/auth.rs`, `providers/claude.rs`, `providers/scheduler.rs`, `apps/windows/src/core/resetFormatter.ts`, `components/`, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `AGENTS.md`).

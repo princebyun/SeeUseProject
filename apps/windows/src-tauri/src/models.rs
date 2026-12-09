@@ -75,11 +75,53 @@ pub struct ProviderAccount {
     pub auth_method: AuthMethod,
     pub plan_label: Option<String>,
     pub monthly_subscription_usd: f64,
+    #[serde(default)]
+    pub plan_customized: bool,
     pub enabled: bool,
     pub auth_status: AuthStatus,
     pub created_at: String,
     pub last_success_at: Option<String>,
     pub backoff_until: Option<String>,
+}
+
+pub fn normalize_alias(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+impl ProviderAccount {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_active(
+        account_id: String,
+        provider: ProviderType,
+        alias: String,
+        email_or_identifier: Option<String>,
+        organization_id: Option<String>,
+        auth_method: AuthMethod,
+        plan_label: Option<String>,
+        monthly_subscription_usd: f64,
+    ) -> Self {
+        Self {
+            account_id,
+            provider,
+            alias,
+            email_or_identifier,
+            organization_id,
+            auth_method,
+            plan_label,
+            monthly_subscription_usd,
+            plan_customized: false,
+            enabled: true,
+            auth_status: AuthStatus::Active,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            last_success_at: None,
+            backoff_until: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

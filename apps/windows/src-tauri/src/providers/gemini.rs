@@ -346,6 +346,7 @@ mod tests {
             auth_method: AuthMethod::CliOauth,
             plan_label: Some("Google AI Pro".to_string()),
             monthly_subscription_usd: 19.99,
+            plan_customized: false,
             enabled: true,
             auth_status: AuthStatus::Active,
             created_at: "2026-12-07T00:00:00Z".to_string(),

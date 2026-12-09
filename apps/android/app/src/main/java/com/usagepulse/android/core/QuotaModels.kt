@@ -65,10 +65,17 @@ enum class StatusBarHeaderMode {
     @SerialName("dual_claude_gemini") DUAL_CLAUDE_GEMINI
 }
 
-enum class ThresholdLevel(val labelKo: String, val argbHex: Long) {
-    NORMAL("안정", 0xFF10B981),
-    WARNING("주의", 0xFFF59E0B),
-    CRITICAL("경고", 0xFFEF4444)
+enum class ThresholdLevel(
+    val labelKo: String,
+    val argbHex: Long,
+    val alertPercent: Int?
+) {
+    NORMAL("안정", 0xFF10B981, null),
+    WARNING("주의", 0xFFF59E0B, ThresholdEvaluator.WARNING_ALERT_PERCENT),
+    CRITICAL("경고", 0xFFEF4444, ThresholdEvaluator.CRITICAL_ALERT_PERCENT);
+
+    val isElevated: Boolean
+        get() = this != NORMAL
 }
 
 enum class PaceVerdict(val labelKo: String) {

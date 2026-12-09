@@ -178,6 +178,7 @@ object ResetTimeFormatter {
     /**
      * Cause-specific user action text for stale past-reset windows (UI_DATA_SPEC.md §3.4).
      */
+    @Suppress("DEPRECATION")
     fun resolveStaleResetActionKo(
         ctx: StaleContext,
         nowEpochMs: Long = System.currentTimeMillis(),

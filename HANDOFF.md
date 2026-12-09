@@ -2,9 +2,9 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T12.9 (READY)** — `T12.8` (Android `PaceCalculator`/`QuotaRepository` `parseIsoInstant` + `+00:00` parity vector, 4×2 widget `formatResetCompact`, Android `리셋 지남` staleness parity) completed and verified (`gradlew --offline testDebugUnitTest compileDebugKotlin` clean, zero warnings). Next: `T12.9` (Android A2/A3/A5: centralize 70/85 threshold constants & Compose/Glance colors in core, refactor `StatusBarIconRenderer` to use `ThresholdEvaluator.resolveDisplay`).
+- **Current Task**: **T12.10 (READY)** — `T12.9` (Android A2/A3/A5: centralized 70/85 threshold constants & Compose/Glance colors via `ThresholdLevel.argbHex`, refactored `StatusBarIconRenderer` to delegate to `ThresholdEvaluator.resolveDisplay`) completed and verified (`gradlew --offline testDebugUnitTest compileDebugKotlin` clean, zero warnings). Next: `T12.10` (Windows X2: centralize settings limits & defaults in `settingsLimits.ts` + Rust consts, KRW default from catalog, drop duplicate `version` from `tauri.conf.json`).
 - **Files Being Edited**: none
-- **Working Tree State**: clean after `T12.8` commit & push.
+- **Working Tree State**: clean after `T12.9` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.4` Release-only artifacts built on 2026-12-08 (not tracked in git); all older-version files (`v0.2.3` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` — then start `T12.2` (`apps/windows/src-tauri/src/auth.rs`, `providers/claude.rs`, `providers/scheduler.rs`, `apps/windows/src/core/resetFormatter.ts`, `components/`, `shared/UI_DATA_SPEC.md`, `shared/PROVIDER_SPECS.md`, `AGENTS.md`).

@@ -1,7 +1,6 @@
 package com.usagepulse.android.widget
 
 import android.content.Context
-import androidx.compose.ui.graphics.Color
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
@@ -11,6 +10,7 @@ import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.ThresholdLevel
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
+import com.usagepulse.android.ui.toComposeColor
 
 object UsagePulseWidgetUpdater {
     suspend fun updateAllWidgets(context: Context) {
@@ -19,11 +19,8 @@ object UsagePulseWidgetUpdater {
         DetailedQuotaWidget().updateAll(appCtx)
     }
 
-    fun thresholdColorProvider(level: ThresholdLevel): ColorProvider = when (level) {
-        ThresholdLevel.NORMAL -> ColorProvider(Color(0xFF10B981))
-        ThresholdLevel.WARNING -> ColorProvider(Color(0xFFF59E0B))
-        ThresholdLevel.CRITICAL -> ColorProvider(Color(0xFFEF4444))
-    }
+    fun thresholdColorProvider(level: ThresholdLevel): ColorProvider =
+        ColorProvider(level.toComposeColor())
 }
 
 class RefreshWidgetsAction : ActionCallback {

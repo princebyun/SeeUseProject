@@ -18,11 +18,7 @@ private val UsagePulseDarkColors = darkColorScheme(
     onSurfaceVariant = Color(0xFF94A3B8)
 )
 
-fun ThresholdLevel.toComposeColor(): Color = when (this) {
-    ThresholdLevel.NORMAL -> Color(0xFF10B981)
-    ThresholdLevel.WARNING -> Color(0xFFF59E0B)
-    ThresholdLevel.CRITICAL -> Color(0xFFEF4444)
-}
+fun ThresholdLevel.toComposeColor(): Color = Color(argbHex)
 
 @Composable
 fun UsagePulseTheme(content: @Composable () -> Unit) {

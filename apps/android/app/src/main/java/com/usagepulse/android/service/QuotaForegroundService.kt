@@ -139,8 +139,7 @@ class QuotaForegroundService : Service() {
 
         val smallIcon = StatusBarIconRenderer.createPercentageIcon(
             usedPercent = peakUsed,
-            displayMode = settings.quotaDisplayMode,
-            providerBadge = null
+            displayMode = settings.quotaDisplayMode
         )
 
         val nowMs = System.currentTimeMillis()

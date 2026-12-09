@@ -15,6 +15,8 @@ import com.usagepulse.android.MainActivity
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.core.ThresholdEvaluator
+import com.usagepulse.android.core.ThresholdLevel
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.widget.UsagePulseWidgetUpdater
@@ -45,9 +47,17 @@ object QuotaAlertEvaluator {
     ): List<PendingThresholdAlert> {
         val alerts = mutableListOf<PendingThresholdAlert>()
         for (win in snapshot.windows) {
+            val level = ThresholdEvaluator.evaluate(win.usedPercent)
+            val alertPercent = level.alertPercent ?: continue
             val cycleKey = win.resetsAt ?: "static"
-            val key70 = "${account.accountId}:${win.windowId}:$cycleKey:70"
-            val key85 = "${account.accountId}:${win.windowId}:$cycleKey:85"
+            val dedupKey = "${account.accountId}:${win.windowId}:$cycleKey:$alertPercent"
+            if (hasAlertFired(dedupKey)) continue
+
+            val alsoSuppressKey = if (level == ThresholdLevel.CRITICAL) {
+                "${account.accountId}:${win.windowId}:$cycleKey:${ThresholdEvaluator.WARNING_ALERT_PERCENT}"
+            } else {
+                null
+            }
             val roundedUsed = win.usedPercent.roundToInt()
             val resetText = ResetTimeFormatter.formatResetFull(
                 resetIso = win.resetsAt,
@@ -55,23 +65,13 @@ object QuotaAlertEvaluator {
                 nowEpochMs = nowEpochMs
             )
 
-            if (win.usedPercent >= 85.0 && !hasAlertFired(key85)) {
-                alerts += PendingThresholdAlert(
-                    dedupKey = key85,
-                    alsoSuppressKey = key70,
-                    thresholdPercent = 85,
-                    title = "[경고 85% 도달] ${account.alias} (${account.provider.displayTitle}) · ${win.shortLabel}",
-                    body = "${win.label} ${roundedUsed}% 사용 중 · 리셋: $resetText"
-                )
-            } else if (win.usedPercent >= 70.0 && win.usedPercent < 85.0 && !hasAlertFired(key70)) {
-                alerts += PendingThresholdAlert(
-                    dedupKey = key70,
-                    alsoSuppressKey = null,
-                    thresholdPercent = 70,
-                    title = "[주의 70% 도달] ${account.alias} (${account.provider.displayTitle}) · ${win.shortLabel}",
-                    body = "${win.label} ${roundedUsed}% 사용 중 · 리셋: $resetText"
-                )
-            }
+            alerts += PendingThresholdAlert(
+                dedupKey = dedupKey,
+                alsoSuppressKey = alsoSuppressKey,
+                thresholdPercent = alertPercent,
+                title = "[${level.labelKo} ${alertPercent}% 도달] ${account.alias} (${account.provider.displayTitle}) · ${win.shortLabel}",
+                body = "${win.label} ${roundedUsed}% 사용 중 · 리셋: $resetText"
+            )
         }
         return alerts
     }
@@ -211,10 +211,10 @@ object QuotaAlertManager {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID_ALERTS,
-            "한도 임계치(70%·85%) 및 리셋 완료 알림",
+            "한도 임계치(${ThresholdEvaluator.WARNING_ALERT_PERCENT}%·${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}%) 및 리셋 완료 알림",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "사용량 70% 주의, 85% 경고 도달 및 한도 리셋 완료 시각에 푸시 알림을 보냅니다."
+            description = "사용량 ${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의, ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 도달 및 한도 리셋 완료 시각에 푸시 알림을 보냅니다."
         }
         nm.createNotificationChannel(channel)
     }

@@ -14,6 +14,11 @@ data class DisplayPercentageResult(
 
 object ThresholdEvaluator {
 
+    const val WARNING_PERCENT: Double = 70.0
+    const val CRITICAL_PERCENT: Double = 85.0
+    const val WARNING_ALERT_PERCENT: Int = 70
+    const val CRITICAL_ALERT_PERCENT: Int = 85
+
     fun clampPercent(value: Double): Double {
         if (!value.isFinite()) return 0.0
         return value.coerceIn(0.0, 100.0)
@@ -28,8 +33,8 @@ object ThresholdEvaluator {
     fun evaluate(usedPercent: Double): ThresholdLevel {
         val clamped = clampPercent(usedPercent)
         return when {
-            clamped >= 85.0 -> ThresholdLevel.CRITICAL
-            clamped >= 70.0 -> ThresholdLevel.WARNING
+            clamped >= CRITICAL_PERCENT -> ThresholdLevel.CRITICAL
+            clamped >= WARNING_PERCENT -> ThresholdLevel.WARNING
             else -> ThresholdLevel.NORMAL
         }
     }

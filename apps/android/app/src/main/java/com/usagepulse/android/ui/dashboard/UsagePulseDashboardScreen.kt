@@ -339,7 +339,7 @@ private fun MobileAccountCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = 1.dp,
-            color = if (peak >= 70.0) accent.copy(alpha = 0.5f) else Color(0xFF1E293B)
+            color = if (threshold.isElevated) accent.copy(alpha = 0.5f) else Color(0xFF1E293B)
         ),
         shape = RoundedCornerShape(16.dp)
     ) {
@@ -541,7 +541,10 @@ private fun MobileSettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("70% 주의 · 85% 경고 알림", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의 · ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 알림",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     Switch(
                         checked = settings.thresholdAlertsEnabled,
                         onCheckedChange = { onUpdate(settings.copy(thresholdAlertsEnabled = it)) }

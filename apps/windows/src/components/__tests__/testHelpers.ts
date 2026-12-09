@@ -42,6 +42,7 @@ export function makePulse(
     tokenAnalyticsError: null,
     selectedTokenMonth: null,
     selectTokenMonth: () => {},
+    pollStatuses: {},
     pricingCatalog: null,
     detectedCli: { ...EMPTY_DETECTED_CLI },
     antigravityDetection: { ...EMPTY_ANTIGRAVITY_DETECTION },

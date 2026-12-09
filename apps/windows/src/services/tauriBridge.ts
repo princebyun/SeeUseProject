@@ -12,6 +12,7 @@ import {
   MIN_POLLING_INTERVAL_SECONDS,
 } from "../core/settingsLimits";
 import type {
+  AccountPollStatus,
   AccountQuotaSnapshot,
   AddClaudeSessionInput,
   AntigravityDetection,
@@ -186,6 +187,10 @@ const EMPTY_TOKEN_ANALYTICS: LocalTokenAnalytics = {
 
 export function fetchPersistedState(): Promise<PersistedStatePayload> {
   return invokeOr("get_persisted_state", () => EMPTY_PERSISTED_STATE);
+}
+
+export function fetchPollStatus(): Promise<AccountPollStatus[]> {
+  return invokeOr("get_poll_status", () => []);
 }
 
 export function fetchPricingCatalog(): Promise<PricingCatalogPayload> {

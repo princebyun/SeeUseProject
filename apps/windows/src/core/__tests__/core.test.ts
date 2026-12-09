@@ -5,7 +5,13 @@ import {
   DEFAULT_USD_TO_KRW_RATE,
   evaluateThreshold,
   formatCountdown,
+  formatEffectiveInterval,
+  formatIntervalLabel,
   formatKoreanMonthOnly,
+  formatLastRefreshed,
+  formatNextCheck,
+  formatRefreshedAgo,
+  indexPollStatuses,
   formatKoreanYearMonth,
   formatPlainUsd,
   formatResetCompact,
@@ -279,5 +285,83 @@ describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
     expect(formatShortMonthDay(null)).toBeNull();
     expect(toErrorMessage(new Error("  boom  "))).toBe("boom");
     expect(toErrorMessage("")).toBe("알 수 없는 오류");
+  });
+});
+
+describe("UI_DATA_SPEC.md §7 Refresh Status (Asia/Seoul KST)", () => {
+  const TZ = "Asia/Seoul";
+  const now = "2026-12-07T05:48:00Z"; // 14:48 KST
+
+  it("§7.1 formats the absolute last refreshed time (same day vs other day)", () => {
+    expect(formatLastRefreshed("2026-12-07T05:32:10Z", now, TZ)).toBe(
+      "마지막 갱신 14:32",
+    );
+    expect(formatLastRefreshed("2026-12-06T14:50:00Z", now, TZ)).toBe(
+      "마지막 갱신 12/06 23:50",
+    );
+    expect(formatLastRefreshed(null, now, TZ)).toBeNull();
+    expect(formatLastRefreshed("not-a-date", now, TZ)).toBeNull();
+  });
+
+  it("§7.2.1 formats relative refreshed-ago text", () => {
+    expect(formatRefreshedAgo("2026-12-07T05:47:55Z", now, TZ)).toBe("방금 갱신");
+    expect(formatRefreshedAgo("2026-12-07T05:48:30Z", now, TZ)).toBe("방금 갱신"); // clock skew
+    expect(formatRefreshedAgo("2026-12-07T05:47:48Z", now, TZ)).toBe("12초 전 갱신");
+    expect(formatRefreshedAgo("2026-12-07T05:43:00Z", now, TZ)).toBe("5분 전 갱신");
+    expect(formatRefreshedAgo("2026-12-07T02:40:00Z", now, TZ)).toBe("3시간 전 갱신");
+    expect(formatRefreshedAgo("2026-12-05T14:50:00Z", now, TZ)).toBe(
+      "12/05 23:50 갱신",
+    );
+    expect(formatRefreshedAgo(undefined, now, TZ)).toBeNull();
+  });
+
+  it("§7.2.2 formats next check for scheduled, overdue, backoff, and paused states", () => {
+    const scheduled = (nextPollAt: string) =>
+      formatNextCheck({ pollState: "scheduled", nextPollAt }, now, TZ);
+    expect(scheduled("2026-12-07T05:48:18Z")).toBe("다음 확인 18초 후");
+    expect(scheduled("2026-12-07T05:48:17.200Z")).toBe("다음 확인 18초 후"); // ceil
+    expect(scheduled("2026-12-07T05:50:40Z")).toBe("다음 확인 2분 40초 후");
+    expect(scheduled("2026-12-07T05:51:00Z")).toBe("다음 확인 3분 후");
+    expect(scheduled("2026-12-07T05:48:00Z")).toBe("확인 중…");
+    expect(scheduled("2026-12-07T05:47:58Z")).toBe("확인 중…");
+    expect(
+      formatNextCheck(
+        { pollState: "backoff", nextPollAt: "2026-12-07T06:10:00Z" },
+        now,
+        TZ,
+      ),
+    ).toBe("15:10 재시도 대기");
+    expect(formatNextCheck({ pollState: "paused", nextPollAt: null }, now, TZ)).toBe(
+      "자동 갱신 중지",
+    );
+    expect(formatNextCheck({ pollState: "scheduled", nextPollAt: null }, now, TZ)).toBeNull();
+  });
+
+  it("§7.2.3 formats interval labels and marks floored intervals", () => {
+    expect(formatIntervalLabel(15)).toBe("15초");
+    expect(formatIntervalLabel(30)).toBe("30초");
+    expect(formatIntervalLabel(60)).toBe("1분");
+    expect(formatIntervalLabel(180)).toBe("3분");
+    expect(formatIntervalLabel(90)).toBe("1분 30초");
+    expect(
+      formatEffectiveInterval({ effectiveIntervalSeconds: 30, intervalFloorApplied: true }),
+    ).toBe("30초 주기(최소)");
+    expect(
+      formatEffectiveInterval({ effectiveIntervalSeconds: 180, intervalFloorApplied: false }),
+    ).toBe("3분 주기");
+  });
+
+  it("indexes poll statuses by accountId", () => {
+    const map = indexPollStatuses([
+      {
+        accountId: "a",
+        configuredIntervalSeconds: 30,
+        effectiveIntervalSeconds: 30,
+        intervalFloorApplied: false,
+        pollState: "scheduled",
+      },
+    ]);
+    expect(Object.keys(map)).toEqual(["a"]);
+    expect(map.a.effectiveIntervalSeconds).toBe(30);
   });
 });

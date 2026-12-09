@@ -7,7 +7,10 @@ import {
   Unlock,
 } from "lucide-react";
 import { useState } from "react";
-import { POLLING_INTERVAL_OPTIONS } from "../core/settingsLimits";
+import {
+  MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
+  POLLING_INTERVAL_OPTIONS,
+} from "../core/settingsLimits";
 import { setWidgetClickThrough } from "../services/tauriBridge";
 import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import type { ProviderAccount } from "../types/models";
@@ -36,6 +39,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     tokenAnalyticsError,
     selectedTokenMonth,
     selectTokenMonth,
+    pollStatuses,
     pricingCatalog,
     detectedCli,
     antigravityDetection,
@@ -48,6 +52,11 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     triggerRefreshAll,
     triggerRefreshAccount,
   } = pulse;
+
+  // UI_DATA_SPEC.md §7.2.5: make the 30s remote Claude floor visible next to the selector.
+  const floorApplied = Object.values(pollStatuses).some(
+    (status) => status.intervalFloorApplied && status.pollState !== "paused",
+  );
 
   const togglePositionLock = async () => {
     const next = !settings.widgetClickThrough;
@@ -128,6 +137,14 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                   </option>
                 )}
               </select>
+              {floorApplied && (
+                <span
+                  data-testid="polling-floor-hint"
+                  className="border-l border-slate-700 pl-1.5 text-[11px] text-sky-400/90"
+                >
+                  Claude 최소 {MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS}초
+                </span>
+              )}
             </label>
 
             <button
@@ -208,6 +225,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 onToggleCompactResetMode={toggleCompactResetMode}
                 nowMs={nowMs}
                 showPaceMarker={settings.showPaceMarker}
+                pollStatus={pollStatuses[acct.accountId]}
                 isRefreshing={isRefreshing}
                 onRefreshAccount={(id) => void triggerRefreshAccount(id)}
                 onEditAccount={(target) => {

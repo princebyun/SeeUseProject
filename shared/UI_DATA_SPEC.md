@@ -227,3 +227,33 @@ Both Windows (`Vitest` / `cargo test`) and Android (`JUnit`) MUST pass these exa
    - Compact datetime: `"12/11(금) 10:00"` | Compact countdown: `"3d 22h"`
 4. **Thresholds**:
    - `69.9%` -> `"normal"`, `70.0%` -> `"warning"`, `84.9%` -> `"warning"`, `85.0%` -> `"critical"`, `100.0%` -> `"critical"`.
+
+---
+
+## 7. Refresh Status Display (Phase 13)
+
+Users must be able to see that automatic refresh is running at the chosen interval, even when the quota values themselves did not change.
+
+### 7.1 Last Refreshed Time (Windows & Android Parity)
+- Source: `AccountQuotaSnapshot.fetchedAt` = time of the last **successful** fetch. Stale snapshots (`isStale == true`) keep their old `fetchedAt`, so the label honestly shows how old the displayed values are.
+- Absolute label: `마지막 갱신 ${shortTime}` where `shortTime` uses the §3.4 retry-time rule: `HH:MM` when `fetchedAt` is on the same local day as now, otherwise `MM/DD HH:MM` (e.g. `마지막 갱신 14:32`, `마지막 갱신 12/08 23:50`).
+- Omit the label when there is no snapshot or `fetchedAt` does not parse.
+
+### 7.2 Windows Dashboard Status Line (Windows-only)
+Each account card shows one live line (re-rendered every second), e.g. `● 12초 전 갱신 · 다음 확인 18초 후 · 30초 주기`. Inputs: `fetchedAt` and the runtime `AccountPollStatus` (`get_poll_status` / `usagepulse://poll-status-updated`).
+1. **Refreshed ago** (`formatRefreshedAgo`, `elapsed = max(0, now - fetchedAt)`):
+   - `< 10s`: `방금 갱신`
+   - `< 60s`: `${floor(s)}초 전 갱신`
+   - `< 60m`: `${floor(m)}분 전 갱신`
+   - `< 24h`: `${floor(h)}시간 전 갱신`
+   - otherwise: `${MM/DD HH:MM} 갱신`
+2. **Next check** (`formatNextCheck`):
+   - `pollState == "paused"`: `자동 갱신 중지`
+   - `pollState == "backoff"`: `${shortTime(nextPollAt)} 재시도 대기`
+   - `pollState == "scheduled"`, `remaining = nextPollAt - now`:
+     - `remaining <= 0`: `확인 중…` (the 5s background ticker starts the poll shortly)
+     - `< 60s`: `다음 확인 ${ceil(s)}초 후`
+     - otherwise: `다음 확인 ${m}분 ${s}초 후` (`${m}분 후` when `s == 0`), using `ceil` total seconds.
+3. **Interval** (`formatIntervalLabel(effectiveIntervalSeconds)`): `< 60` → `${s}초`, whole minutes → `${m}분`, else `${m}분 ${s}초`; rendered as `${label} 주기`. When `intervalFloorApplied == true` append `(최소)` and explain in the tooltip that remote Claude polling never runs more often than every 30 seconds.
+4. **Pulse dot**: a small dot (Emerald = scheduled, Amber = backoff, Slate = paused) briefly pings whenever `lastAttemptAt` changes, so each automatic or manual check is visible even when values are unchanged.
+5. **Interval selector hint**: when any account has `intervalFloorApplied == true`, show `Claude 최소 30초` next to the Dashboard `갱신` selector.

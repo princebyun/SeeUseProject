@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toErrorMessage } from "../core/errors";
+import { indexPollStatuses } from "../core/refreshStatus";
 import { MIN_POLLING_INTERVAL_SECONDS } from "../core/settingsLimits";
 import {
   DEFAULT_SETTINGS,
@@ -9,6 +10,7 @@ import {
   EMPTY_DETECTED_CLI,
   fetchLocalTokenAnalytics,
   fetchPersistedState,
+  fetchPollStatus,
   fetchPricingCatalog,
   normalizeSettings,
   refreshAccountQuota,
@@ -22,6 +24,7 @@ import {
 } from "../services/tauriBridge";
 import {
   TAURI_EVENTS,
+  type AccountPollStatus,
   type AccountQuotaSnapshot,
   type AppSettings,
   type LocalTokenAnalytics,
@@ -89,6 +92,9 @@ export function useUsagePulseState() {
     useState<DetectedCliCredentials>(EMPTY_DETECTED_CLI);
   const [antigravityDetection, setAntigravityDetection] =
     useState<AntigravityDetection>(EMPTY_ANTIGRAVITY_DETECTION);
+  const [pollStatuses, setPollStatuses] = useState<
+    Record<string, AccountPollStatus>
+  >({});
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshInFlightRef = useRef(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -159,17 +165,19 @@ export function useUsagePulseState() {
   );
 
   const reloadAll = useCallback(async () => {
-    const [persisted, catalog, cli, agy] = await Promise.all([
+    const [persisted, catalog, cli, agy, polls] = await Promise.all([
       fetchPersistedState(),
       fetchPricingCatalog(),
       detectCliCredentials().catch(() => EMPTY_DETECTED_CLI),
       detectAntigravity().catch(() => EMPTY_ANTIGRAVITY_DETECTION),
+      fetchPollStatus().catch(() => [] as AccountPollStatus[]),
       refreshTokenAnalytics(),
     ]);
     applyPersistedState(persisted, { includeSettings: true, bumpNow: false });
     setPricingCatalog(catalog);
     setDetectedCli(cli);
     setAntigravityDetection(agy);
+    setPollStatuses(indexPollStatuses(polls));
   }, [applyPersistedState, refreshTokenAnalytics]);
 
   useEffect(() => {
@@ -187,6 +195,13 @@ export function useUsagePulseState() {
   useTauriEvent<PersistedStatePayload>(TAURI_EVENTS.QUOTAS_UPDATED, (payload) => {
     applyPersistedState(payload, { includeSettings: true, bumpNow: true });
   });
+
+  useTauriEvent<AccountPollStatus[]>(
+    TAURI_EVENTS.POLL_STATUS_UPDATED,
+    (statuses) => {
+      setPollStatuses(indexPollStatuses(statuses));
+    },
+  );
 
   useTauriEvent<ProviderAccount>(TAURI_EVENTS.ACCOUNTS_UPDATED, () => {
     void reloadAll();
@@ -272,6 +287,7 @@ export function useUsagePulseState() {
     tokenAnalyticsError,
     selectedTokenMonth,
     selectTokenMonth,
+    pollStatuses,
     pricingCatalog,
     detectedCli,
     antigravityDetection,

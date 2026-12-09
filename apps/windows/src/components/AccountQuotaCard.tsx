@@ -6,12 +6,14 @@ import {
   type StaleContext,
 } from "../core";
 import type {
+  AccountPollStatus,
   AccountQuotaSnapshot,
   CompactResetMode,
   ProviderAccount,
   QuotaDisplayMode,
 } from "../types/models";
 import { QuotaBarWithPace } from "./QuotaBarWithPace";
+import { RefreshStatusLine } from "./RefreshStatusLine";
 import { IconButton } from "./ui/IconButton";
 import { NoticeBanner } from "./ui/NoticeBanner";
 import { isDeprecatedAuth, PROVIDER_META } from "./ui/ProviderMeta";
@@ -28,6 +30,7 @@ interface AccountQuotaCardProps {
   onEditAccount?: (account: ProviderAccount) => void;
   timeZone?: string;
   showPaceMarker?: boolean;
+  pollStatus?: AccountPollStatus;
 }
 
 export function AccountQuotaCard({
@@ -42,6 +45,7 @@ export function AccountQuotaCard({
   onEditAccount,
   timeZone,
   showPaceMarker = true,
+  pollStatus,
 }: AccountQuotaCardProps) {
   const peak = snapshot?.peakUsedPercent ?? 0;
   const threshold = getThresholdStyle(peak);
@@ -236,6 +240,14 @@ export function AccountQuotaCard({
             : "실시간 한도 데이터를 불러오는 중입니다..."}
         </div>
       )}
+
+      {/* Refresh status: last refreshed · next check · effective interval (UI_DATA_SPEC.md §7.2) */}
+      <RefreshStatusLine
+        accountId={account.accountId}
+        fetchedAt={snapshot?.fetchedAt}
+        pollStatus={pollStatus}
+        timeZone={timeZone}
+      />
     </section>
   );
 }

@@ -390,8 +390,9 @@ pub const DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 30;
 /// Lowest selectable interval (T14.1 removed the `15초` option); saved lower values normalize up.
 pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 30;
 /// Claude Code (`cli_oauth`) polls `api.anthropic.com/api/oauth/usage`, which rate-limits
-/// aggressively (Claude Code itself calls it too): poll it at most every 5 minutes (T14.2).
-pub const MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS: u64 = 300;
+/// aggressively (Claude Code itself calls it too): poll it at most every minute
+/// (T14.2 set 5 minutes; lowered to 1 minute by user decision in T15.1).
+pub const MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS: u64 = 60;
 pub const LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 180;
 
 pub const DEFAULT_WIDGET_OPACITY: f64 = 0.92;

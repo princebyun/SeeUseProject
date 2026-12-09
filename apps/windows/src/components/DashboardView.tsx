@@ -55,7 +55,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
   } = pulse;
 
   // UI_DATA_SPEC.md §7.2.5: name each source whose own floor overrides the selection
-  // (e.g. `Claude Code 최소 5분`).
+  // (e.g. `Claude Code 최소 1분`).
   const floorHints = describeIntervalFloors(accounts, pollStatuses);
 
   const togglePositionLock = async () => {

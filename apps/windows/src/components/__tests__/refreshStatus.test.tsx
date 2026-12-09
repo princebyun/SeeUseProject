@@ -47,7 +47,7 @@ function makeStatus(overrides: Partial<AccountPollStatus> = {}): AccountPollStat
   };
 }
 
-/** Claude Code (`cli_oauth`): 30s selected, floored to 5 minutes, 60s manual cooldown (T14.2). */
+/** Claude Code (`cli_oauth`): 30s selected, floored to 1 minute, 60s manual cooldown (T15.1). */
 const cliAccount: ProviderAccount = {
   ...account,
   accountId: "cli-1",
@@ -58,9 +58,9 @@ const cliAccount: ProviderAccount = {
 function makeCliStatus(overrides: Partial<AccountPollStatus> = {}): AccountPollStatus {
   return makeStatus({
     accountId: "cli-1",
-    effectiveIntervalSeconds: 300,
+    effectiveIntervalSeconds: 60,
     intervalFloorApplied: true,
-    nextPollAt: "2026-12-07T05:52:48Z", // 4m 48s after NOW
+    nextPollAt: "2026-12-07T05:48:48Z", // 48s after NOW
     manualRefreshCooldownSeconds: 60,
     ...overrides,
   });
@@ -169,14 +169,14 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
     view.unmount();
   });
 
-  it("explains the Claude Code 5-minute floor and its 1-minute manual cooldown (T14.3)", () => {
+  it("explains the Claude Code 1-minute floor and its 1-minute manual cooldown (T14.3)", () => {
     const view = mount(renderCard(makeCliStatus(), cliAccount));
     const line = view.container.querySelector('[data-testid="refresh-status-cli-1"]');
 
-    expect(line?.textContent).toContain("다음 확인 4분 48초 후");
-    expect(line?.textContent).toContain("5분 주기(최소)");
+    expect(line?.textContent).toContain("다음 확인 48초 후");
+    expect(line?.textContent).toContain("1분 주기(최소)");
     expect(line?.getAttribute("title")).toContain(
-      "선택한 30초 대신 5분마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)",
+      "선택한 30초 대신 1분마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)",
     );
     expect(
       view.container
@@ -201,7 +201,7 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
     );
     const tip = view.container.querySelector('[data-testid="rate-limit-tip-cli-1"]');
     expect(view.container.textContent).toContain("429 요청 제한");
-    expect(tip?.textContent).toContain("최소 5분 간격으로 조회합니다");
+    expect(tip?.textContent).toContain("최소 1분 간격으로 조회합니다");
     expect(tip?.textContent).toContain("Claude 내장 WebView 로그인(claude.ai)");
     view.unmount();
 
@@ -230,7 +230,7 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
 });
 
 describe("Dashboard polling selector floor hint (UI_DATA_SPEC.md §7.2.5)", () => {
-  it("shows 'Claude Code 최소 5분' only while an active account is floored", () => {
+  it("shows 'Claude Code 최소 1분' only while an active account is floored", () => {
     const floored = mount(
       <DashboardView
         pulse={makePulse({
@@ -246,7 +246,7 @@ describe("Dashboard polling selector floor hint (UI_DATA_SPEC.md §7.2.5)", () =
     const hint = floored.container.querySelector(
       '[data-testid="polling-floor-hint"]',
     );
-    expect(hint?.textContent).toBe("Claude Code 최소 5분");
+    expect(hint?.textContent).toBe("Claude Code 최소 1분");
     floored.unmount();
 
     const paused = mount(

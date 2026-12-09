@@ -141,3 +141,9 @@ Legend:
 - [x] **T14.3**: Windows UI: selector floor hint from poll status (`Claude Code 최소 5분`), refresh-status tooltip wording, per-account manual-refresh cooldown tooltip, and a `cli_oauth` 429 banner tip recommending the `claude.ai` login connection (separate rate-limit bucket); update `shared/UI_DATA_SPEC.md` §7 + Vitest tests.
 - [x] **T14.4**: Android parity: `computeBackoffSeconds` escalates `max(Retry-After, 60·2^attempt)` capped at 30 min (a short or zero `Retry-After` no longer pins retries to ~60s) + JUnit tests.
 - [x] **T14.5**: Release `v0.2.7` (Android `versionCode = 9`): bump versions, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.6` files per Release Cleanup Rule, and report them.
+
+## Phase 15: Fixed 429 Retry Interval & 1-Minute Claude Code Floor + v0.2.8
+> User decision (2026-12-09): remove the growing interval from the `429` backoff, and lower the Claude Code (`cli_oauth`) minimum polling interval from 5 minutes to **1 minute** (user accepted that `429` may repeat each interval until the limit clears).
+- [x] **T15.1**: Windows: `429` retry delay fixed at `max(Retry-After, 60s, source floor) + jitter(0..15s)` with no escalation (5xx/network keep `min(1800, 60·2^attempt)`), `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS` 300 → 60 (Rust & TS), update UI texts/tests, `shared/PROVIDER_SPECS.md` §1/§3, `AGENTS.md` §4, `shared/UI_DATA_SPEC.md` §7.2, `README.md`.
+- [ ] **T15.2**: Android parity: `429` retry delay fixed at `max(Retry-After, 60s) + jitter` (errors keep exponential) + JUnit tests.
+- [ ] **T15.3**: Release `v0.2.8` (Android `versionCode = 10`): bump versions, full verification, Release-only `releases/` packaging, delete `v0.2.7` files per Release Cleanup Rule, and report them.

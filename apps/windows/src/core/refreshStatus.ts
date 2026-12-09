@@ -107,7 +107,7 @@ export function formatIntervalFloorReason(
   return `선택한 ${formatIntervalLabel(status.configuredIntervalSeconds)} 대신 ${formatIntervalLabel(status.effectiveIntervalSeconds)}마다 조회합니다 (요청 제한(429) 보호를 위한 최소 간격)`;
 }
 
-/** §7.2.5: selector hints such as `Claude Code 최소 5분` (deduplicated, paused accounts skipped). */
+/** §7.2.5: selector hints such as `Claude Code 최소 1분` (deduplicated, paused accounts skipped). */
 export function describeIntervalFloors(
   accounts: ReadonlyArray<Pick<ProviderAccount, "accountId" | "provider" | "authMethod">>,
   pollStatuses: Readonly<Record<string, AccountPollStatus>>,

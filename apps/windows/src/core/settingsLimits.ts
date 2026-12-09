@@ -7,10 +7,11 @@ export const DEFAULT_POLLING_INTERVAL_SECONDS = 30;
 /** Lowest selectable interval (T14.1 removed `15초`); saved lower values normalize up. */
 export const MIN_POLLING_INTERVAL_SECONDS = 30;
 /**
- * Claude Code (`cli_oauth`) polls `/api/oauth/usage` at most every 5 minutes (T14.2). Mirrors the
- * Rust `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS`; per-account values arrive via `AccountPollStatus`.
+ * Claude Code (`cli_oauth`) polls `/api/oauth/usage` at most every minute (T15.1, user decision).
+ * Mirrors the Rust `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS`; per-account values arrive via
+ * `AccountPollStatus`.
  */
-export const MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS = 300;
+export const MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS = 60;
 
 export const POLLING_INTERVAL_OPTIONS: ReadonlyArray<{
   seconds: number;

@@ -9,7 +9,8 @@ use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::{fetch_claude_cli_quota_from_home, fetch_claude_quota};
 use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
 use crate::providers::{
-    compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MIN_BACKOFF_SECONDS,
+    compute_error_backoff_delay_seconds, compute_rate_limit_delay_seconds, ErrorDisposition,
+    ProviderFetchError, MIN_BACKOFF_SECONDS,
 };
 use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
@@ -114,8 +115,7 @@ pub fn manual_refresh_cooldown_seconds(account: &ProviderAccount) -> i64 {
     }
 }
 
-/// First delay of the escalating error backoff: never shorter than the source's polling floor,
-/// so a Claude Code `429` waits 5 → 10 → 20 → 30 min instead of retrying every minute.
+/// Minimum backoff of `account`: never shorter than the source's own polling floor.
 pub fn backoff_base_seconds(account: &ProviderAccount) -> u64 {
     if is_claude_cli(account) {
         MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS.max(MIN_BACKOFF_SECONDS)
@@ -384,7 +384,8 @@ impl QuotaScheduler {
     }
 
     /// Applies a failed poll to `account` (status + `backoffUntil`) and advances its consecutive
-    /// failure counter, which escalates the next backoff (`compute_backoff_delay_seconds`).
+    /// failure counter. `429` waits a fixed `max(Retry-After, floor)` (T15.1); `5xx` / network
+    /// errors escalate with the counter.
     fn account_after_failure(
         &self,
         account: &ProviderAccount,
@@ -406,11 +407,12 @@ impl QuotaScheduler {
                 status,
                 retry_after_seconds,
             } => {
-                let delay = compute_backoff_delay_seconds(
-                    attempt,
-                    retry_after_seconds,
-                    backoff_base_seconds(account),
-                );
+                let base = backoff_base_seconds(account);
+                let delay = if status == AuthStatus::RateLimited {
+                    compute_rate_limit_delay_seconds(retry_after_seconds, base)
+                } else {
+                    compute_error_backoff_delay_seconds(attempt, base)
+                };
                 let until = now + ChronoDuration::seconds(delay as i64);
                 updated.auth_status = status;
                 updated.backoff_until = Some(until.to_rfc3339());
@@ -750,18 +752,17 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_polls_at_most_every_5_minutes_and_other_sources_at_30s() {
+    fn claude_code_polls_at_most_every_minute_and_other_sources_at_30s() {
         let claude_cli = sample_account("id", ProviderType::Claude, "A", AuthMethod::CliOauth);
         let claude_web = sample_account("id", ProviderType::Claude, "A", AuthMethod::WebSession);
         let gemini_cli = sample_account("id", ProviderType::Gemini, "A", AuthMethod::CliOauth);
         let agy_local =
             sample_account("id", ProviderType::Gemini, "A", AuthMethod::AntigravityLocal);
 
-        // Claude Code (`/api/oauth/usage`) is floored to 5 minutes for every selectable interval.
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 30), 300);
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 300);
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 180), 300);
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 600), 600);
+        // Claude Code (`/api/oauth/usage`) is floored to 1 minute (T15.1).
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 30), 60);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 60);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 180), 180);
         // Every other source follows the selection (floor 30s).
         assert_eq!(effective_polling_interval_seconds(&claude_web, 30), 30);
         assert_eq!(effective_polling_interval_seconds(&gemini_cli, 30), 30);
@@ -775,13 +776,13 @@ mod tests {
         assert_eq!(manual_refresh_cooldown_seconds(&claude_cli), 60);
         assert_eq!(manual_refresh_cooldown_seconds(&claude_web), 5);
         assert_eq!(manual_refresh_cooldown_seconds(&gemini_cli), 5);
-        assert_eq!(backoff_base_seconds(&claude_cli), 300);
+        assert_eq!(backoff_base_seconds(&claude_cli), 60);
         assert_eq!(backoff_base_seconds(&claude_web), 60);
         assert_eq!(backoff_base_seconds(&agy_local), 60);
     }
 
     #[test]
-    fn claude_code_429_with_zero_retry_after_escalates_from_the_5_minute_floor() {
+    fn repeated_429_retries_at_a_fixed_interval_while_server_errors_escalate() {
         let scheduler = QuotaScheduler::new();
         let now = ts("2026-12-09T03:00:00Z");
         // Anthropic `/api/oauth/usage` answers `429` with `retry-after: 0`.
@@ -792,32 +793,34 @@ mod tests {
             (ts(acct.backoff_until.as_deref().expect("backoffUntil")) - now).num_seconds()
         };
 
-        let cli = sample_account("claude-cli-429", ProviderType::Claude, "C", AuthMethod::CliOauth);
-        let (first, message) = scheduler.account_after_failure(&cli, &rate_limited, now);
-        assert_eq!(first.auth_status, AuthStatus::RateLimited);
-        assert_eq!(message, "rate limited (HTTP 429)");
-        assert!((300..=315).contains(&backoff_secs(&first)));
+        // Claude Code: every consecutive `429` waits the same 60s (+ jitter), no escalation.
+        let mut cli =
+            sample_account("claude-cli-429", ProviderType::Claude, "C", AuthMethod::CliOauth);
+        for _ in 0..6 {
+            let (next, message) = scheduler.account_after_failure(&cli, &rate_limited, now);
+            assert_eq!(next.auth_status, AuthStatus::RateLimited);
+            assert_eq!(message, "rate limited (HTTP 429)");
+            assert!((60..=75).contains(&backoff_secs(&next)));
+            cli = next;
+        }
 
-        let (second, _) = scheduler.account_after_failure(&first, &rate_limited, now);
-        assert!((600..=615).contains(&backoff_secs(&second)));
-        let (third, _) = scheduler.account_after_failure(&second, &rate_limited, now);
-        assert!((1200..=1215).contains(&backoff_secs(&third)));
-        let (fourth, _) = scheduler.account_after_failure(&third, &rate_limited, now);
-        assert!((1800..=1815).contains(&backoff_secs(&fourth)));
-        let (fifth, _) = scheduler.account_after_failure(&fourth, &rate_limited, now);
-        assert!((1800..=1815).contains(&backoff_secs(&fifth)));
+        // A longer server `Retry-After` is still honored.
+        let long_retry = ProviderFetchError::RateLimited {
+            retry_after_seconds: Some(600),
+        };
+        let (waited, _) = scheduler.account_after_failure(&cli, &long_retry, now);
+        assert!((600..=615).contains(&backoff_secs(&waited)));
 
-        // A successful poll resets the escalation.
-        scheduler.reset_failure_counter("claude-cli-429");
-        let (after_success, _) = scheduler.account_after_failure(&fifth, &rate_limited, now);
-        assert!((300..=315).contains(&backoff_secs(&after_success)));
-
-        // Other remote sources start at 60s and also escalate despite `retry-after: 0`.
-        let web = sample_account("claude-web-429", ProviderType::Claude, "W", AuthMethod::WebSession);
-        let (web_first, _) = scheduler.account_after_failure(&web, &rate_limited, now);
-        assert!((60..=75).contains(&backoff_secs(&web_first)));
-        let (web_second, _) = scheduler.account_after_failure(&web_first, &rate_limited, now);
-        assert!((120..=135).contains(&backoff_secs(&web_second)));
+        // `5xx` keeps the escalating backoff: 60 → 120 → 240s.
+        let web = sample_account("claude-web-5xx", ProviderType::Claude, "W", AuthMethod::WebSession);
+        let server_error = ProviderFetchError::ServerError(503);
+        let (first, _) = scheduler.account_after_failure(&web, &server_error, now);
+        assert_eq!(first.auth_status, AuthStatus::Error);
+        assert!((60..=75).contains(&backoff_secs(&first)));
+        let (second, _) = scheduler.account_after_failure(&first, &server_error, now);
+        assert!((120..=135).contains(&backoff_secs(&second)));
+        let (third, _) = scheduler.account_after_failure(&second, &server_error, now);
+        assert!((240..=255).contains(&backoff_secs(&third)));
     }
 
     #[tokio::test]
@@ -894,17 +897,19 @@ mod tests {
             Some(ts("2026-12-09T03:00:30Z").to_rfc3339().as_str())
         );
 
-        // Claude Code (`cli_oauth`): 5-minute floor and 60s manual refresh cooldown.
+        // Claude Code (`cli_oauth`): 1-minute floor and 60s manual refresh cooldown.
         let cli = sample_account("c2", ProviderType::Claude, "C", AuthMethod::CliOauth);
         let s = compute_poll_status(&cli, 30, Some(last), now);
         assert_eq!(s.configured_interval_seconds, 30);
-        assert_eq!(s.effective_interval_seconds, 300);
+        assert_eq!(s.effective_interval_seconds, 60);
         assert!(s.interval_floor_applied);
         assert_eq!(s.manual_refresh_cooldown_seconds, 60);
         assert_eq!(
             s.next_poll_at.as_deref(),
-            Some(ts("2026-12-09T03:05:00Z").to_rfc3339().as_str())
+            Some(ts("2026-12-09T03:01:00Z").to_rfc3339().as_str())
         );
+        // Selecting 60s or more needs no floor.
+        assert!(!compute_poll_status(&cli, 60, Some(last), now).interval_floor_applied);
 
         // 60s selection is above every floor.
         let c60 = compute_poll_status(&claude, 60, Some(last), now);

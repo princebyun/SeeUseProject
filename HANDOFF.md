@@ -2,12 +2,11 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **T15.3 (READY)** — release `v0.2.8` (Android `versionCode = 10`); first command: bump `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml`, `apps/android/app/build.gradle.kts`
-- **T15.2 (done)**: Android `computeRateLimitBackoffSeconds(retryAfter)` = fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` for `429`, `computeErrorBackoffSeconds(attempt)` = `min(1800, 60·2^attempt) + jitter` for other errors. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (19 tests, 0 failures).
-- **T15.1 (done)**: per user decision, `429` retries wait a fixed `max(Retry-After, 60s, source floor) + jitter(0..15)` with no escalation (`compute_rate_limit_delay_seconds`); `5xx`/network keep `compute_error_backoff_delay_seconds` = `min(1800, 60·2^attempt) + jitter`; `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS` 300 → 60 (Rust & TS, hint `Claude Code 최소 1분` only when `30초` is selected). Updated `AGENTS.md` §4, `shared/PROVIDER_SPECS.md` §1/§3, `shared/UI_DATA_SPEC.md` §7.2, `README.md`. Verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored.
-- **Last Completed**: **T14.5** — Released `v0.2.7` (Android `versionCode = 9`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`, updated `README.md` (Claude Code 5-min floor / 1-min manual cooldown / escalating 429 backoff, `claude.ai` login recommendation), verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored, `pnpm tauri build --bundles nsis` (exe/setup `ProductVersion 0.2.7`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 9` / `0.2.7`), packaged the 3 Release-only `v0.2.7` artifacts (SHA-256 verified against the build outputs), and deleted all 3 `v0.2.6` files (`UsagePulse_Android_Release_v0.2.6.apk`, `UsagePulse_Windows_Portable_v0.2.6.exe`, `UsagePulse_Windows_Setup_v0.2.6_x64.exe`).
-- **Working Tree State**: clean after the `T14.5` commit & push.
-- **Releases**: `releases/` holds the 3 `v0.2.7` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
+- **Current Task**: **IDLE (`v0.2.8` released — Phase 15 `T15.1`–`T15.3` complete)**
+- **Last Completed**: **T15.3** — Released `v0.2.8` (Android `versionCode = 10`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`; verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored, `pnpm tauri build --bundles nsis` (exe `ProductVersion 0.2.8`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 10` / `0.2.8`); packaged the 3 Release-only `v0.2.8` artifacts (SHA-256 verified) and deleted all 3 `v0.2.7` files (`UsagePulse_Android_Release_v0.2.7.apk`, `UsagePulse_Windows_Portable_v0.2.7.exe`, `UsagePulse_Windows_Setup_v0.2.7_x64.exe`).
+- **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
+- **Working Tree State**: clean after the `T15.3` commit & push.
+- **Releases**: `releases/` holds the 3 `v0.2.8` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for the next user request.
 
@@ -106,6 +105,7 @@
 - **Phase 12 (`T12.1` ~ `T12.17`, `v0.2.5`)**: Field issue fixes (Antigravity `agy.exe.old.*` updater liveness, read-only Claude CLI polling, 30s remote floor, 429 `Retry-After` manual-refresh protection, `리셋 지남` staleness UI), B1–B11 bug fixes, offline Rust→TS IPC type generation, cross-stack Rust/TS/Android refactor (`QuotaSyncCoordinator`, shared widget row model, `<Modal>`/`PROVIDER_META`/`PeriodCostCard`/StrictMode-safe `useTauriEvent`), shared test fixtures, and Android `libs.versions.toml`.
 - **Phase 13 (`T13.1` ~ `T13.5`, `v0.2.6`)**: Visible refresh status — Windows per-account runtime poll status IPC (`get_poll_status` / `poll-status-updated`), dashboard card line `N초 전 갱신 · 다음 확인 N초 후 · N초 주기(최소)` with poll ping, `Claude 최소 30초` selector hint, widget badge/tooltip, tray `마지막 갱신 HH:MM`, Android card + notification `마지막 갱신` (`UI_DATA_SPEC.md` §7).
 - **Phase 14 (`T14.1` ~ `T14.5`, `v0.2.7`)**: Removed the `15초` polling option (floor `30s`), stopped the Claude Code (`cli_oauth`) `429` loop (5-min `/api/oauth/usage` floor, backoff escalating `300→600→1200→1800s` even on `retry-after: 0`, 60s manual cooldown, honest `UsagePulse/<version>` User-Agent), UI hints (`Claude Code 최소 5분`, `1분 쿨다운`, `claude.ai` login tip), and Android backoff parity.
+- **Phase 15 (`T15.1` ~ `T15.3`, `v0.2.8`)**: Per user decision, `429` retries at a fixed `max(Retry-After, 60s)` without escalation (Windows & Android) and the Claude Code (`cli_oauth`) minimum interval is lowered to `1 minute` (`Claude Code 최소 1분` hint when `30초` is selected).
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
@@ -117,6 +117,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.7.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.7_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.7.apk` (Signed installable Android Release `.apk`, `versionCode 9`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.8.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.8_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.8.apk` (Signed installable Android Release `.apk`, `versionCode 10`)

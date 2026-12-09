@@ -78,10 +78,11 @@ pub fn apply_discovered_metadata(
     }
 }
 
-/// Computes the effective polling interval for a given account (D7):
-/// - Remote Claude quota endpoints (`web_session` and `cli_oauth`) never poll more often than 30s,
-///   even if the user selected 15s globally.
-/// - Local sources (Antigravity, Gemini CLI) follow the user's configured interval (floor 15s).
+/// Computes the effective polling interval for a given account (D7, T14.1):
+/// - No source polls more often than `MIN_POLLING_INTERVAL_SECONDS` (30s), even for a legacy
+///   saved value below it.
+/// - Remote Claude quota endpoints (`web_session` and `cli_oauth`) also honor
+///   `MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS`.
 pub fn effective_polling_interval_seconds(
     account: &ProviderAccount,
     configured_interval_secs: u64,
@@ -701,17 +702,21 @@ mod tests {
     }
 
     #[test]
-    fn remote_claude_polling_enforces_30s_floor_while_local_sources_keep_15s() {
+    fn polling_interval_never_drops_below_30s_for_any_source() {
         let claude_cli = sample_account("id", ProviderType::Claude, "A", AuthMethod::CliOauth);
         let claude_web = sample_account("id", ProviderType::Claude, "A", AuthMethod::WebSession);
         let agy_local =
             sample_account("id", ProviderType::Gemini, "A", AuthMethod::AntigravityLocal);
 
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 15), 30);
-        assert_eq!(effective_polling_interval_seconds(&claude_web, 15), 30);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 30), 30);
+        assert_eq!(effective_polling_interval_seconds(&claude_web, 30), 30);
         assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 60);
-        assert_eq!(effective_polling_interval_seconds(&agy_local, 15), 15);
-        assert_eq!(effective_polling_interval_seconds(&agy_local, 5), 15);
+        assert_eq!(effective_polling_interval_seconds(&agy_local, 30), 30);
+        assert_eq!(effective_polling_interval_seconds(&agy_local, 180), 180);
+        // Legacy values below the removed `15초` option are raised to 30s for every source.
+        assert_eq!(effective_polling_interval_seconds(&claude_web, 15), 30);
+        assert_eq!(effective_polling_interval_seconds(&agy_local, 15), 30);
+        assert_eq!(effective_polling_interval_seconds(&agy_local, 5), 30);
     }
 
     fn ts(raw: &str) -> DateTime<Utc> {
@@ -727,24 +732,25 @@ mod tests {
         let claude = sample_account("c1", ProviderType::Claude, "A", AuthMethod::WebSession);
         let agy = sample_account("g1", ProviderType::Gemini, "B", AuthMethod::AntigravityLocal);
 
-        // User picked 15s: remote Claude is floored to 30s, local Antigravity keeps 15s.
-        let c = compute_poll_status(&claude, 15, Some(last), now);
+        // User picked 30s: every source polls at the selected interval.
+        let c = compute_poll_status(&claude, 30, Some(last), now);
         assert_eq!(c.poll_state, PollState::Scheduled);
-        assert_eq!(c.configured_interval_seconds, 15);
+        assert_eq!(c.configured_interval_seconds, 30);
         assert_eq!(c.effective_interval_seconds, 30);
-        assert!(c.interval_floor_applied);
+        assert!(!c.interval_floor_applied);
         assert_eq!(c.last_attempt_at.as_deref(), Some(last.to_rfc3339().as_str()));
         assert_eq!(
             c.next_poll_at.as_deref(),
             Some(ts("2026-12-09T03:00:30Z").to_rfc3339().as_str())
         );
 
+        // A legacy 15s value (option removed in T14.1) is raised to 30s and reported as floored.
         let g = compute_poll_status(&agy, 15, Some(last), now);
-        assert_eq!(g.effective_interval_seconds, 15);
-        assert!(!g.interval_floor_applied);
+        assert_eq!(g.effective_interval_seconds, 30);
+        assert!(g.interval_floor_applied);
         assert_eq!(
             g.next_poll_at.as_deref(),
-            Some(ts("2026-12-09T03:00:15Z").to_rfc3339().as_str())
+            Some(ts("2026-12-09T03:00:30Z").to_rfc3339().as_str())
         );
 
         // 60s selection is above every floor.

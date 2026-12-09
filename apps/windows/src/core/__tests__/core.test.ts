@@ -265,10 +265,15 @@ describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
   it("derives default KRW rate from shared/pricing.json and clamps polling floor (X2)", () => {
     expect(DEFAULT_USD_TO_KRW_RATE).toBe(pricingJson.currencyDefaults.usdToKrw);
     expect(DEFAULT_POLLING_INTERVAL_SECONDS).toBe(30);
-    expect(MIN_POLLING_INTERVAL_SECONDS).toBe(15);
+    expect(MIN_POLLING_INTERVAL_SECONDS).toBe(30);
 
     const normalized = normalizeSettings({ pollingIntervalSeconds: 5 });
     expect(normalized.pollingIntervalSeconds).toBe(MIN_POLLING_INTERVAL_SECONDS);
+    // A saved `15초` selection (option removed in T14.1) normalizes to 30s.
+    expect(
+      normalizeSettings({ pollingIntervalSeconds: 15, pollingIntervalCustomized: true })
+        .pollingIntervalSeconds,
+    ).toBe(30);
     expect(normalized.usdToKrwRate).toBe(pricingJson.currencyDefaults.usdToKrw);
   });
 

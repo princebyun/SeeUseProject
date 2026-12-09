@@ -377,7 +377,7 @@ mod tests {
                 .currency_defaults
                 .usd_to_krw
         );
-        custom_settings.polling_interval_seconds = 10; // below 15s floor
+        custom_settings.polling_interval_seconds = 15; // removed `15초` option, below the 30s floor
         let saved = store.update_settings(custom_settings).expect("settings");
         assert_eq!(saved.polling_interval_seconds, MIN_POLLING_INTERVAL_SECONDS);
 
@@ -546,5 +546,30 @@ mod tests {
             180
         );
         assert!(reloaded.get_state_snapshot().settings.polling_interval_customized);
+    }
+
+    #[test]
+    fn saved_15s_selection_loads_as_30s_after_option_removal() {
+        let dir = tempdir().expect("tempdir");
+        // settings.json saved by v0.2.3–v0.2.6 after the user picked the removed `15초` option.
+        let saved_15s = r#"{
+            "quotaDisplayMode": "used",
+            "compactResetMode": "datetime",
+            "pollingIntervalSeconds": 15,
+            "pollingIntervalCustomized": true,
+            "usdToKrwRate": 1420.0,
+            "widgetAlwaysOnTop": true,
+            "widgetExpanded": false,
+            "widgetOpacity": 0.92,
+            "widgetClickThrough": false,
+            "customModelPricing": {}
+        }"#;
+        fs::write(dir.path().join(SETTINGS_FILE), saved_15s).expect("write 15s settings");
+
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("load 15s settings");
+        let settings = store.get_state_snapshot().settings;
+        assert_eq!(settings.polling_interval_seconds, MIN_POLLING_INTERVAL_SECONDS);
+        assert_eq!(MIN_POLLING_INTERVAL_SECONDS, 30);
+        assert!(settings.polling_interval_customized);
     }
 }

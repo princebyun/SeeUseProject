@@ -387,7 +387,8 @@ pub struct AppSettings {
 }
 
 pub const DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 30;
-pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 15;
+/// Lowest selectable interval (T14.1 removed the `15초` option); saved lower values normalize up.
+pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 30;
 pub const MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS: u64 = 30;
 pub const LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 180;
 
@@ -467,9 +468,9 @@ pub struct AccountPollStatus {
     pub account_id: String,
     /// Interval chosen in the Dashboard `갱신` selector (`AppSettings.pollingIntervalSeconds`).
     pub configured_interval_seconds: u64,
-    /// Interval actually applied to this account after floors (15s local / 30s remote Claude).
+    /// Interval actually applied to this account after the global and per-source floors.
     pub effective_interval_seconds: u64,
-    /// `true` when a floor raised the configured interval (e.g. `15초` → Claude `30초`).
+    /// `true` when a per-source floor raised the configured interval.
     pub interval_floor_applied: bool,
     /// Last poll attempt this session (success or failure); `None` before the first poll.
     pub last_attempt_at: Option<String>,

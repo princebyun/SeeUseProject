@@ -361,13 +361,14 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     ) as HTMLSelectElement | null;
     expect(select).not.toBeNull();
     expect(select?.value).toBe("30");
+    // T14.1: the `15초` option is gone; 30s is the shortest selectable interval.
     expect(Array.from(select?.options ?? []).map((o) => o.textContent)).toEqual(
-      ["15초", "30초", "60초", "3분"],
+      ["30초", "60초", "3분"],
     );
 
-    changeSelect(select!, "15");
+    changeSelect(select!, "60");
     expect(updates).toEqual([
-      { pollingIntervalSeconds: 15, pollingIntervalCustomized: true },
+      { pollingIntervalSeconds: 60, pollingIntervalCustomized: true },
     ]);
 
     view.unmount();

@@ -239,7 +239,7 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
 
 | Event | Action | Next Poll Delay |
 | :--- | :--- | :--- |
-| `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | Windows: remote Claude endpoints `max(userIntervalSec, 30)`, local sources & token scan `max(userIntervalSec, 15)` (default `30s`, options `15s`/`30s`/`60s`/`180s`); Android: `max(userIntervalSec, 60)` (default `180s`) |
+| `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | Windows: every source & token scan `max(userIntervalSec, 30)` (default `30s`, options `30s`/`60s`/`180s`; `15s` removed in T14.1); Android: `max(userIntervalSec, 60)` (default `180s`) |
 | `429 Too Many Requests` (with `Retry-After`) | Keep last snapshot, set status `rate_limited`; **manual refresh also honors active `backoffUntil`** | `max(retryAfterSec, 60) + jitter(0..10s)` |
 | `429 Too Many Requests` (no header) or `5xx` | Increment `attempt`, keep last snapshot | `min(1800, 60 * 2^attempt) + jitter(0..15s)` |
 | `401` / `403` (Claude `web_session`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |

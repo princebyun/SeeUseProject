@@ -4,14 +4,14 @@ import pricingCatalog from "../../../../shared/pricing.json";
 export const MANUAL_REFRESH_COOLDOWN_SECONDS = 5;
 
 export const DEFAULT_POLLING_INTERVAL_SECONDS = 30;
-export const MIN_POLLING_INTERVAL_SECONDS = 15;
+/** Lowest selectable interval (T14.1 removed `15초`); saved lower values normalize up. */
+export const MIN_POLLING_INTERVAL_SECONDS = 30;
 export const MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS = 30;
 
 export const POLLING_INTERVAL_OPTIONS: ReadonlyArray<{
   seconds: number;
   label: string;
 }> = [
-  { seconds: 15, label: "15초" },
   { seconds: 30, label: "30초" },
   { seconds: 60, label: "60초" },
   { seconds: 180, label: "3분" },

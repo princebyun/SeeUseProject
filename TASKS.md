@@ -147,3 +147,9 @@ Legend:
 - [x] **T15.1**: Windows: `429` retry delay fixed at `max(Retry-After, 60s, source floor) + jitter(0..15s)` with no escalation (5xx/network keep `min(1800, 60·2^attempt)`), `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS` 300 → 60 (Rust & TS), update UI texts/tests, `shared/PROVIDER_SPECS.md` §1/§3, `AGENTS.md` §4, `shared/UI_DATA_SPEC.md` §7.2, `README.md`.
 - [x] **T15.2**: Android parity: `429` retry delay fixed at `max(Retry-After, 60s) + jitter` (errors keep exponential) + JUnit tests.
 - [x] **T15.3**: Release `v0.2.8` (Android `versionCode = 10`): bump versions, full verification, Release-only `releases/` packaging, delete `v0.2.7` files per Release Cleanup Rule, and report them.
+
+## Phase 16: Fixed Retry Interval for 5xx / Network Errors + v0.2.9
+> User request (2026-12-09): `5xx` (and the other backoff errors: network / parse) must also retry at a fixed interval instead of an escalating one, like `429` since Phase 15.
+- [x] **T16.1**: Windows: every backoff error retries after a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (single `compute_backoff_delay_seconds`), remove the escalating error backoff and the now-unused runtime `consecutive_failures` counter, update Rust tests, `shared/PROVIDER_SPECS.md` §3, `AGENTS.md` §4.
+- [ ] **T16.2**: Android parity: single fixed `computeBackoffSeconds(retryAfter)` for `429` and errors, remove `consecutiveFailures` escalation + JUnit tests.
+- [ ] **T16.3**: Release `v0.2.9` (Android `versionCode = 11`): bump versions, full verification, Release-only `releases/` packaging, delete `v0.2.8` files per Release Cleanup Rule, and report them.

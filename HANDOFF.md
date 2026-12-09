@@ -2,13 +2,14 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **IDLE (`v0.2.8` released — Phase 15 `T15.1`–`T15.3` complete)**
-- **Last Completed**: **T15.3** — Released `v0.2.8` (Android `versionCode = 10`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`; verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored, `pnpm tauri build --bundles nsis` (exe `ProductVersion 0.2.8`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 10` / `0.2.8`); packaged the 3 Release-only `v0.2.8` artifacts (SHA-256 verified) and deleted all 3 `v0.2.7` files (`UsagePulse_Android_Release_v0.2.7.apk`, `UsagePulse_Windows_Portable_v0.2.7.exe`, `UsagePulse_Windows_Setup_v0.2.7_x64.exe`).
+- **Current Task**: **T16.2 (READY)** — Android parity: single fixed `computeBackoffSeconds(retryAfter)` for `429` and errors (Phase 16, see `TASKS.md`)
+- **Last Completed**: **T16.1** — Windows: every backoff error (`429`, `5xx`, network, parse) now retries after a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` via the single `compute_backoff_delay_seconds(retry_after, base)` in `providers/mod.rs`; removed `compute_rate_limit_delay_seconds` / `compute_error_backoff_delay_seconds` / `MAX_BACKOFF_SECONDS` and the runtime `consecutive_failures` counter (`AccountRuntimePollState` keeps only `last_attempt_at` / `last_manual_at`); `account_after_failure` is now a free function in `scheduler.rs`; test `repeated_429_and_5xx_retry_at_a_fixed_interval`; `shared/PROVIDER_SPECS.md` §3 and `AGENTS.md` §4 updated. Verified `cargo test --offline` 60 passed / 2 ignored, `pnpm typecheck`, `pnpm test` 39/39.
+- **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed interval (no escalation), like `429` since Phase 15. `T16.1` Windows, `T16.2` Android parity, `T16.3` `v0.2.9` release (`versionCode = 11`).
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the `T15.3` commit & push.
+- **Working Tree State**: clean after the `T16.1` commit & push.
 - **Releases**: `releases/` holds the 3 `v0.2.8` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for the next user request.
+- **Next Command**: `Get-Content apps\android\app\src\main\java\com\usagepulse\android\data\QuotaRepository.kt` — then set `T16.2` to `[~]` and replace `computeRateLimitBackoffSeconds` / `computeErrorBackoffSeconds` with one fixed `computeBackoffSeconds(retryAfterSeconds)`.
 
 ## Phase 14 Work (2026-12-09, Claude Opus 5.5) — Polling Cleanup & Claude Code 429 Protection
 - **User request**: remove the `15초` option; `429` keeps recurring on the Claude Code connection.

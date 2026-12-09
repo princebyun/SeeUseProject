@@ -100,34 +100,21 @@ pub fn parse_retry_after_header(headers: &HeaderMap, now: DateTime<Utc>) -> Opti
     None
 }
 
-/// Shortest error backoff in seconds.
+/// Shortest retry delay after a failed remote poll, in seconds.
 pub const MIN_BACKOFF_SECONDS: u64 = 60;
-/// Longest escalated error backoff in seconds (a longer server `Retry-After` is still honored).
-pub const MAX_BACKOFF_SECONDS: u64 = 1800;
 
-fn backoff_jitter_seconds() -> u64 {
-    rand::thread_rng().gen_range(0..=15)
-}
-
-/// `429` retry delay in seconds (AGENTS.md §4, PROVIDER_SPECS.md §3, T15.1):
-/// `max(retryAfter ?? 0, max(60, base_seconds)) + jitter(0..=15)`, fixed — it does **not** grow
-/// with consecutive `429`s (user decision). `retry-after: 0` (Anthropic `/api/oauth/usage`) falls
-/// back to the floor; a longer `Retry-After` is honored as-is.
-pub fn compute_rate_limit_delay_seconds(retry_after_seconds: Option<u64>, base_seconds: u64) -> u64 {
+/// Retry delay after a `429` / `5xx` / network / parse error (AGENTS.md §4, PROVIDER_SPECS.md §3):
+/// `max(retryAfter ?? 0, max(60, base_seconds)) + jitter(0..=15)`. Fixed by user decision — it
+/// does **not** grow with consecutive failures (T15.1 for `429`, T16.1 for the other errors).
+/// `retry-after: 0` (Anthropic `/api/oauth/usage`) falls back to the floor; a longer `Retry-After`
+/// is honored as-is.
+pub fn compute_backoff_delay_seconds(retry_after_seconds: Option<u64>, base_seconds: u64) -> u64 {
     let floor = base_seconds.max(MIN_BACKOFF_SECONDS);
+    let jitter: u64 = rand::thread_rng().gen_range(0..=15);
     retry_after_seconds
         .unwrap_or(0)
         .max(floor)
-        .saturating_add(backoff_jitter_seconds())
-}
-
-/// Backoff for `5xx` / network / parse errors: `min(1800, max(60, base) · 2^attempt) + jitter(0..=15)`.
-pub fn compute_error_backoff_delay_seconds(attempt: u32, base_seconds: u64) -> u64 {
-    base_seconds
-        .max(MIN_BACKOFF_SECONDS)
-        .saturating_mul(1u64 << attempt.min(5))
-        .min(MAX_BACKOFF_SECONDS)
-        .saturating_add(backoff_jitter_seconds())
+        .saturating_add(jitter)
 }
 
 pub fn clamp_pct(val: f64) -> f64 {
@@ -257,15 +244,12 @@ mod tests {
         let parsed = parse_retry_after_header(&headers, Utc::now());
         assert_eq!(parsed, Some(120));
 
-        let d0 = compute_rate_limit_delay_seconds(Some(120), MIN_BACKOFF_SECONDS);
+        let d0 = compute_backoff_delay_seconds(Some(120), MIN_BACKOFF_SECONDS);
         assert!((120..=135).contains(&d0));
-
-        let d_cap = compute_error_backoff_delay_seconds(9, MIN_BACKOFF_SECONDS);
-        assert!((1800..=1815).contains(&d_cap));
     }
 
     #[test]
-    fn rate_limit_delay_is_fixed_while_error_backoff_escalates() {
+    fn backoff_delay_is_fixed_at_the_floor_unless_retry_after_is_longer() {
         let mut headers = HeaderMap::new();
         headers.insert(RETRY_AFTER, HeaderValue::from_static("0"));
         assert_eq!(parse_retry_after_header(&headers, Utc::now()), Some(0));
@@ -273,19 +257,13 @@ mod tests {
         // `delay` within `lo..=lo + 15s jitter`.
         let within = |delay: u64, lo: u64| (lo..=lo + 15).contains(&delay);
 
-        // `429`: fixed at the floor; `retry-after: 0`, a short value or none fall back to 60s.
-        assert!(within(compute_rate_limit_delay_seconds(Some(0), 60), 60));
-        assert!(within(compute_rate_limit_delay_seconds(Some(5), 60), 60));
-        assert!(within(compute_rate_limit_delay_seconds(None, 60), 60));
-        assert!(within(compute_rate_limit_delay_seconds(None, 5), 60));
-        assert!(within(compute_rate_limit_delay_seconds(Some(0), 180), 180));
+        // `retry-after: 0`, a short value or none (5xx / network) fall back to the 60s floor.
+        assert!(within(compute_backoff_delay_seconds(Some(0), 60), 60));
+        assert!(within(compute_backoff_delay_seconds(Some(5), 60), 60));
+        assert!(within(compute_backoff_delay_seconds(None, 60), 60));
+        assert!(within(compute_backoff_delay_seconds(None, 5), 60));
+        assert!(within(compute_backoff_delay_seconds(None, 180), 180));
         // A longer server `Retry-After` is honored as-is.
-        assert!(within(compute_rate_limit_delay_seconds(Some(3600), 60), 3600));
-
-        // `5xx` / network errors keep escalating: 60 → 120 → 240 … → 1800 cap.
-        assert!(within(compute_error_backoff_delay_seconds(0, 60), 60));
-        assert!(within(compute_error_backoff_delay_seconds(1, 60), 120));
-        assert!(within(compute_error_backoff_delay_seconds(2, 60), 240));
-        assert!(within(compute_error_backoff_delay_seconds(40, 60), 1800));
+        assert!(within(compute_backoff_delay_seconds(Some(3600), 60), 3600));
     }
 }

@@ -243,7 +243,7 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
 | :--- | :--- | :--- |
 | `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | Windows: Claude Code (`cli_oauth`, `/api/oauth/usage`) `max(userIntervalSec, 60)`; every other source & token scan `max(userIntervalSec, 30)` (default `30s`, options `30s`/`60s`/`180s`; `15s` removed in T14.1); Android: `max(userIntervalSec, 60)` (default `180s`) |
 | `429 Too Many Requests` (with or without `Retry-After`) | Keep last snapshot, set status `rate_limited`; **manual refresh also honors active `backoffUntil`** | Fixed `max(retryAfterSec ?? 0, 60) + jitter(0..15s)` — no growth on consecutive `429`s (T15.1). A short or zero `Retry-After` falls back to `60s`; a longer one is honored as-is |
-| `5xx` / network / parse error (remote sources) | Increment `attempt`, keep last snapshot, set status `error` | Escalating `min(1800, 60 * 2^attempt) + jitter(0..15s)` |
+| `5xx` / network / parse error (remote sources) | Keep last snapshot, set status `error` | Fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)`; does **not** grow with consecutive failures (user decision, T16.1) |
 | Manual refresh (`refresh_account_quota` / `refresh_all_quotas`) | Per-account cooldown | Windows `5s`, Claude Code (`cli_oauth`) `60s`; Android `15s` |
 | `401` / `403` (Claude `web_session`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
 | Claude CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Claude Code를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |

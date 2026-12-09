@@ -9,8 +9,7 @@ use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::{fetch_claude_cli_quota_from_home, fetch_claude_quota};
 use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
 use crate::providers::{
-    compute_error_backoff_delay_seconds, compute_rate_limit_delay_seconds, ErrorDisposition,
-    ProviderFetchError, MIN_BACKOFF_SECONDS,
+    compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MIN_BACKOFF_SECONDS,
 };
 use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
@@ -171,9 +170,42 @@ pub fn compute_poll_status(
     }
 }
 
+/// Applies a failed poll to `account` (status + `backoffUntil`). Every backoff error (`429`,
+/// `5xx`, network, parse) waits a fixed `max(Retry-After, 60s, source floor)` that does not grow
+/// with consecutive failures (T15.1 / T16.1, user decision).
+fn account_after_failure(
+    account: &ProviderAccount,
+    err: &ProviderFetchError,
+    now: DateTime<Utc>,
+) -> (ProviderAccount, String) {
+    let mut updated = account.clone();
+    let (disposition, error_message) = err.disposition();
+    match disposition {
+        ErrorDisposition::Backoff {
+            status,
+            retry_after_seconds,
+        } => {
+            let delay =
+                compute_backoff_delay_seconds(retry_after_seconds, backoff_base_seconds(account));
+            let until = now + ChronoDuration::seconds(delay as i64);
+            updated.auth_status = status;
+            updated.backoff_until = Some(until.to_rfc3339());
+        }
+        ErrorDisposition::AuthExpired => {
+            updated.auth_status = AuthStatus::AuthExpired;
+            updated.backoff_until = None;
+        }
+        ErrorDisposition::LocalSourceHint => {
+            // Local/CLI source unavailable or rotated: stay Active, keep normal poll interval.
+            updated.auth_status = AuthStatus::Active;
+            updated.backoff_until = None;
+        }
+    }
+    (updated, error_message)
+}
+
 #[derive(Debug, Default, Clone)]
 struct AccountRuntimePollState {
-    consecutive_failures: u32,
     last_attempt_at: Option<DateTime<Utc>>,
     last_manual_at: Option<DateTime<Utc>>,
 }
@@ -217,13 +249,6 @@ impl QuotaScheduler {
                 )
             })
             .collect()
-    }
-
-    fn reset_failure_counter(&self, account_id: &str) {
-        let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
-        if let Some(entry) = guard.get_mut(account_id) {
-            entry.consecutive_failures = 0;
-        }
     }
 
     pub async fn poll_account(
@@ -359,7 +384,6 @@ impl QuotaScheduler {
 
         match fetch_result {
             Ok(outcome) => {
-                self.reset_failure_counter(&account.account_id);
                 let mut updated = account.clone();
                 updated.auth_status = AuthStatus::Active;
                 updated.backoff_until = None;
@@ -375,61 +399,13 @@ impl QuotaScheduler {
                 PollOutcome::Fetched(outcome.snapshot)
             }
             Err(err) => {
-                let (updated, error_message) =
-                    self.account_after_failure(&account, &err, Utc::now());
+                let (updated, error_message) = account_after_failure(&account, &err, Utc::now());
                 let _ = storage.upsert_account(updated);
                 PollOutcome::Fetched(self.mark_stale_snapshot(storage, &account, error_message))
             }
         }
     }
 
-    /// Applies a failed poll to `account` (status + `backoffUntil`) and advances its consecutive
-    /// failure counter. `429` waits a fixed `max(Retry-After, floor)` (T15.1); `5xx` / network
-    /// errors escalate with the counter.
-    fn account_after_failure(
-        &self,
-        account: &ProviderAccount,
-        err: &ProviderFetchError,
-        now: DateTime<Utc>,
-    ) -> (ProviderAccount, String) {
-        let attempt = {
-            let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
-            let entry = guard.entry(account.account_id.clone()).or_default();
-            let cur = entry.consecutive_failures;
-            entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
-            cur
-        };
-
-        let mut updated = account.clone();
-        let (disposition, error_message) = err.disposition();
-        match disposition {
-            ErrorDisposition::Backoff {
-                status,
-                retry_after_seconds,
-            } => {
-                let base = backoff_base_seconds(account);
-                let delay = if status == AuthStatus::RateLimited {
-                    compute_rate_limit_delay_seconds(retry_after_seconds, base)
-                } else {
-                    compute_error_backoff_delay_seconds(attempt, base)
-                };
-                let until = now + ChronoDuration::seconds(delay as i64);
-                updated.auth_status = status;
-                updated.backoff_until = Some(until.to_rfc3339());
-            }
-            ErrorDisposition::AuthExpired => {
-                updated.auth_status = AuthStatus::AuthExpired;
-                updated.backoff_until = None;
-            }
-            ErrorDisposition::LocalSourceHint => {
-                // Local/CLI source unavailable or rotated: stay Active, keep normal poll interval.
-                self.reset_failure_counter(&account.account_id);
-                updated.auth_status = AuthStatus::Active;
-                updated.backoff_until = None;
-            }
-        }
-        (updated, error_message)
-    }
 
     pub async fn poll_all_due(
         &self,
@@ -782,8 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_429_retries_at_a_fixed_interval_while_server_errors_escalate() {
-        let scheduler = QuotaScheduler::new();
+    fn repeated_429_and_5xx_retry_at_a_fixed_interval() {
         let now = ts("2026-12-09T03:00:00Z");
         // Anthropic `/api/oauth/usage` answers `429` with `retry-after: 0`.
         let rate_limited = ProviderFetchError::RateLimited {
@@ -797,7 +772,7 @@ mod tests {
         let mut cli =
             sample_account("claude-cli-429", ProviderType::Claude, "C", AuthMethod::CliOauth);
         for _ in 0..6 {
-            let (next, message) = scheduler.account_after_failure(&cli, &rate_limited, now);
+            let (next, message) = account_after_failure(&cli, &rate_limited, now);
             assert_eq!(next.auth_status, AuthStatus::RateLimited);
             assert_eq!(message, "rate limited (HTTP 429)");
             assert!((60..=75).contains(&backoff_secs(&next)));
@@ -808,19 +783,25 @@ mod tests {
         let long_retry = ProviderFetchError::RateLimited {
             retry_after_seconds: Some(600),
         };
-        let (waited, _) = scheduler.account_after_failure(&cli, &long_retry, now);
+        let (waited, _) = account_after_failure(&cli, &long_retry, now);
         assert!((600..=615).contains(&backoff_secs(&waited)));
 
-        // `5xx` keeps the escalating backoff: 60 → 120 → 240s.
-        let web = sample_account("claude-web-5xx", ProviderType::Claude, "W", AuthMethod::WebSession);
+        // `5xx` and network errors also wait the same fixed 60s (+ jitter) every time (T16.1).
+        let mut web =
+            sample_account("claude-web-5xx", ProviderType::Claude, "W", AuthMethod::WebSession);
         let server_error = ProviderFetchError::ServerError(503);
-        let (first, _) = scheduler.account_after_failure(&web, &server_error, now);
-        assert_eq!(first.auth_status, AuthStatus::Error);
-        assert!((60..=75).contains(&backoff_secs(&first)));
-        let (second, _) = scheduler.account_after_failure(&first, &server_error, now);
-        assert!((120..=135).contains(&backoff_secs(&second)));
-        let (third, _) = scheduler.account_after_failure(&second, &server_error, now);
-        assert!((240..=255).contains(&backoff_secs(&third)));
+        for _ in 0..6 {
+            let (next, _) = account_after_failure(&web, &server_error, now);
+            assert_eq!(next.auth_status, AuthStatus::Error);
+            assert!((60..=75).contains(&backoff_secs(&next)));
+            web = next;
+        }
+        let network = ProviderFetchError::Network("connection reset".to_string());
+        for _ in 0..3 {
+            let (next, _) = account_after_failure(&web, &network, now);
+            assert!((60..=75).contains(&backoff_secs(&next)));
+            web = next;
+        }
     }
 
     #[tokio::test]

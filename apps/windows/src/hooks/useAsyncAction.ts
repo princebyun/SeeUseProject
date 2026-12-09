@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { toErrorMessage } from "../core/errors";
 
 export interface ActionStatus {
   tone: "success" | "error";
@@ -18,8 +19,7 @@ export function useAsyncAction() {
         setStatus({ tone: "success", text: successText });
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setStatus({ tone: "error", text: message || "알 수 없는 오류" });
+      setStatus({ tone: "error", text: toErrorMessage(err) });
     } finally {
       setBusy(false);
     }

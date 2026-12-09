@@ -10,10 +10,10 @@ import {
 import { useEffect } from "react";
 import {
   DEFAULT_WIDGET_OPACITY,
+  formatKoreanMonthOnly,
   formatKrw,
-  formatResetCompact,
+  formatRoi,
   formatShortLocalTime,
-  formatStalePastResetLabel,
   formatTokenCount,
   formatUsd,
   isResetPast,
@@ -25,8 +25,7 @@ import {
   WIDGET_RESIZE_GUARD_MIN_WIDTH,
   type StaleContext,
 } from "../core";
-import type { AccountQuotaSnapshot, ProviderAccount } from "../types/models";
-import type { useUsagePulseState } from "../hooks/useUsagePulseState";
+import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import {
   openDashboardWindow,
   saveWidgetSize,
@@ -35,7 +34,12 @@ import {
   startWidgetResizeDragging,
   type WidgetResizeDirection,
 } from "../services/tauriBridge";
+import type { AccountQuotaSnapshot, ProviderAccount } from "../types/models";
 import { QuotaBarWithPace } from "./QuotaBarWithPace";
+import { ResetTimeDisplay } from "./ResetTimeDisplay";
+import { IconButton } from "./ui/IconButton";
+import { NoticeBanner, type NoticeTone } from "./ui/NoticeBanner";
+import { isDeprecatedAuth, ProviderDot } from "./ui/ProviderMeta";
 
 const RESIZE_HANDLES: ReadonlyArray<{
   dir: WidgetResizeDirection;
@@ -51,17 +55,15 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { dir: "SouthEast", className: "bottom-0 right-0 h-3 w-3 cursor-nwse-resize" },
 ];
 
-type PulseState = ReturnType<typeof useUsagePulseState>;
-
 interface FloatingWidgetViewProps {
-  pulse: PulseState;
+  pulse: UsagePulseState;
 }
 
 interface WidgetStaleInfo {
   badgeText: string;
   bannerText: string;
   badgeClass: string;
-  bannerClass: string;
+  bannerTone: NoticeTone;
   staleContext: StaleContext;
 }
 
@@ -93,21 +95,20 @@ function buildWidgetStaleInfo(
       badgeText: "429",
       bannerText: `429 요청 제한 · ${parts.join(" · ")}`,
       badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-      bannerClass: "border-amber-500/30 bg-amber-500/10 text-amber-200",
+      bannerTone: "amber",
       staleContext,
     };
   }
 
   if (acct.authStatus === "auth_expired") {
-    const msg =
-      acct.authMethod === "oauth_pkce"
-        ? "지원 종료 · 계정 삭제 필요"
-        : "인증 만료 · 다시 로그인 필요";
+    const msg = isDeprecatedAuth(acct.authMethod)
+      ? "지원 종료 · 계정 삭제 필요"
+      : "인증 만료 · 다시 로그인 필요";
     return {
       badgeText: "만료",
       bannerText: lastSuccess ? `${msg} · 마지막 ${lastSuccess}` : msg,
       badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-      bannerClass: "border-rose-500/30 bg-rose-500/10 text-rose-200",
+      bannerTone: "rose",
       staleContext,
     };
   }
@@ -121,7 +122,7 @@ function buildWidgetStaleInfo(
       badgeText: "오류",
       bannerText: `조회 오류 · ${parts.join(" · ")}`,
       badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-      bannerClass: "border-rose-500/30 bg-rose-500/10 text-rose-200",
+      bannerTone: "rose",
       staleContext,
     };
   }
@@ -131,7 +132,7 @@ function buildWidgetStaleInfo(
     badgeText: "지연",
     bannerText: lastSuccess ? `${baseMsg} · 마지막 ${lastSuccess}` : baseMsg,
     badgeClass: "border-sky-500/40 bg-sky-500/15 text-sky-300",
-    bannerClass: "border-sky-500/25 bg-sky-500/10 text-sky-200",
+    bannerTone: "sky",
     staleContext,
   };
 }
@@ -146,6 +147,8 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     nowMs,
     applySettingsFromBackend,
     updateSettings,
+    toggleCompactResetMode,
+    toggleQuotaDisplayMode,
     triggerRefreshAll,
   } = pulse;
 
@@ -160,13 +163,9 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   // Widget always displays the current calendar month's token cost & ROI (never switched by Dashboard).
   const currentMonthSummary = tokenAnalytics?.currentMonth;
   const currentMonthRoi = tokenAnalytics?.currentMonthRoiMultiplier ?? null;
-  const currentMonthLabel = (() => {
-    const key = tokenAnalytics?.currentMonthKey;
-    if (!key) return "당월";
-    const parts = key.split("-");
-    const m = Number(parts[1]);
-    return Number.isFinite(m) ? `${m}월` : "당월";
-  })();
+  const currentMonthLabel = formatKoreanMonthOnly(
+    tokenAnalytics?.currentMonthKey,
+  );
 
   useEffect(() => {
     if (isLocked) return;
@@ -198,22 +197,13 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   }, [isLocked, applySettingsFromBackend]);
 
   const handleToggleExpand = async () => {
-    const next = !expanded;
-    const saved = await setWidgetExpanded(next);
+    const saved = await setWidgetExpanded(!expanded);
     applySettingsFromBackend(saved);
   };
 
   const handleToggleClickThrough = async () => {
-    const next = !isLocked;
-    const saved = await setWidgetClickThrough(next);
+    const saved = await setWidgetClickThrough(!isLocked);
     applySettingsFromBackend(saved);
-  };
-
-  const handleToggleCompactReset = () => {
-    void updateSettings({
-      compactResetMode:
-        settings.compactResetMode === "datetime" ? "countdown" : "datetime",
-    });
   };
 
   return (
@@ -266,40 +256,37 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
               </span>
             </span>
 
-            <button
-              type="button"
+            <IconButton
+              size="sm"
               onClick={() => void handleToggleClickThrough()}
               title="위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               {isLocked ? (
                 <Lock className="h-3.5 w-3.5 text-amber-400" />
               ) : (
                 <Unlock className="h-3.5 w-3.5" />
               )}
-            </button>
+            </IconButton>
 
-            <button
-              type="button"
+            <IconButton
+              size="sm"
               onClick={() => void openDashboardWindow()}
               title="전체 대시보드 열기"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-            </button>
+            </IconButton>
 
-            <button
-              type="button"
+            <IconButton
+              size="sm"
               onClick={() => void handleToggleExpand()}
               title={expanded ? "컴팩트 바로 접기" : "상세 카드로 펼치기"}
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               {expanded ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
                 <ChevronDown className="h-3.5 w-3.5" />
               )}
-            </button>
+            </IconButton>
           </div>
         </div>
 
@@ -344,13 +331,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                     title={staleInfo?.bannerText}
                     className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] shrink-0"
                   >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        acct.provider === "claude"
-                          ? "bg-orange-400"
-                          : "bg-sky-400"
-                      }`}
-                    />
+                    <ProviderDot provider={acct.provider} size="sm" />
                     <span className="max-w-[68px] truncate font-medium text-slate-200">
                       {acct.alias}
                     </span>
@@ -380,30 +361,15 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                             · {win7d.shortLabel} {p2.formattedPercent}
                           </span>
                         )}
-                        {win5hStalePast && staleInfo ? (
-                          <span
-                            title={formatStalePastResetLabel(
-                              staleInfo.staleContext,
-                              nowMs,
-                            )}
-                            className="rounded px-1 text-[10px] text-amber-300/90"
-                          >
-                            리셋 지남
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={handleToggleCompactReset}
-                            className="rounded px-1 text-[10px] tabular-nums text-slate-400 hover:bg-slate-800 hover:text-white"
-                          >
-                            {formatResetCompact(
-                              win5h.resetsAt,
-                              win5h.windowKind,
-                              settings.compactResetMode,
-                              nowMs,
-                            )}
-                          </button>
-                        )}
+                        <ResetTimeDisplay
+                          resetsAt={win5h.resetsAt}
+                          windowKind={win5h.windowKind}
+                          nowMs={nowMs}
+                          variant="inline"
+                          compactMode={settings.compactResetMode}
+                          onToggleCompactMode={toggleCompactResetMode}
+                          staleContext={staleInfo?.staleContext}
+                        />
                       </>
                     ) : (
                       <span className="text-slate-500">--%</span>
@@ -427,13 +393,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                   >
                     <div className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-1.5">
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            acct.provider === "claude"
-                              ? "bg-orange-400"
-                              : "bg-sky-400"
-                          }`}
-                        />
+                        <ProviderDot provider={acct.provider} />
                         <span className="font-semibold text-white">
                           {acct.alias}
                         </span>
@@ -444,12 +404,13 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                     </div>
 
                     {staleInfo && (
-                      <div
-                        data-testid={`widget-stale-banner-${acct.accountId}`}
-                        className={`rounded-md border px-2 py-1 text-[10px] ${staleInfo.bannerClass}`}
+                      <NoticeBanner
+                        tone={staleInfo.bannerTone}
+                        size="sm"
+                        testId={`widget-stale-banner-${acct.accountId}`}
                       >
                         {staleInfo.bannerText}
-                      </div>
+                      </NoticeBanner>
                     )}
 
                     {snap?.windows.slice(0, 3).map((win) => (
@@ -460,7 +421,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                         nowMs={nowMs}
                         compact
                         compactResetMode={settings.compactResetMode}
-                        onToggleCompactResetMode={handleToggleCompactReset}
+                        onToggleCompactResetMode={toggleCompactResetMode}
                         showPaceMarker={settings.showPaceMarker}
                         staleContext={staleInfo?.staleContext}
                       />
@@ -482,7 +443,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                 </span>
                 {currentMonthRoi != null && (
                   <span className="font-semibold text-emerald-400">
-                    ROI {currentMonthRoi.toFixed(2)}x
+                    ROI {formatRoi(currentMonthRoi)}
                   </span>
                 )}
               </div>
@@ -510,14 +471,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    void updateSettings({
-                      quotaDisplayMode:
-                        settings.quotaDisplayMode === "used"
-                          ? "remaining"
-                          : "used",
-                    })
-                  }
+                  onClick={toggleQuotaDisplayMode}
                   className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
                 >
                   {settings.quotaDisplayMode === "used" ? "사용%" : "남은%"}

@@ -1,6 +1,7 @@
 import {
   calculatePace,
   isResetPast,
+  PACE_VERDICT_STYLES,
   resolveDisplayPercentage,
   type StaleContext,
 } from "../core";
@@ -68,13 +69,7 @@ export function QuotaBarWithPace({
           </span>
           {!compact && showPace && (
             <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                pace.verdict === "over_pace"
-                  ? "bg-amber-500/15 text-amber-300"
-                  : pace.verdict === "under_pace"
-                    ? "bg-emerald-500/15 text-emerald-300"
-                    : "bg-slate-800 text-slate-400"
-              }`}
+              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${PACE_VERDICT_STYLES[pace.verdict].badgeClass}`}
             >
               {pace.verdictLabelKo}
             </span>
@@ -139,11 +134,7 @@ export function QuotaBarWithPace({
             data-testid={`pace-marker-${window.windowId}`}
             title={`주기 경과율 ${Math.round(pace.elapsedPercent)}% (${pace.verdictLabelKo})`}
             style={{ left: `${pace.markerPositionPercent}%` }}
-            className={`pointer-events-none absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded-full shadow ${
-              pace.verdict === "over_pace"
-                ? "bg-amber-300 ring-1 ring-amber-950"
-                : "bg-white/90 ring-1 ring-slate-950"
-            }`}
+            className={`pointer-events-none absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded-full shadow ${PACE_VERDICT_STYLES[pace.verdict].tickClass}`}
           />
         )}
       </div>

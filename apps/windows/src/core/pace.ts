@@ -14,6 +14,33 @@ export interface PaceInfo {
   verdictLabelKo: string;
 }
 
+export const HIDDEN_PACE: PaceInfo = Object.freeze({
+  showPaceMarker: false,
+  elapsedPercent: 0,
+  markerPositionPercent: 0,
+  paceDelta: 0,
+  verdict: "on_pace",
+  verdictLabelKo: "적정 속도",
+});
+
+export const PACE_VERDICT_STYLES: Record<
+  PaceVerdict,
+  { badgeClass: string; tickClass: string }
+> = {
+  over_pace: {
+    badgeClass: "bg-amber-500/15 text-amber-300",
+    tickClass: "bg-amber-300 ring-1 ring-amber-950",
+  },
+  under_pace: {
+    badgeClass: "bg-emerald-500/15 text-emerald-300",
+    tickClass: "bg-white/90 ring-1 ring-slate-950",
+  },
+  on_pace: {
+    badgeClass: "bg-slate-800 text-slate-400",
+    tickClass: "bg-white/90 ring-1 ring-slate-950",
+  },
+};
+
 export function getDefaultCycleSeconds(
   windowKind: QuotaWindow["windowKind"],
 ): number | null {
@@ -48,26 +75,12 @@ export function calculatePace(
     window.windowKind === "monthly_extra" ||
     window.windowKind === "unknown"
   ) {
-    return {
-      showPaceMarker: false,
-      elapsedPercent: 0,
-      markerPositionPercent: 0,
-      paceDelta: 0,
-      verdict: "on_pace",
-      verdictLabelKo: "적정 속도",
-    };
+    return HIDDEN_PACE;
   }
 
   const resetMs = Date.parse(window.resetsAt);
   if (Number.isNaN(resetMs)) {
-    return {
-      showPaceMarker: false,
-      elapsedPercent: 0,
-      markerPositionPercent: 0,
-      paceDelta: 0,
-      verdict: "on_pace",
-      verdictLabelKo: "적정 속도",
-    };
+    return HIDDEN_PACE;
   }
 
   const cycleSec =
@@ -75,27 +88,13 @@ export function calculatePace(
       ? window.cycleDurationSeconds
       : getDefaultCycleSeconds(window.windowKind);
   if (cycleSec == null || cycleSec <= 0) {
-    return {
-      showPaceMarker: false,
-      elapsedPercent: 0,
-      markerPositionPercent: 0,
-      paceDelta: 0,
-      verdict: "on_pace",
-      verdictLabelKo: "적정 속도",
-    };
+    return HIDDEN_PACE;
   }
   const cycleMs = cycleSec * 1000;
   const rawRemainingMs = resetMs - nowEpochMs;
 
   if (rawRemainingMs <= 0 && window.usedPercent <= 0) {
-    return {
-      showPaceMarker: false,
-      elapsedPercent: 0,
-      markerPositionPercent: 0,
-      paceDelta: 0,
-      verdict: "on_pace",
-      verdictLabelKo: "적정 속도",
-    };
+    return HIDDEN_PACE;
   }
 
   const remainingMs = Math.min(cycleMs, Math.max(0, rawRemainingMs));

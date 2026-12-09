@@ -132,6 +132,14 @@ export function formatCountdown(diffMs: number): CountdownStrings {
   return { compact: base, withSuffix: `${base} 후` };
 }
 
+function toEpochMs(input: Date | number | string): number {
+  return typeof input === "number"
+    ? input
+    : typeof input === "string"
+      ? Date.parse(input)
+      : input.getTime();
+}
+
 function isShortTermWindow(windowKind: WindowKind): boolean {
   return (
     windowKind === "rolling_5h" ||
@@ -156,12 +164,7 @@ export function formatResetFull(
   const resetMs = Date.parse(resetIso);
   if (Number.isNaN(resetMs)) return "리셋 시각 미정";
 
-  const nowMs =
-    typeof nowInput === "number"
-      ? nowInput
-      : typeof nowInput === "string"
-        ? Date.parse(nowInput)
-        : nowInput.getTime();
+  const nowMs = toEpochMs(nowInput);
 
   const nowParts = extractZonedParts(nowMs, timeZone);
   const resetParts = extractZonedParts(resetMs, timeZone);
@@ -203,12 +206,7 @@ export function formatResetCompact(
   const resetMs = Date.parse(resetIso);
   if (Number.isNaN(resetMs)) return "-";
 
-  const nowMs =
-    typeof nowInput === "number"
-      ? nowInput
-      : typeof nowInput === "string"
-        ? Date.parse(nowInput)
-        : nowInput.getTime();
+  const nowMs = toEpochMs(nowInput);
 
   if (mode === "countdown") {
     return formatCountdown(resetMs - nowMs).compact;
@@ -238,14 +236,6 @@ export interface StaleContext {
   provider: ProviderType;
   backoffUntil?: string | null;
   errorMessage?: string | null;
-}
-
-function toEpochMs(input: Date | number | string): number {
-  return typeof input === "number"
-    ? input
-    : typeof input === "string"
-      ? Date.parse(input)
-      : input.getTime();
 }
 
 /**

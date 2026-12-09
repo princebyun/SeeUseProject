@@ -11,6 +11,24 @@ import {
   DEFAULT_WIDGET_WIDTH,
   MIN_POLLING_INTERVAL_SECONDS,
 } from "../core/settingsLimits";
+import type {
+  AccountQuotaSnapshot,
+  AddClaudeSessionInput,
+  AntigravityDetection,
+  AppSettings,
+  CompactResetMode,
+  DetectedCliCredentials,
+  LocalTokenAnalytics,
+  PeriodCostSummary,
+  PersistedState,
+  PricingCatalog,
+  ProviderAccount,
+  QuotaDisplayMode,
+  TauriCommandMap,
+  TauriEventName,
+  TokenBucket,
+  UpdateAccountMetadataInput,
+} from "../types/models";
 
 export type WidgetResizeDirection =
   | "East"
@@ -21,22 +39,6 @@ export type WidgetResizeDirection =
   | "SouthEast"
   | "SouthWest"
   | "West";
-import type {
-  AccountQuotaSnapshot,
-  AddClaudeSessionInput,
-  AntigravityDetection,
-  AppSettings,
-  CompactResetMode,
-  DetectedCliCredentials,
-  LocalTokenAnalytics,
-  PersistedState,
-  PricingCatalog,
-  ProviderAccount,
-  QuotaDisplayMode,
-  TauriCommandMap,
-  TauriEventName,
-  UpdateAccountMetadataInput,
-} from "../types/models";
 
 export type PersistedStatePayload = PersistedState;
 export type PricingCatalogPayload = PricingCatalog;
@@ -59,6 +61,19 @@ function invokeTyped<K extends keyof TauriCommandMap>(
         command,
         args[0] as Record<string, unknown>,
       );
+}
+
+function invokeOr<K extends keyof TauriCommandMap>(
+  command: K,
+  fallback: () => TauriCommandMap[K]["result"],
+  ...args: TauriCommandMap[K]["args"] extends undefined
+    ? []
+    : [TauriCommandMap[K]["args"]]
+): Promise<TauriCommandMap[K]["result"]> {
+  if (!isTauriRuntime()) {
+    return Promise.resolve(fallback());
+  }
+  return invokeTyped(command, ...args);
 }
 
 export function isTauriRuntime(): boolean {
@@ -85,6 +100,40 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showPaceMarker: true,
   customModelPricing: {},
 };
+
+export const EMPTY_PERSISTED_STATE: PersistedStatePayload = {
+  accounts: [],
+  snapshots: {},
+  settings: DEFAULT_SETTINGS,
+};
+
+export const EMPTY_DETECTED_CLI: DetectedCliCredentials = {
+  claudeCliFound: false,
+  geminiCliFound: false,
+};
+
+export const EMPTY_ANTIGRAVITY_DETECTION: AntigravityDetection = {
+  installed: false,
+  running: false,
+  lsVersion: null,
+};
+
+export const EMPTY_TOKEN_BUCKET: TokenBucket = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheWriteTokens: 0,
+  cacheReadTokens: 0,
+  thinkingTokens: 0,
+  totalTokens: 0,
+};
+
+export function emptyPeriod(): PeriodCostSummary {
+  return {
+    tokens: { ...EMPTY_TOKEN_BUCKET },
+    costUsd: 0,
+    costKrw: 0,
+  };
+}
 
 /**
  * Fills keys missing from settings saved by older versions (e.g. v0.2.0 has no
@@ -124,54 +173,10 @@ const EMPTY_TOKEN_ANALYTICS: LocalTokenAnalytics = {
   currentMonthKey: nowMonthKey,
   selectedMonthKey: nowMonthKey,
   availableMonths: [nowMonthKey],
-  today: {
-    tokens: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheWriteTokens: 0,
-      cacheReadTokens: 0,
-      thinkingTokens: 0,
-      totalTokens: 0,
-    },
-    costUsd: 0,
-    costKrw: 0,
-  },
-  week7d: {
-    tokens: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheWriteTokens: 0,
-      cacheReadTokens: 0,
-      thinkingTokens: 0,
-      totalTokens: 0,
-    },
-    costUsd: 0,
-    costKrw: 0,
-  },
-  month30d: {
-    tokens: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheWriteTokens: 0,
-      cacheReadTokens: 0,
-      thinkingTokens: 0,
-      totalTokens: 0,
-    },
-    costUsd: 0,
-    costKrw: 0,
-  },
-  currentMonth: {
-    tokens: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheWriteTokens: 0,
-      cacheReadTokens: 0,
-      thinkingTokens: 0,
-      totalTokens: 0,
-    },
-    costUsd: 0,
-    costKrw: 0,
-  },
+  today: emptyPeriod(),
+  week7d: emptyPeriod(),
+  month30d: emptyPeriod(),
+  currentMonth: emptyPeriod(),
   dailyBars7d: [],
   byModel30d: [],
   monthlySubscriptionTotalUsd: 0,
@@ -179,56 +184,40 @@ const EMPTY_TOKEN_ANALYTICS: LocalTokenAnalytics = {
   currentMonthRoiMultiplier: null,
 };
 
-export async function fetchPersistedState(): Promise<PersistedStatePayload> {
-  if (!isTauriRuntime()) {
-    return { accounts: [], snapshots: {}, settings: DEFAULT_SETTINGS };
-  }
-  return invokeTyped("get_persisted_state");
+export function fetchPersistedState(): Promise<PersistedStatePayload> {
+  return invokeOr("get_persisted_state", () => EMPTY_PERSISTED_STATE);
 }
 
-export async function fetchPricingCatalog(): Promise<PricingCatalogPayload> {
-  if (!isTauriRuntime()) {
-    return pricingFallback as PricingCatalog;
-  }
-  return invokeTyped("get_pricing_catalog");
+export function fetchPricingCatalog(): Promise<PricingCatalogPayload> {
+  return invokeOr(
+    "get_pricing_catalog",
+    () => pricingFallback as PricingCatalog,
+  );
 }
 
-export async function fetchLocalTokenAnalytics(
+export function fetchLocalTokenAnalytics(
   monthKey?: string | null,
 ): Promise<LocalTokenAnalytics> {
-  if (!isTauriRuntime()) {
-    return {
+  return invokeOr(
+    "get_local_token_analytics",
+    () => ({
       ...EMPTY_TOKEN_ANALYTICS,
       selectedMonthKey: monthKey ?? EMPTY_TOKEN_ANALYTICS.currentMonthKey,
-    };
-  }
-  return invokeTyped("get_local_token_analytics", {
-    monthKey: monthKey ?? null,
-  });
+    }),
+    { monthKey: monthKey ?? null },
+  );
 }
 
-export async function detectCliCredentials(): Promise<DetectedCliCredentials> {
-  if (!isTauriRuntime()) {
-    return {
-      claudeCliFound: false,
-      geminiCliFound: false,
-    };
-  }
-  return invokeTyped("detect_local_cli_credentials");
+export function detectCliCredentials(): Promise<DetectedCliCredentials> {
+  return invokeOr("detect_local_cli_credentials", () => EMPTY_DETECTED_CLI);
 }
 
-export async function detectAntigravity(): Promise<AntigravityDetection> {
-  if (!isTauriRuntime()) {
-    return {
-      installed: false,
-      running: false,
-      lsVersion: null,
-    };
-  }
-  return invokeTyped("detect_antigravity");
+export function detectAntigravity(): Promise<AntigravityDetection> {
+  return invokeOr("detect_antigravity", () => EMPTY_ANTIGRAVITY_DETECTION);
 }
 
-export async function connectAntigravityAccount(
+// Unguarded mutating commands: intentionally reject outside the Tauri runtime.
+export function connectAntigravityAccount(
   alias?: string,
 ): Promise<ProviderAccount> {
   return invokeTyped("connect_antigravity_account", {
@@ -236,89 +225,81 @@ export async function connectAntigravityAccount(
   });
 }
 
-export async function importClaudeCliAccount(
+export function importClaudeCliAccount(
   alias: string,
 ): Promise<ProviderAccount> {
   return invokeTyped("import_claude_cli_account", { alias });
 }
 
-export async function importGeminiCliAccount(
+export function importGeminiCliAccount(
   alias: string,
 ): Promise<ProviderAccount> {
   return invokeTyped("import_gemini_cli_account", { alias });
 }
 
-export async function openClaudeWebviewLogin(alias: string): Promise<void> {
+export function openClaudeWebviewLogin(alias: string): Promise<void> {
   return invokeTyped("open_claude_webview_login", { alias });
 }
 
-export async function addClaudeSessionAccount(
+export function addClaudeSessionAccount(
   input: AddClaudeSessionInput,
 ): Promise<ProviderAccount> {
   return invokeTyped("add_claude_session_account", { input });
 }
 
-export async function updateAccountMetadata(
+export function updateAccountMetadata(
   input: UpdateAccountMetadataInput,
 ): Promise<ProviderAccount> {
   return invokeTyped("update_account_metadata", { input });
 }
 
-export async function deleteAccount(accountId: string): Promise<boolean> {
+export function deleteAccount(accountId: string): Promise<boolean> {
   return invokeTyped("delete_account", { accountId });
 }
 
-export async function refreshAllQuotas(): Promise<PersistedStatePayload> {
-  if (!isTauriRuntime()) {
-    return { accounts: [], snapshots: {}, settings: DEFAULT_SETTINGS };
-  }
-  return invokeTyped("refresh_all_quotas");
+export function refreshAllQuotas(): Promise<PersistedStatePayload> {
+  return invokeOr("refresh_all_quotas", () => EMPTY_PERSISTED_STATE);
 }
 
-export async function refreshAccountQuota(
+export function refreshAccountQuota(
   accountId: string,
 ): Promise<AccountQuotaSnapshot | null> {
-  if (!isTauriRuntime()) return null;
-  return invokeTyped("refresh_account_quota", { accountId });
+  return invokeOr("refresh_account_quota", () => null, { accountId });
 }
 
-export async function saveAppSettings(
-  settings: AppSettings,
-): Promise<AppSettings> {
-  if (!isTauriRuntime()) return settings;
-  return invokeTyped("save_app_settings", { settings });
+export function saveAppSettings(settings: AppSettings): Promise<AppSettings> {
+  return invokeOr("save_app_settings", () => settings, { settings });
 }
 
-export async function setWidgetClickThrough(
-  enabled: boolean,
-): Promise<AppSettings> {
-  if (!isTauriRuntime()) {
-    return { ...DEFAULT_SETTINGS, widgetClickThrough: enabled };
-  }
-  return invokeTyped("set_widget_click_through", { enabled });
+export function setWidgetClickThrough(enabled: boolean): Promise<AppSettings> {
+  return invokeOr(
+    "set_widget_click_through",
+    () => ({ ...DEFAULT_SETTINGS, widgetClickThrough: enabled }),
+    { enabled },
+  );
 }
 
-export async function setWidgetExpanded(
-  expanded: boolean,
-): Promise<AppSettings> {
-  if (!isTauriRuntime()) {
-    return { ...DEFAULT_SETTINGS, widgetExpanded: expanded };
-  }
-  return invokeTyped("set_widget_expanded", { expanded });
+export function setWidgetExpanded(expanded: boolean): Promise<AppSettings> {
+  return invokeOr(
+    "set_widget_expanded",
+    () => ({ ...DEFAULT_SETTINGS, widgetExpanded: expanded }),
+    { expanded },
+  );
 }
 
-export async function saveWidgetSize(
+export function saveWidgetSize(
   width: number,
   height: number,
 ): Promise<AppSettings> {
-  if (!isTauriRuntime()) {
-    return {
+  return invokeOr(
+    "save_widget_size",
+    () => ({
       ...DEFAULT_SETTINGS,
       widgetCompactWidth: width,
       widgetCompactHeight: height,
-    };
-  }
-  return invokeTyped("save_widget_size", { width, height });
+    }),
+    { width, height },
+  );
 }
 
 export async function startWidgetResizeDragging(
@@ -329,8 +310,7 @@ export async function startWidgetResizeDragging(
 }
 
 export async function openDashboardWindow(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invokeTyped("open_dashboard_window");
+  await invokeOr("open_dashboard_window", () => undefined);
 }
 
 export async function subscribeTauriEvent<T>(

@@ -9,7 +9,7 @@ import {
 import { useState } from "react";
 import { POLLING_INTERVAL_OPTIONS } from "../core/settingsLimits";
 import { setWidgetClickThrough } from "../services/tauriBridge";
-import type { useUsagePulseState } from "../hooks/useUsagePulseState";
+import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import type { ProviderAccount } from "../types/models";
 import { AccountManagerModal } from "./AccountManagerModal";
 import { AccountQuotaCard } from "./AccountQuotaCard";
@@ -17,10 +17,8 @@ import { DisplayModeToggle } from "./DisplayModeToggle";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
 
-type PulseState = ReturnType<typeof useUsagePulseState>;
-
 interface DashboardViewProps {
-  pulse: PulseState;
+  pulse: UsagePulseState;
 }
 
 export function DashboardView({ pulse }: DashboardViewProps) {
@@ -46,6 +44,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     reloadAll,
     applySettingsFromBackend,
     updateSettings,
+    toggleCompactResetMode,
     triggerRefreshAll,
     triggerRefreshAccount,
   } = pulse;
@@ -206,14 +205,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 snapshot={snapshots[acct.accountId]}
                 displayMode={settings.quotaDisplayMode}
                 compactResetMode={settings.compactResetMode}
-                onToggleCompactResetMode={() =>
-                  void updateSettings({
-                    compactResetMode:
-                      settings.compactResetMode === "datetime"
-                        ? "countdown"
-                        : "datetime",
-                  })
-                }
+                onToggleCompactResetMode={toggleCompactResetMode}
                 nowMs={nowMs}
                 showPaceMarker={settings.showPaceMarker}
                 isRefreshing={isRefreshing}

@@ -5,13 +5,19 @@ import {
   DEFAULT_USD_TO_KRW_RATE,
   evaluateThreshold,
   formatCountdown,
+  formatKoreanMonthOnly,
+  formatKoreanYearMonth,
+  formatPlainUsd,
   formatResetCompact,
   formatResetFull,
+  formatRoi,
   formatShortLocalTime,
+  formatShortMonthDay,
   formatStalePastResetLabel,
   isResetPast,
   MIN_POLLING_INTERVAL_SECONDS,
   resolveDisplayPercentage,
+  toErrorMessage,
 } from "../index";
 import { normalizeSettings } from "../../services/tauriBridge";
 import pricingJson from "../../../../../shared/pricing.json";
@@ -258,5 +264,20 @@ describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
     const normalized = normalizeSettings({ pollingIntervalSeconds: 5 });
     expect(normalized.pollingIntervalSeconds).toBe(MIN_POLLING_INTERVAL_SECONDS);
     expect(normalized.usdToKrwRate).toBe(pricingJson.currencyDefaults.usdToKrw);
+  });
+
+  it("formats ROI, plain subscription USD, month keys, and errors consistently (W5 / W7)", () => {
+    expect(formatRoi(3.421)).toBe("3.42x");
+    expect(formatPlainUsd(20)).toBe("$20");
+    expect(formatPlainUsd(19.99)).toBe("$19.99");
+    expect(formatPlainUsd(0)).toBe("$0");
+    expect(formatKoreanYearMonth("2026-12")).toBe("2026년 12월");
+    expect(formatKoreanYearMonth(null)).toBe("당월");
+    expect(formatKoreanMonthOnly("2026-10")).toBe("10월");
+    expect(formatKoreanMonthOnly("invalid")).toBe("당월");
+    expect(formatShortMonthDay("2026-12-08")).toBe("12/08");
+    expect(formatShortMonthDay(null)).toBeNull();
+    expect(toErrorMessage(new Error("  boom  "))).toBe("boom");
+    expect(toErrorMessage("")).toBe("알 수 없는 오류");
   });
 });

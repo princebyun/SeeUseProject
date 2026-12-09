@@ -12,6 +12,9 @@ import type {
   QuotaDisplayMode,
 } from "../types/models";
 import { QuotaBarWithPace } from "./QuotaBarWithPace";
+import { IconButton } from "./ui/IconButton";
+import { NoticeBanner } from "./ui/NoticeBanner";
+import { isDeprecatedAuth, PROVIDER_META } from "./ui/ProviderMeta";
 
 interface AccountQuotaCardProps {
   account: ProviderAccount;
@@ -42,6 +45,7 @@ export function AccountQuotaCard({
 }: AccountQuotaCardProps) {
   const peak = snapshot?.peakUsedPercent ?? 0;
   const threshold = getThresholdStyle(peak);
+  const providerMeta = PROVIDER_META[account.provider];
 
   const backoffUntilMs = account.backoffUntil
     ? Date.parse(account.backoffUntil)
@@ -76,11 +80,9 @@ export function AccountQuotaCard({
     if (lastSuccessText) {
       details.push(`마지막 성공 ${lastSuccessText}`);
     }
-    if (retryTimeText) {
-      details.push(`${retryTimeText} 이후 재시도`);
-    } else {
-      details.push("백오프 후 자동 재시도");
-    }
+    details.push(
+      retryTimeText ? `${retryTimeText} 이후 재시도` : "백오프 후 자동 재시도",
+    );
     return `429 요청 제한 — ${details.join(" · ")}`;
   })();
 
@@ -89,19 +91,11 @@ export function AccountQuotaCard({
     if (lastSuccessText) {
       details.push(`마지막 성공 ${lastSuccessText}`);
     }
-    if (retryTimeText) {
-      details.push(`${retryTimeText} 이후 자동 재시도`);
-    } else {
-      details.push("연결 확인 후 자동 재시도");
-    }
+    details.push(
+      retryTimeText ? `${retryTimeText} 이후 자동 재시도` : "연결 확인 후 자동 재시도",
+    );
     return `조회 오류 — ${details.join(" · ")}`;
   })();
-
-  const providerBadge =
-    account.provider === "claude"
-      ? "bg-orange-500/15 text-orange-300 border-orange-500/30"
-      : "bg-sky-500/15 text-sky-300 border-sky-500/30";
-  const providerTitle = account.provider === "claude" ? "Claude" : "Gemini";
 
   return (
     <section
@@ -111,9 +105,9 @@ export function AccountQuotaCard({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${providerBadge}`}
+              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${providerMeta.badgeClass}`}
             >
-              {providerTitle}
+              {providerMeta.label}
             </span>
             {account.authMethod === "antigravity_local" && (
               <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
@@ -144,9 +138,8 @@ export function AccountQuotaCard({
 
         <div className="flex items-center gap-1">
           {onRefreshAccount && (
-            <button
-              type="button"
-              data-testid={`refresh-account-${account.accountId}`}
+            <IconButton
+              testId={`refresh-account-${account.accountId}`}
               onClick={() => onRefreshAccount(account.accountId)}
               disabled={isRefreshing || isRateLimitedBackoffActive}
               title={
@@ -154,64 +147,69 @@ export function AccountQuotaCard({
                   ? `${retryTimeText} 이후 재시도 가능 (429 요청 제한)`
                   : `이 계정 즉시 새로고침 (${MANUAL_REFRESH_COOLDOWN_SECONDS}초 쿨다운)`
               }
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`}
               />
-            </button>
+            </IconButton>
           )}
           {onEditAccount && (
-            <button
-              type="button"
+            <IconButton
               onClick={() => onEditAccount(account)}
               title="계정 별칭·구독 요금 설정"
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
             >
               <Settings2 className="h-4 w-4" />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
 
       {/* Auth expired or legacy unsupported banner */}
       {account.authStatus === "auth_expired" && (
-        <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-          <ShieldAlert className="h-4 w-4 shrink-0" />
-          <span>
-            {account.authMethod === "oauth_pkce"
-              ? "더 이상 지원하지 않는 연결 방식입니다. 계정 관리에서 삭제한 뒤 Antigravity 또는 Gemini CLI로 연결해 주세요."
-              : "인증 세션이 만료되었습니다. 계정 설정에서 다시 로그인해 주세요."}
-            {lastSuccessText ? ` (마지막 성공 ${lastSuccessText})` : ""}
-          </span>
-        </div>
+        <NoticeBanner
+          tone="rose"
+          icon={<ShieldAlert className="h-4 w-4 shrink-0" />}
+          className="mb-3"
+        >
+          {isDeprecatedAuth(account.authMethod)
+            ? "더 이상 지원하지 않는 연결 방식입니다. 계정 관리에서 삭제한 뒤 Antigravity 또는 Gemini CLI로 연결해 주세요."
+            : "인증 세션이 만료되었습니다. 계정 설정에서 다시 로그인해 주세요."}
+          {lastSuccessText ? ` (마지막 성공 ${lastSuccessText})` : ""}
+        </NoticeBanner>
       )}
 
       {account.authStatus === "rate_limited" && (
-        <div className="mb-3 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>{rateLimitedBannerText}</span>
-        </div>
+        <NoticeBanner
+          tone="amber"
+          icon={<AlertTriangle className="h-4 w-4 shrink-0" />}
+          className="mb-3"
+        >
+          {rateLimitedBannerText}
+        </NoticeBanner>
       )}
 
       {account.authStatus === "error" && (
-        <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>{errorBannerText}</span>
-        </div>
+        <NoticeBanner
+          tone="rose"
+          icon={<AlertTriangle className="h-4 w-4 shrink-0" />}
+          className="mb-3"
+        >
+          {errorBannerText}
+        </NoticeBanner>
       )}
 
       {/* Local/CLI source stale notice (Antigravity / Claude Code / Gemini CLI) while retaining last known values */}
       {account.authStatus === "active" &&
         snapshot?.isStale &&
         snapshot.errorMessage && (
-          <div className="mb-3 flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
-            <Info className="h-4 w-4 shrink-0" />
-            <span>
-              {snapshot.errorMessage}
-              {lastSuccessText ? ` · 마지막 성공 ${lastSuccessText}` : ""}
-            </span>
-          </div>
+          <NoticeBanner
+            tone="sky"
+            icon={<Info className="h-4 w-4 shrink-0" />}
+            className="mb-3"
+          >
+            {snapshot.errorMessage}
+            {lastSuccessText ? ` · 마지막 성공 ${lastSuccessText}` : ""}
+          </NoticeBanner>
         )}
 
       {/* Quota Windows */}

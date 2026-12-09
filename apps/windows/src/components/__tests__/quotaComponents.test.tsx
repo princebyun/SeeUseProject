@@ -1,17 +1,21 @@
 import { act } from "react";
 import ReactDOM from "react-dom/client";
-import { describe, expect, it } from "vitest";
-import type {
-  AccountQuotaSnapshot,
-  LocalTokenAnalytics,
-  ProviderAccount,
+import { describe, expect, it, vi } from "vitest";
+import {
+  TAURI_EVENTS,
+  type AccountQuotaSnapshot,
+  type LocalTokenAnalytics,
+  type ProviderAccount,
 } from "../../types/models";
 import { AccountQuotaCard } from "../AccountQuotaCard";
 import { DashboardView } from "../DashboardView";
 import { FloatingWidgetView } from "../FloatingWidgetView";
 import { TokenAnalyticsPanel } from "../TokenAnalyticsPanel";
 import { DEFAULT_SETTINGS } from "../../services/tauriBridge";
-import type { useUsagePulseState } from "../../hooks/useUsagePulseState";
+import {
+  useTauriEvent,
+  type UsagePulseState,
+} from "../../hooks/useUsagePulseState";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -375,9 +379,7 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     document.body.appendChild(container);
     const root = ReactDOM.createRoot(container);
 
-    const makePulse = (
-      locked: boolean,
-    ): ReturnType<typeof useUsagePulseState> => ({
+    const makePulse = (locked: boolean): UsagePulseState => ({
       accounts: [mockAccount],
       snapshots: { [mockAccount.accountId]: mockSnapshot },
       settings: { ...DEFAULT_SETTINGS, widgetClickThrough: locked },
@@ -397,6 +399,8 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       reloadAll: async () => {},
       applySettingsFromBackend: () => {},
       updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+      toggleCompactResetMode: () => {},
+      toggleQuotaDisplayMode: () => {},
       triggerRefreshAll: async () => {},
       triggerRefreshAccount: async () => {},
     });
@@ -449,7 +453,7 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     const root = ReactDOM.createRoot(container);
     const updates: Array<Partial<typeof DEFAULT_SETTINGS>> = [];
 
-    const pulse: ReturnType<typeof useUsagePulseState> = {
+    const pulse: UsagePulseState = {
       accounts: [mockAccount],
       snapshots: { [mockAccount.accountId]: mockSnapshot },
       settings: { ...DEFAULT_SETTINGS },
@@ -472,6 +476,8 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
         updates.push(patch);
         return { ...DEFAULT_SETTINGS, ...patch };
       },
+      toggleCompactResetMode: () => {},
+      toggleQuotaDisplayMode: () => {},
       triggerRefreshAll: async () => {},
       triggerRefreshAccount: async () => {},
     };
@@ -622,7 +628,7 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(selectedMonths).toEqual([null]);
 
     // Expanded FloatingWidgetView MUST display December's currentMonth ($342.00 / ROI 3.42x), NOT October ($50.00)
-    const widgetPulse: ReturnType<typeof useUsagePulseState> = {
+    const widgetPulse: UsagePulseState = {
       accounts: [mockAccount],
       snapshots: { [mockAccount.accountId]: mockSnapshot },
       settings: { ...DEFAULT_SETTINGS, widgetExpanded: true },
@@ -642,6 +648,8 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       reloadAll: async () => {},
       applySettingsFromBackend: () => {},
       updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+      toggleCompactResetMode: () => {},
+      toggleQuotaDisplayMode: () => {},
       triggerRefreshAll: async () => {},
       triggerRefreshAccount: async () => {},
     };
@@ -736,9 +744,7 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(refreshBtn?.disabled).toBe(true);
 
     // Floating widget compact bar shows stale badge + 리셋 지남
-    const makeWidgetPulse = (
-      expanded: boolean,
-    ): ReturnType<typeof useUsagePulseState> => ({
+    const makeWidgetPulse = (expanded: boolean): UsagePulseState => ({
       accounts: [rlAccount],
       snapshots: { [rlAccount.accountId]: stalePastSnap },
       settings: { ...DEFAULT_SETTINGS, widgetExpanded: expanded },
@@ -758,6 +764,8 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       reloadAll: async () => {},
       applySettingsFromBackend: () => {},
       updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+      toggleCompactResetMode: () => {},
+      toggleQuotaDisplayMode: () => {},
       triggerRefreshAll: async () => {},
       triggerRefreshAccount: async () => {},
     });
@@ -841,5 +849,49 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it("useTauriEvent unsubscribes immediately if unmounted before listen() resolves (W5 StrictMode leak fix)", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    let resolveSubscribe: ((fn: () => void) => void) | null = null;
+    const unlistenSpy = vi.fn();
+    const handlerSpy = vi.fn();
+    const fakeSubscribe = vi.fn(
+      () =>
+        new Promise<() => void>((resolve) => {
+          resolveSubscribe = resolve;
+        }),
+    );
+
+    function Harness() {
+      useTauriEvent(
+        TAURI_EVENTS.SETTINGS_UPDATED,
+        handlerSpy,
+        fakeSubscribe as never,
+      );
+      return null;
+    }
+
+    act(() => {
+      root.render(<Harness />);
+    });
+    expect(fakeSubscribe).toHaveBeenCalledTimes(1);
+
+    // Unmount BEFORE subscribe resolves (simulating React StrictMode double-mount cleanup)
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+
+    await act(async () => {
+      resolveSubscribe?.(unlistenSpy);
+      await Promise.resolve();
+    });
+
+    expect(unlistenSpy).toHaveBeenCalledTimes(1);
+    expect(handlerSpy).not.toHaveBeenCalled();
   });
 });

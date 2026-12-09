@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, type FormEvent, type ReactNode } from "react";
+import { IconButton } from "./IconButton";
 
 interface ModalProps {
   open: boolean;
@@ -45,14 +46,9 @@ export function Modal({
         <h2 className="text-base font-semibold text-white">{title}</h2>
         {subtitle && <p className="text-xs text-slate-400">{subtitle}</p>}
       </div>
-      <button
-        type="button"
-        aria-label="닫기"
-        onClick={onClose}
-        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-      >
+      <IconButton ariaLabel="닫기" onClick={onClose}>
         <X className="h-4 w-4" />
-      </button>
+      </IconButton>
     </div>
   );
 

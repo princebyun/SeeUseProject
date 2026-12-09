@@ -18,6 +18,18 @@ interface PricingSettingsModalProps {
 
 type EditablePricingField = keyof ModelPricingOverride;
 
+const PRICING_FIELDS: ReadonlyArray<{
+  field: EditablePricingField;
+  label: string;
+  step: string;
+  hasInputTestId?: boolean;
+}> = [
+  { field: "inputPerMillionUsd", label: "In", step: "0.05", hasInputTestId: true },
+  { field: "outputPerMillionUsd", label: "Out/Think", step: "0.05" },
+  { field: "cacheWritePerMillionUsd", label: "Cache W", step: "0.05" },
+  { field: "cacheReadPerMillionUsd", label: "Cache R", step: "0.01" },
+];
+
 function PricingSettingsForm({
   settings,
   catalog,
@@ -135,84 +147,25 @@ function PricingSettingsForm({
                   </div>
                 </div>
 
-                <label className="col-span-2 space-y-0.5">
-                  <span className="block text-[10px] text-slate-500">In</span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    data-testid={`pricing-input-${m.id}`}
-                    value={ov.inputPerMillionUsd ?? m.inputPerMillionUsd}
-                    onChange={(e) =>
-                      updateModelField(
-                        m.id,
-                        "inputPerMillionUsd",
-                        e.target.value,
-                      )
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 tabular-nums text-white"
-                  />
-                </label>
-
-                <label className="col-span-2 space-y-0.5">
-                  <span className="block text-[10px] text-slate-500">
-                    Out/Think
-                  </span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    value={ov.outputPerMillionUsd ?? m.outputPerMillionUsd}
-                    onChange={(e) =>
-                      updateModelField(
-                        m.id,
-                        "outputPerMillionUsd",
-                        e.target.value,
-                      )
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 tabular-nums text-white"
-                  />
-                </label>
-
-                <label className="col-span-2 space-y-0.5">
-                  <span className="block text-[10px] text-slate-500">
-                    Cache W
-                  </span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    value={
-                      ov.cacheWritePerMillionUsd ?? m.cacheWritePerMillionUsd
-                    }
-                    onChange={(e) =>
-                      updateModelField(
-                        m.id,
-                        "cacheWritePerMillionUsd",
-                        e.target.value,
-                      )
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 tabular-nums text-white"
-                  />
-                </label>
-
-                <label className="col-span-2 space-y-0.5">
-                  <span className="block text-[10px] text-slate-500">
-                    Cache R
-                  </span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={
-                      ov.cacheReadPerMillionUsd ?? m.cacheReadPerMillionUsd
-                    }
-                    onChange={(e) =>
-                      updateModelField(
-                        m.id,
-                        "cacheReadPerMillionUsd",
-                        e.target.value,
-                      )
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 tabular-nums text-white"
-                  />
-                </label>
+                {PRICING_FIELDS.map(({ field, label, step, hasInputTestId }) => (
+                  <label key={field} className="col-span-2 space-y-0.5">
+                    <span className="block text-[10px] text-slate-500">
+                      {label}
+                    </span>
+                    <input
+                      type="number"
+                      step={step}
+                      data-testid={
+                        hasInputTestId ? `pricing-input-${m.id}` : undefined
+                      }
+                      value={ov[field] ?? m[field]}
+                      onChange={(e) =>
+                        updateModelField(m.id, field, e.target.value)
+                      }
+                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 tabular-nums text-white"
+                    />
+                  </label>
+                ))}
               </div>
             );
           })}

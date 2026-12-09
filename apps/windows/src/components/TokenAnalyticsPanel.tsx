@@ -1,6 +1,18 @@
 import { Calendar, Coins, Cpu, SlidersHorizontal, TrendingUp } from "lucide-react";
-import { formatKrw, formatTokenCount, formatUsd } from "../core";
-import type { LocalTokenAnalytics } from "../types/models";
+import type { ReactNode } from "react";
+import {
+  formatKoreanMonthOnly,
+  formatKoreanYearMonth,
+  formatKrw,
+  formatPlainUsd,
+  formatRoi,
+  formatShortMonthDay,
+  formatTokenCount,
+  formatUsd,
+} from "../core";
+import type { LocalTokenAnalytics, PeriodCostSummary } from "../types/models";
+import { NoticeBanner } from "./ui/NoticeBanner";
+import { PROVIDER_META, ProviderDot } from "./ui/ProviderMeta";
 
 interface TokenAnalyticsPanelProps {
   analytics: LocalTokenAnalytics | null;
@@ -11,29 +23,48 @@ interface TokenAnalyticsPanelProps {
   onOpenPricingModal: () => void;
 }
 
-function formatKoreanYearMonth(monthKey?: string | null): string {
-  if (!monthKey) return "당월";
-  const parts = monthKey.split("-");
-  if (parts.length !== 2) return monthKey;
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  if (!Number.isFinite(year) || !Number.isFinite(month)) return monthKey;
-  return `${year}년 ${month}월`;
+interface PeriodCostCardProps {
+  title: string;
+  accentClass: string;
+  summary?: PeriodCostSummary;
+  footer?: ReactNode;
 }
 
-function formatKoreanMonthOnly(monthKey?: string | null): string {
-  if (!monthKey) return "당월";
-  const parts = monthKey.split("-");
-  if (parts.length !== 2) return monthKey;
-  const month = Number(parts[1]);
-  return Number.isFinite(month) ? `${month}월` : monthKey;
-}
-
-function formatShortMonthDay(dateKey?: string | null): string | null {
-  if (!dateKey) return null;
-  const parts = dateKey.split("-");
-  if (parts.length !== 3) return null;
-  return `${parts[1]}/${parts[2]}`;
+function PeriodCostCard({
+  title,
+  accentClass,
+  summary,
+  footer,
+}: PeriodCostCardProps) {
+  const tokens = summary?.tokens;
+  return (
+    <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
+      <div className="flex items-center justify-between text-xs text-slate-400">
+        <span>{title}</span>
+        <span className={`font-medium tabular-nums ${accentClass}`}>
+          {formatTokenCount(tokens?.totalTokens ?? 0)} tok
+        </span>
+      </div>
+      <div className="mt-1.5 flex items-baseline justify-between gap-2">
+        <span className="text-lg font-bold tabular-nums text-white">
+          {formatUsd(summary?.costUsd ?? 0)}
+        </span>
+        <span className="text-xs font-medium tabular-nums text-slate-400">
+          {formatKrw(summary?.costKrw ?? 0)}
+        </span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
+        {footer ?? (
+          <>
+            <span>In {formatTokenCount(tokens?.inputTokens ?? 0)}</span>
+            <span>Out {formatTokenCount(tokens?.outputTokens ?? 0)}</span>
+            <span>Think {formatTokenCount(tokens?.thinkingTokens ?? 0)}</span>
+            <span>Cache {formatTokenCount(tokens?.cacheReadTokens ?? 0)}</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function TokenAnalyticsPanel({
@@ -44,9 +75,6 @@ export function TokenAnalyticsPanel({
   usdToKrwRate,
   onOpenPricingModal,
 }: TokenAnalyticsPanelProps) {
-  const today = analytics?.today;
-  const week = analytics?.week7d;
-  const month = analytics?.month30d;
   const bars = analytics?.dailyBars7d ?? [];
   const maxBarTokens = Math.max(1, ...bars.map((b) => b.totalTokens));
   const roi = analytics?.roiMultiplier ?? null;
@@ -124,8 +152,8 @@ export function TokenAnalyticsPanel({
             <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300">
               <TrendingUp className="h-3.5 w-3.5" />
               <span>
-                {selectedMonthShortLabel} 구독 ROI {roi.toFixed(2)}x (월 구독 $
-                {analytics.monthlySubscriptionTotalUsd.toFixed(0)} 대비)
+                {selectedMonthShortLabel} 구독 ROI {formatRoi(roi)} (월 구독{" "}
+                {formatPlainUsd(analytics.monthlySubscriptionTotalUsd)} 대비)
               </span>
             </div>
           )}
@@ -142,100 +170,43 @@ export function TokenAnalyticsPanel({
       </div>
 
       {errorMessage && analytics && analytics.byModel30d.length > 0 && (
-        <div
-          data-testid="token-analytics-error"
+        <NoticeBanner
+          tone="rose"
           role="alert"
-          className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200"
+          testId="token-analytics-error"
+          className="px-3.5"
         >
           로컬 토큰 집계 실패: {errorMessage}
-        </div>
+        </NoticeBanner>
       )}
 
       {/* Period API Equivalent Cost Cards (Today / Calendar Week / Selected Calendar Month) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>오늘 {todayShort ? `(${todayShort})` : "(Today)"}</span>
-            <span className="font-medium tabular-nums text-emerald-400">
-              {formatTokenCount(today?.tokens.totalTokens ?? 0)} tok
-            </span>
-          </div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-lg font-bold tabular-nums text-white">
-              {formatUsd(today?.costUsd ?? 0)}
-            </span>
-            <span className="text-xs font-medium tabular-nums text-slate-400">
-              {formatKrw(today?.costKrw ?? 0)}
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
-            <span>In {formatTokenCount(today?.tokens.inputTokens ?? 0)}</span>
-            <span>Out {formatTokenCount(today?.tokens.outputTokens ?? 0)}</span>
-            <span>
-              Think {formatTokenCount(today?.tokens.thinkingTokens ?? 0)}
-            </span>
-            <span>
-              Cache {formatTokenCount(today?.tokens.cacheReadTokens ?? 0)}
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>
-              이번 주 {weekStartShort ? `(${weekStartShort}~)` : "(월~일)"}
-            </span>
-            <span className="font-medium tabular-nums text-sky-400">
-              {formatTokenCount(week?.tokens.totalTokens ?? 0)} tok
-            </span>
-          </div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-lg font-bold tabular-nums text-white">
-              {formatUsd(week?.costUsd ?? 0)}
-            </span>
-            <span className="text-xs font-medium tabular-nums text-slate-400">
-              {formatKrw(week?.costKrw ?? 0)}
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
-            <span>In {formatTokenCount(week?.tokens.inputTokens ?? 0)}</span>
-            <span>Out {formatTokenCount(week?.tokens.outputTokens ?? 0)}</span>
-            <span>
-              Think {formatTokenCount(week?.tokens.thinkingTokens ?? 0)}
-            </span>
-            <span>
-              Cache {formatTokenCount(week?.tokens.cacheReadTokens ?? 0)}
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>
-              {selectedYearMonthLabel}
-              {isCurrentMonth ? " (당월)" : ""}
-            </span>
-            <span className="font-medium tabular-nums text-amber-400">
-              {formatTokenCount(month?.tokens.totalTokens ?? 0)} tok
-            </span>
-          </div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-lg font-bold tabular-nums text-white">
-              {formatUsd(month?.costUsd ?? 0)}
-            </span>
-            <span className="text-xs font-medium tabular-nums text-slate-400">
-              {formatKrw(month?.costKrw ?? 0)}
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
-            <Coins className="inline h-3.5 w-3.5 text-amber-400" />
-            <span>
-              {roi != null
-                ? `월 구독료 대비 ${(roi * 100).toFixed(0)}% 가치 활용`
-                : "계정 구독료를 설정하면 ROI가 계산됩니다"}
-            </span>
-          </div>
-        </div>
+        <PeriodCostCard
+          title={`오늘 ${todayShort ? `(${todayShort})` : "(Today)"}`}
+          accentClass="text-emerald-400"
+          summary={analytics?.today}
+        />
+        <PeriodCostCard
+          title={`이번 주 ${weekStartShort ? `(${weekStartShort}~)` : "(월~일)"}`}
+          accentClass="text-sky-400"
+          summary={analytics?.week7d}
+        />
+        <PeriodCostCard
+          title={`${selectedYearMonthLabel}${isCurrentMonth ? " (당월)" : ""}`}
+          accentClass="text-amber-400"
+          summary={analytics?.month30d}
+          footer={
+            <>
+              <Coins className="inline h-3.5 w-3.5 text-amber-400" />
+              <span>
+                {roi != null
+                  ? `월 구독료 대비 ${(roi * 100).toFixed(0)}% 가치 활용`
+                  : "계정 구독료를 설정하면 ROI가 계산됩니다"}
+              </span>
+            </>
+          }
+        />
       </div>
 
       {/* Usage.day-style 7-Day (WTFSSMT) Bar Chart + Model Table */}
@@ -246,12 +217,11 @@ export function TokenAnalyticsPanel({
               최근 7일 요일별 토큰 추이
             </span>
             <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-orange-400" /> Claude
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-sky-400" /> Gemini
-              </span>
+              {(["claude", "gemini"] as const).map((provider) => (
+                <span key={provider} className="inline-flex items-center gap-1">
+                  <ProviderDot provider={provider} /> {PROVIDER_META[provider].label}
+                </span>
+              ))}
             </div>
           </div>
 
@@ -288,11 +258,11 @@ export function TokenAnalyticsPanel({
                         <>
                           <div
                             style={{ height: `${geminiRatio}%` }}
-                            className="w-full bg-sky-400 transition-all"
+                            className={`w-full transition-all ${PROVIDER_META.gemini.barClass}`}
                           />
                           <div
                             style={{ height: `${claudeRatio}%` }}
-                            className="w-full bg-orange-400 transition-all"
+                            className={`w-full transition-all ${PROVIDER_META.claude.barClass}`}
                           />
                         </>
                       )}
@@ -332,13 +302,7 @@ export function TokenAnalyticsPanel({
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          m.provider === "claude"
-                            ? "bg-orange-400"
-                            : "bg-sky-400"
-                        }`}
-                      />
+                      <ProviderDot provider={m.provider} />
                       <span className="truncate font-medium text-slate-100">
                         {m.displayName}
                       </span>
@@ -364,13 +328,14 @@ export function TokenAnalyticsPanel({
               ))}
             </div>
           ) : errorMessage ? (
-            <div
-              data-testid="token-analytics-error"
+            <NoticeBanner
+              tone="rose"
               role="alert"
-              className="flex h-32 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 text-center text-xs text-rose-200"
+              testId="token-analytics-error"
+              className="flex h-32 items-center justify-center rounded-lg px-4 text-center"
             >
               로컬 토큰 집계 실패: {errorMessage}
-            </div>
+            </NoticeBanner>
           ) : (
             <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
               {isCurrentMonth

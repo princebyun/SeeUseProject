@@ -1,5 +1,6 @@
 import { Cpu, Download, Globe, KeyRound, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { formatPlainUsd } from "../core/formatTokens";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import {
   addClaudeSessionAccount,
@@ -15,6 +16,8 @@ import {
 } from "../services/tauriBridge";
 import type { ProviderAccount } from "../types/models";
 import { Modal } from "./ui/Modal";
+import { NoticeBanner } from "./ui/NoticeBanner";
+import { isDeprecatedAuth } from "./ui/ProviderMeta";
 
 interface AccountManagerModalProps {
   open: boolean;
@@ -90,16 +93,13 @@ function AccountManagerModalContent({
     >
       <div className="space-y-5 overflow-y-auto p-5">
         {status && (
-          <div
-            data-testid="account-modal-status"
-            className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-              status.tone === "error"
-                ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
-                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-            }`}
+          <NoticeBanner
+            tone={status.tone === "error" ? "rose" : "emerald"}
+            testId="account-modal-status"
+            className="px-3.5 py-2.5"
           >
             {status.text}
-          </div>
+          </NoticeBanner>
         )}
 
         {/* 1. Local CLI & Antigravity Auto-Discovery */}
@@ -209,7 +209,7 @@ function AccountManagerModalContent({
               >
                 {presets.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.label} (${p.monthlyUsd}/mo)
+                    {p.label} ({formatPlainUsd(p.monthlyUsd)}/mo)
                   </option>
                 ))}
               </select>
@@ -283,13 +283,13 @@ function AccountManagerModalContent({
                       <span className="font-semibold text-white">
                         {acct.alias}
                       </span>
-                      {acct.authMethod === "oauth_pkce" && (
+                      {isDeprecatedAuth(acct.authMethod) && (
                         <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
                           지원 종료 — 삭제 권장
                         </span>
                       )}
                       <span className="text-slate-500">
-                        (${acct.monthlySubscriptionUsd}/mo)
+                        ({formatPlainUsd(acct.monthlySubscriptionUsd)}/mo)
                       </span>
                     </div>
 

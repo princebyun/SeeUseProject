@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toErrorMessage } from "../core/errors";
 import { MIN_POLLING_INTERVAL_SECONDS } from "../core/settingsLimits";
 import {
   DEFAULT_SETTINGS,
   detectAntigravity,
   detectCliCredentials,
+  EMPTY_ANTIGRAVITY_DETECTION,
+  EMPTY_DETECTED_CLI,
   fetchLocalTokenAnalytics,
   fetchPersistedState,
   fetchPricingCatalog,
@@ -23,14 +26,43 @@ import {
   type AppSettings,
   type LocalTokenAnalytics,
   type ProviderAccount,
+  type TauriEventName,
 } from "../types/models";
 
-function extractErrorMessage(err: unknown): string {
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message.trim();
-  }
-  const text = String(err ?? "").trim();
-  return text.length > 0 ? text : "알 수 없는 오류";
+/**
+ * Subscribes to a Tauri event with StrictMode-safe disposal: if the effect
+ * unmounts before the async `listen()` promise resolves, the returned
+ * unlisten handle is immediately invoked so no listener leaks.
+ */
+export function useTauriEvent<T>(
+  eventName: TauriEventName,
+  handler: (payload: T) => void,
+  subscribe: typeof subscribeTauriEvent = subscribeTauriEvent,
+): void {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void subscribe<T>(eventName, (payload) => {
+      if (!disposed) {
+        handlerRef.current(payload);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [eventName, subscribe]);
 }
 
 export function useUsagePulseState() {
@@ -39,6 +71,9 @@ export function useUsagePulseState() {
     Record<string, AccountQuotaSnapshot>
   >({});
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  settingsRef.current = settings;
+
   const [tokenAnalytics, setTokenAnalytics] =
     useState<LocalTokenAnalytics | null>(null);
   const [tokenAnalyticsError, setTokenAnalyticsError] = useState<string | null>(
@@ -50,18 +85,50 @@ export function useUsagePulseState() {
   const selectedTokenMonthRef = useRef<string | null>(null);
   const [pricingCatalog, setPricingCatalog] =
     useState<PricingCatalogPayload | null>(null);
-  const [detectedCli, setDetectedCli] = useState<DetectedCliCredentials>({
-    claudeCliFound: false,
-    geminiCliFound: false,
-  });
+  const [detectedCli, setDetectedCli] =
+    useState<DetectedCliCredentials>(EMPTY_DETECTED_CLI);
   const [antigravityDetection, setAntigravityDetection] =
-    useState<AntigravityDetection>({
-      installed: false,
-      running: false,
-      lsVersion: null,
-    });
+    useState<AntigravityDetection>(EMPTY_ANTIGRAVITY_DETECTION);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshInFlightRef = useRef(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const applySettings = useCallback((next: AppSettings) => {
+    const normalized = normalizeSettings(next);
+    settingsRef.current = normalized;
+    setSettings(normalized);
+    return normalized;
+  }, []);
+
+  const applyPersistedState = useCallback(
+    (
+      payload: PersistedStatePayload,
+      options: { includeSettings: boolean; bumpNow: boolean },
+    ) => {
+      setAccounts(payload.accounts);
+      setSnapshots(payload.snapshots);
+      if (options.includeSettings) {
+        applySettings(payload.settings);
+      }
+      if (options.bumpNow) {
+        setNowMs(Date.now());
+      }
+    },
+    [applySettings],
+  );
+
+  const withRefreshing = useCallback(async <T,>(fn: () => Promise<T>) => {
+    refreshInFlightRef.current += 1;
+    setIsRefreshing(true);
+    try {
+      return await fn();
+    } finally {
+      refreshInFlightRef.current = Math.max(0, refreshInFlightRef.current - 1);
+      if (refreshInFlightRef.current === 0) {
+        setIsRefreshing(false);
+      }
+    }
+  }, []);
 
   const refreshTokenAnalytics = useCallback(
     async (monthKeyOverride?: string | null) => {
@@ -75,7 +142,7 @@ export function useUsagePulseState() {
         setTokenAnalyticsError(null);
         return res;
       } catch (err) {
-        setTokenAnalyticsError(extractErrorMessage(err));
+        setTokenAnalyticsError(toErrorMessage(err));
         return null;
       }
     },
@@ -95,24 +162,15 @@ export function useUsagePulseState() {
     const [persisted, catalog, cli, agy] = await Promise.all([
       fetchPersistedState(),
       fetchPricingCatalog(),
-      detectCliCredentials().catch(() => ({
-        claudeCliFound: false,
-        geminiCliFound: false,
-      })),
-      detectAntigravity().catch(() => ({
-        installed: false,
-        running: false,
-        lsVersion: null,
-      })),
+      detectCliCredentials().catch(() => EMPTY_DETECTED_CLI),
+      detectAntigravity().catch(() => EMPTY_ANTIGRAVITY_DETECTION),
       refreshTokenAnalytics(),
     ]);
-    setAccounts(persisted.accounts);
-    setSnapshots(persisted.snapshots);
-    setSettings(normalizeSettings(persisted.settings));
+    applyPersistedState(persisted, { includeSettings: true, bumpNow: false });
     setPricingCatalog(catalog);
     setDetectedCli(cli);
     setAntigravityDetection(agy);
-  }, [refreshTokenAnalytics]);
+  }, [applyPersistedState, refreshTokenAnalytics]);
 
   useEffect(() => {
     void reloadAll();
@@ -121,48 +179,23 @@ export function useUsagePulseState() {
       setNowMs(Date.now());
     }, 15_000);
 
-    let unlistenQuotas: (() => void) | undefined;
-    let unlistenAccounts: (() => void) | undefined;
-    let unlistenSettings: (() => void) | undefined;
-
-    void subscribeTauriEvent<PersistedStatePayload>(
-      TAURI_EVENTS.QUOTAS_UPDATED,
-      (payload) => {
-        setAccounts(payload.accounts);
-        setSnapshots(payload.snapshots);
-        setSettings(normalizeSettings(payload.settings));
-        setNowMs(Date.now());
-      },
-    ).then((fn) => {
-      unlistenQuotas = fn;
-    });
-
-    void subscribeTauriEvent<ProviderAccount>(
-      TAURI_EVENTS.ACCOUNTS_UPDATED,
-      () => {
-        void reloadAll();
-      },
-    ).then((fn) => {
-      unlistenAccounts = fn;
-    });
-
-    void subscribeTauriEvent<AppSettings>(
-      TAURI_EVENTS.SETTINGS_UPDATED,
-      (updated) => {
-        setSettings(normalizeSettings(updated));
-        void refreshTokenAnalytics();
-      },
-    ).then((fn) => {
-      unlistenSettings = fn;
-    });
-
     return () => {
       window.clearInterval(tickTimer);
-      unlistenQuotas?.();
-      unlistenAccounts?.();
-      unlistenSettings?.();
     };
-  }, [reloadAll, refreshTokenAnalytics]);
+  }, [reloadAll]);
+
+  useTauriEvent<PersistedStatePayload>(TAURI_EVENTS.QUOTAS_UPDATED, (payload) => {
+    applyPersistedState(payload, { includeSettings: true, bumpNow: true });
+  });
+
+  useTauriEvent<ProviderAccount>(TAURI_EVENTS.ACCOUNTS_UPDATED, () => {
+    void reloadAll();
+  });
+
+  useTauriEvent<AppSettings>(TAURI_EVENTS.SETTINGS_UPDATED, (updated) => {
+    applySettings(updated);
+    void refreshTokenAnalytics();
+  });
 
   // Keep local token analytics refresh cadence synchronized with the selected polling interval.
   useEffect(() => {
@@ -177,48 +210,59 @@ export function useUsagePulseState() {
     };
   }, [settings.pollingIntervalSeconds, refreshTokenAnalytics]);
 
-  const applySettingsFromBackend = useCallback((updated: AppSettings) => {
-    setSettings(normalizeSettings(updated));
-  }, []);
+  const applySettingsFromBackend = useCallback(
+    (updated: AppSettings) => {
+      applySettings(updated);
+    },
+    [applySettings],
+  );
 
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
-      const next: AppSettings = { ...settings, ...patch };
-      setSettings(next);
-      const saved = normalizeSettings(await saveAppSettings(next));
-      setSettings(saved);
-      return saved;
+      const next = applySettings({ ...settingsRef.current, ...patch });
+      const saved = await saveAppSettings(next);
+      return applySettings(saved);
     },
-    [settings],
+    [applySettings],
   );
 
-  const triggerRefreshAll = useCallback(async () => {
-    setIsRefreshing(true);
-    try {
-      const [nextState] = await Promise.all([
-        refreshAllQuotas(),
-        refreshTokenAnalytics(),
-      ]);
-      setAccounts(nextState.accounts);
-      setSnapshots(nextState.snapshots);
-      setNowMs(Date.now());
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [refreshTokenAnalytics]);
+  const toggleCompactResetMode = useCallback(() => {
+    void updateSettings({
+      compactResetMode:
+        settingsRef.current.compactResetMode === "datetime"
+          ? "countdown"
+          : "datetime",
+    });
+  }, [updateSettings]);
 
-  const triggerRefreshAccount = useCallback(async (accountId: string) => {
-    setIsRefreshing(true);
-    try {
-      await refreshAccountQuota(accountId);
-      const persisted = await fetchPersistedState();
-      setAccounts(persisted.accounts);
-      setSnapshots(persisted.snapshots);
-      setNowMs(Date.now());
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, []);
+  const toggleQuotaDisplayMode = useCallback(() => {
+    void updateSettings({
+      quotaDisplayMode:
+        settingsRef.current.quotaDisplayMode === "used" ? "remaining" : "used",
+    });
+  }, [updateSettings]);
+
+  const triggerRefreshAll = useCallback(
+    () =>
+      withRefreshing(async () => {
+        const [nextState] = await Promise.all([
+          refreshAllQuotas(),
+          refreshTokenAnalytics(),
+        ]);
+        applyPersistedState(nextState, { includeSettings: false, bumpNow: true });
+      }),
+    [applyPersistedState, refreshTokenAnalytics, withRefreshing],
+  );
+
+  const triggerRefreshAccount = useCallback(
+    (accountId: string) =>
+      withRefreshing(async () => {
+        await refreshAccountQuota(accountId);
+        const persisted = await fetchPersistedState();
+        applyPersistedState(persisted, { includeSettings: false, bumpNow: true });
+      }),
+    [applyPersistedState, withRefreshing],
+  );
 
   return {
     accounts,
@@ -236,7 +280,11 @@ export function useUsagePulseState() {
     reloadAll,
     applySettingsFromBackend,
     updateSettings,
+    toggleCompactResetMode,
+    toggleQuotaDisplayMode,
     triggerRefreshAll,
     triggerRefreshAccount,
   };
 }
+
+export type UsagePulseState = ReturnType<typeof useUsagePulseState>;

@@ -25,3 +25,13 @@ export function formatKrw(amount: number): string {
   if (!Number.isFinite(amount) || amount <= 0) return "₩0";
   return `₩${Math.round(amount).toLocaleString("ko-KR")}`;
 }
+
+export function formatPlainUsd(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "$0";
+  const rounded = Math.round(amount * 100) / 100;
+  return Number.isInteger(rounded) ? `$${rounded}` : `$${rounded.toFixed(2)}`;
+}
+
+export function formatRoi(roi: number): string {
+  return `${roi.toFixed(2)}x`;
+}

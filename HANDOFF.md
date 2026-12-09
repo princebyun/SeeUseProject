@@ -2,12 +2,13 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **T14.2 (READY)** — Claude Code (`cli_oauth`) 429 protection in the Windows Rust scheduler (Phase 14, see `TASKS.md`)
-- **Last Completed**: **T14.1** — Removed the `15초` option from the Dashboard `갱신` selector (`30초`/`60초`/`3분`) and raised `MIN_POLLING_INTERVAL_SECONDS` 15 → 30 in `models.rs` and `settingsLimits.ts`, so a saved `15` normalizes to `30` on load (`storage.rs` `sanitize_settings`) and in the UI (`normalizeSettings`). Updated `AGENTS.md` §4, `shared/PROVIDER_SPECS.md` §3, `README.md`. Verified `pnpm typecheck`, `pnpm test` 36/36, `cargo test --offline` 56 passed / 2 ignored.
-- **Working Tree State**: clean after the `T14.1` commit & push.
+- **Current Task**: **T14.3 (READY)** — Windows UI hints for the Claude Code 5-min floor / 60s cooldown / 429 tip (Phase 14, see `TASKS.md`)
+- **Last Completed**: **T14.2** — Claude Code (`cli_oauth`) 429 protection in the Rust scheduler: `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS = 300` replaces the 30s remote-Claude floor; `compute_backoff_delay_seconds(attempt, retryAfter, base)` = `max(retryAfter, min(1800, max(60, base)·2^attempt)) + jitter(0..15)` with `backoff_base_seconds` 300 for `cli_oauth` else 60 (so `retry-after: 0` escalates 300→600→1200→1800s); `CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS = 60` via `manual_refresh_cooldown_seconds`; failure handling moved into `QuotaScheduler::account_after_failure`; `AccountPollStatus.manualRefreshCooldownSeconds` (IPC regenerated); honest `User-Agent: UsagePulse/<version>` on both `/api/oauth/usage` requests in `claude.rs`. Updated `shared/PROVIDER_SPECS.md` (§1 Strategy B rate-limit note, §3 table) and `AGENTS.md` §4. Verified `pnpm typecheck`, `pnpm test` 36/36, `cargo test --offline` 60 passed / 2 ignored.
+- **Known gap until T14.3**: the UI still shows the old `Claude 최소 30초` hint/tooltip text and a fixed `5초 쿨다운` refresh-button tooltip; T14.3 switches them to poll-status values.
+- **Working Tree State**: clean after the `T14.2` commit & push.
 - **Releases**: `releases/` holds the 3 `v0.2.6` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline`, then start `T14.2` in `apps/windows/src-tauri/src/providers/{mod.rs,scheduler.rs,claude.rs}`.
+- **Next Command**: `git status -sb; git log -n 5 --oneline`, then start `T14.3` in `apps/windows/src/components/{DashboardView.tsx,RefreshStatusLine.tsx,AccountQuotaCard.tsx}` + `shared/UI_DATA_SPEC.md` §7.
 
 ## Phase 14 Work (2026-12-09, Claude Opus 5.5) — Polling Cleanup & Claude Code 429 Protection
 - **User request**: remove the `15초` option; `429` keeps recurring on the Claude Code connection.

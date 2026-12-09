@@ -103,6 +103,7 @@ export interface AccountPollStatus {
   effectiveIntervalSeconds: number;
   intervalFloorApplied: boolean;
   lastAttemptAt?: string | null;
+  manualRefreshCooldownSeconds: number;
   nextPollAt?: string | null;
   pollState: PollState;
 }

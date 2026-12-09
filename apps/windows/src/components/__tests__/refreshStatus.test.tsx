@@ -42,6 +42,7 @@ function makeStatus(overrides: Partial<AccountPollStatus> = {}): AccountPollStat
     lastAttemptAt: "2026-12-07T05:47:48Z",
     nextPollAt: "2026-12-07T05:48:18Z", // 18s after NOW
     pollState: "scheduled",
+    manualRefreshCooldownSeconds: 5,
     ...overrides,
   };
 }

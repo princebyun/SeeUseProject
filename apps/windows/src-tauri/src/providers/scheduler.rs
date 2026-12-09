@@ -2,13 +2,15 @@ use crate::auth::resolve_user_home_dir;
 use crate::events::poll_and_broadcast;
 use crate::models::{
     AccountPollStatus, AccountQuotaSnapshot, AuthMethod, AuthStatus, PersistedState, PollState,
-    ProviderAccount, ProviderType, MIN_POLLING_INTERVAL_SECONDS,
-    MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
+    ProviderAccount, ProviderType, MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
+    MIN_POLLING_INTERVAL_SECONDS,
 };
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::{fetch_claude_cli_quota_from_home, fetch_claude_quota};
 use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
-use crate::providers::{compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError};
+use crate::providers::{
+    compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MIN_BACKOFF_SECONDS,
+};
 use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
 use crate::vault::CredentialVault;
@@ -20,6 +22,9 @@ use std::time::Duration;
 use tauri::AppHandle;
 
 pub const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
+/// Claude Code (`cli_oauth`) manual refresh cooldown (T14.2): its usage endpoint rate-limits
+/// aggressively, so repeated clicks must not burn the shared request budget.
+pub const CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS: i64 = 60;
 const BACKGROUND_TICK_SECS: u64 = 5;
 
 #[derive(Debug, Clone)]
@@ -78,20 +83,44 @@ pub fn apply_discovered_metadata(
     }
 }
 
-/// Computes the effective polling interval for a given account (D7, T14.1):
+/// `true` for Claude Code read-only connections, which poll `api.anthropic.com/api/oauth/usage`.
+fn is_claude_cli(account: &ProviderAccount) -> bool {
+    account.provider == ProviderType::Claude && account.auth_method == AuthMethod::CliOauth
+}
+
+/// Computes the effective polling interval for a given account (D7, T14.1, T14.2):
 /// - No source polls more often than `MIN_POLLING_INTERVAL_SECONDS` (30s), even for a legacy
 ///   saved value below it.
-/// - Remote Claude quota endpoints (`web_session` and `cli_oauth`) also honor
-///   `MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS`.
+/// - Claude Code (`cli_oauth`) polls at most every `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS`
+///   (5 min): `/api/oauth/usage` answers faster polling with long-lasting `429`s.
 pub fn effective_polling_interval_seconds(
     account: &ProviderAccount,
     configured_interval_secs: u64,
 ) -> i64 {
     let base = configured_interval_secs.max(MIN_POLLING_INTERVAL_SECONDS);
-    if account.provider == ProviderType::Claude {
-        base.max(MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS) as i64
+    if is_claude_cli(account) {
+        base.max(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS) as i64
     } else {
         base as i64
+    }
+}
+
+/// Minimum seconds between manual refreshes of `account` (5s; 60s for Claude Code).
+pub fn manual_refresh_cooldown_seconds(account: &ProviderAccount) -> i64 {
+    if is_claude_cli(account) {
+        CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS
+    } else {
+        MANUAL_REFRESH_COOLDOWN_SECS
+    }
+}
+
+/// First delay of the escalating error backoff: never shorter than the source's polling floor,
+/// so a Claude Code `429` waits 5 → 10 → 20 → 30 min instead of retrying every minute.
+pub fn backoff_base_seconds(account: &ProviderAccount) -> u64 {
+    if is_claude_cli(account) {
+        MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS.max(MIN_BACKOFF_SECONDS)
+    } else {
+        MIN_BACKOFF_SECONDS
     }
 }
 
@@ -138,6 +167,7 @@ pub fn compute_poll_status(
         last_attempt_at: last_attempt_at.map(|dt| dt.to_rfc3339()),
         next_poll_at: next_poll_at.map(|dt| dt.to_rfc3339()),
         poll_state,
+        manual_refresh_cooldown_seconds: manual_refresh_cooldown_seconds(account).max(0) as u64,
     }
 }
 
@@ -240,13 +270,14 @@ impl QuotaScheduler {
             }
         }
 
-        // Enforce manual refresh cooldown per account (`MANUAL_REFRESH_COOLDOWN_SECS` = 5s)
+        // Enforce the per-account manual refresh cooldown (5s; 60s for Claude Code `cli_oauth`).
         {
+            let cooldown_secs = manual_refresh_cooldown_seconds(&account);
             let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
             let entry = guard.entry(account.account_id.clone()).or_default();
             if is_manual {
                 if let Some(last_manual) = entry.last_manual_at {
-                    if (now - last_manual).num_seconds() < MANUAL_REFRESH_COOLDOWN_SECS {
+                    if (now - last_manual).num_seconds() < cooldown_secs {
                         return PollOutcome::Skipped;
                     }
                 }
@@ -344,41 +375,58 @@ impl QuotaScheduler {
                 PollOutcome::Fetched(outcome.snapshot)
             }
             Err(err) => {
-                let attempt = {
-                    let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
-                    let entry = guard.entry(account.account_id.clone()).or_default();
-                    let cur = entry.consecutive_failures;
-                    entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
-                    cur
-                };
-
-                let mut updated = account.clone();
-                let (disposition, error_message) = err.disposition();
-                match disposition {
-                    ErrorDisposition::Backoff {
-                        status,
-                        retry_after_seconds,
-                    } => {
-                        let delay = compute_backoff_delay_seconds(attempt, retry_after_seconds);
-                        let until = now + ChronoDuration::seconds(delay as i64);
-                        updated.auth_status = status;
-                        updated.backoff_until = Some(until.to_rfc3339());
-                    }
-                    ErrorDisposition::AuthExpired => {
-                        updated.auth_status = AuthStatus::AuthExpired;
-                        updated.backoff_until = None;
-                    }
-                    ErrorDisposition::LocalSourceHint => {
-                        // Local/CLI source unavailable or rotated: stay Active, keep normal poll interval.
-                        self.reset_failure_counter(&account.account_id);
-                        updated.auth_status = AuthStatus::Active;
-                        updated.backoff_until = None;
-                    }
-                }
+                let (updated, error_message) =
+                    self.account_after_failure(&account, &err, Utc::now());
                 let _ = storage.upsert_account(updated);
                 PollOutcome::Fetched(self.mark_stale_snapshot(storage, &account, error_message))
             }
         }
+    }
+
+    /// Applies a failed poll to `account` (status + `backoffUntil`) and advances its consecutive
+    /// failure counter, which escalates the next backoff (`compute_backoff_delay_seconds`).
+    fn account_after_failure(
+        &self,
+        account: &ProviderAccount,
+        err: &ProviderFetchError,
+        now: DateTime<Utc>,
+    ) -> (ProviderAccount, String) {
+        let attempt = {
+            let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
+            let entry = guard.entry(account.account_id.clone()).or_default();
+            let cur = entry.consecutive_failures;
+            entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+            cur
+        };
+
+        let mut updated = account.clone();
+        let (disposition, error_message) = err.disposition();
+        match disposition {
+            ErrorDisposition::Backoff {
+                status,
+                retry_after_seconds,
+            } => {
+                let delay = compute_backoff_delay_seconds(
+                    attempt,
+                    retry_after_seconds,
+                    backoff_base_seconds(account),
+                );
+                let until = now + ChronoDuration::seconds(delay as i64);
+                updated.auth_status = status;
+                updated.backoff_until = Some(until.to_rfc3339());
+            }
+            ErrorDisposition::AuthExpired => {
+                updated.auth_status = AuthStatus::AuthExpired;
+                updated.backoff_until = None;
+            }
+            ErrorDisposition::LocalSourceHint => {
+                // Local/CLI source unavailable or rotated: stay Active, keep normal poll interval.
+                self.reset_failure_counter(&account.account_id);
+                updated.auth_status = AuthStatus::Active;
+                updated.backoff_until = None;
+            }
+        }
+        (updated, error_message)
     }
 
     pub async fn poll_all_due(
@@ -702,21 +750,112 @@ mod tests {
     }
 
     #[test]
-    fn polling_interval_never_drops_below_30s_for_any_source() {
+    fn claude_code_polls_at_most_every_5_minutes_and_other_sources_at_30s() {
         let claude_cli = sample_account("id", ProviderType::Claude, "A", AuthMethod::CliOauth);
         let claude_web = sample_account("id", ProviderType::Claude, "A", AuthMethod::WebSession);
+        let gemini_cli = sample_account("id", ProviderType::Gemini, "A", AuthMethod::CliOauth);
         let agy_local =
             sample_account("id", ProviderType::Gemini, "A", AuthMethod::AntigravityLocal);
 
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 30), 30);
+        // Claude Code (`/api/oauth/usage`) is floored to 5 minutes for every selectable interval.
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 30), 300);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 300);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 180), 300);
+        assert_eq!(effective_polling_interval_seconds(&claude_cli, 600), 600);
+        // Every other source follows the selection (floor 30s).
         assert_eq!(effective_polling_interval_seconds(&claude_web, 30), 30);
-        assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 60);
+        assert_eq!(effective_polling_interval_seconds(&gemini_cli, 30), 30);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 30), 30);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 180), 180);
-        // Legacy values below the removed `15초` option are raised to 30s for every source.
+        // Legacy values below the removed `15초` option are raised to 30s.
         assert_eq!(effective_polling_interval_seconds(&claude_web, 15), 30);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 15), 30);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 5), 30);
+
+        assert_eq!(manual_refresh_cooldown_seconds(&claude_cli), 60);
+        assert_eq!(manual_refresh_cooldown_seconds(&claude_web), 5);
+        assert_eq!(manual_refresh_cooldown_seconds(&gemini_cli), 5);
+        assert_eq!(backoff_base_seconds(&claude_cli), 300);
+        assert_eq!(backoff_base_seconds(&claude_web), 60);
+        assert_eq!(backoff_base_seconds(&agy_local), 60);
+    }
+
+    #[test]
+    fn claude_code_429_with_zero_retry_after_escalates_from_the_5_minute_floor() {
+        let scheduler = QuotaScheduler::new();
+        let now = ts("2026-12-09T03:00:00Z");
+        // Anthropic `/api/oauth/usage` answers `429` with `retry-after: 0`.
+        let rate_limited = ProviderFetchError::RateLimited {
+            retry_after_seconds: Some(0),
+        };
+        let backoff_secs = |acct: &ProviderAccount| {
+            (ts(acct.backoff_until.as_deref().expect("backoffUntil")) - now).num_seconds()
+        };
+
+        let cli = sample_account("claude-cli-429", ProviderType::Claude, "C", AuthMethod::CliOauth);
+        let (first, message) = scheduler.account_after_failure(&cli, &rate_limited, now);
+        assert_eq!(first.auth_status, AuthStatus::RateLimited);
+        assert_eq!(message, "rate limited (HTTP 429)");
+        assert!((300..=315).contains(&backoff_secs(&first)));
+
+        let (second, _) = scheduler.account_after_failure(&first, &rate_limited, now);
+        assert!((600..=615).contains(&backoff_secs(&second)));
+        let (third, _) = scheduler.account_after_failure(&second, &rate_limited, now);
+        assert!((1200..=1215).contains(&backoff_secs(&third)));
+        let (fourth, _) = scheduler.account_after_failure(&third, &rate_limited, now);
+        assert!((1800..=1815).contains(&backoff_secs(&fourth)));
+        let (fifth, _) = scheduler.account_after_failure(&fourth, &rate_limited, now);
+        assert!((1800..=1815).contains(&backoff_secs(&fifth)));
+
+        // A successful poll resets the escalation.
+        scheduler.reset_failure_counter("claude-cli-429");
+        let (after_success, _) = scheduler.account_after_failure(&fifth, &rate_limited, now);
+        assert!((300..=315).contains(&backoff_secs(&after_success)));
+
+        // Other remote sources start at 60s and also escalate despite `retry-after: 0`.
+        let web = sample_account("claude-web-429", ProviderType::Claude, "W", AuthMethod::WebSession);
+        let (web_first, _) = scheduler.account_after_failure(&web, &rate_limited, now);
+        assert!((60..=75).contains(&backoff_secs(&web_first)));
+        let (web_second, _) = scheduler.account_after_failure(&web_first, &rate_limited, now);
+        assert!((120..=135).contains(&backoff_secs(&web_second)));
+    }
+
+    #[tokio::test]
+    async fn claude_code_manual_refresh_waits_60s_while_other_sources_wait_5s() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        let cli = sample_account("claude-cli-cd", ProviderType::Claude, "C", AuthMethod::CliOauth);
+        let agy = sample_account(
+            "agy-cd",
+            ProviderType::Gemini,
+            "Antigravity",
+            AuthMethod::AntigravityLocal,
+        );
+        storage.upsert_account(cli.clone()).unwrap();
+        storage.upsert_account(agy.clone()).unwrap();
+
+        // Both accounts were refreshed manually 10 seconds ago.
+        {
+            let mut guard = scheduler.runtime.lock().unwrap();
+            for id in ["claude-cli-cd", "agy-cd"] {
+                guard.entry(id.to_string()).or_default().last_manual_at =
+                    Some(Utc::now() - ChronoDuration::seconds(10));
+            }
+        }
+
+        let cli_outcome = scheduler
+            .poll_account_with_home(cli, true, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(matches!(cli_outcome, PollOutcome::Skipped));
+
+        let agy_outcome = scheduler
+            .poll_account_with_home(agy, true, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(matches!(agy_outcome, PollOutcome::Fetched(_)));
     }
 
     fn ts(raw: &str) -> DateTime<Utc> {
@@ -744,6 +883,8 @@ mod tests {
             Some(ts("2026-12-09T03:00:30Z").to_rfc3339().as_str())
         );
 
+        assert_eq!(c.manual_refresh_cooldown_seconds, 5);
+
         // A legacy 15s value (option removed in T14.1) is raised to 30s and reported as floored.
         let g = compute_poll_status(&agy, 15, Some(last), now);
         assert_eq!(g.effective_interval_seconds, 30);
@@ -751,6 +892,18 @@ mod tests {
         assert_eq!(
             g.next_poll_at.as_deref(),
             Some(ts("2026-12-09T03:00:30Z").to_rfc3339().as_str())
+        );
+
+        // Claude Code (`cli_oauth`): 5-minute floor and 60s manual refresh cooldown.
+        let cli = sample_account("c2", ProviderType::Claude, "C", AuthMethod::CliOauth);
+        let s = compute_poll_status(&cli, 30, Some(last), now);
+        assert_eq!(s.configured_interval_seconds, 30);
+        assert_eq!(s.effective_interval_seconds, 300);
+        assert!(s.interval_floor_applied);
+        assert_eq!(s.manual_refresh_cooldown_seconds, 60);
+        assert_eq!(
+            s.next_poll_at.as_deref(),
+            Some(ts("2026-12-09T03:05:00Z").to_rfc3339().as_str())
         );
 
         // 60s selection is above every floor.

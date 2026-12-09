@@ -12,6 +12,10 @@ use std::path::Path;
 pub const CLAUDE_CLI_REFRESH_HINT: &str = "Claude Code를 실행하면 갱신됩니다";
 const CLAUDE_OAUTH_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 
+/// Honest client identification for `api.anthropic.com` (T14.2). Never send Claude Code's own
+/// User-Agent: impersonating the official client to slip past its rate limit is not allowed.
+const USAGEPULSE_USER_AGENT: &str = concat!("UsagePulse/", env!("CARGO_PKG_VERSION"));
+
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
@@ -246,6 +250,7 @@ async fn fetch_claude_cli_quota_with_endpoint(
         .get(usage_url)
         .bearer_auth(access_token.trim())
         .header("anthropic-beta", "oauth-2025-04-20")
+        .header(reqwest::header::USER_AGENT, USAGEPULSE_USER_AGENT)
         .header(reqwest::header::ACCEPT, "application/json");
     let resp = send_checked(req, &CLAUDE_CLI_POLICY, None).await?;
     let raw = read_text(resp, None).await?;
@@ -321,6 +326,7 @@ pub async fn fetch_claude_quota(
                 .get(CLAUDE_OAUTH_USAGE_URL)
                 .bearer_auth(access_token.trim())
                 .header("anthropic-beta", "oauth-2025-04-20")
+                .header(reqwest::header::USER_AGENT, USAGEPULSE_USER_AGENT)
                 .header(reqwest::header::ACCEPT, "application/json");
             let resp = send_checked(req, &CLAUDE_WEB_POLICY, None).await?;
             let raw = read_text(resp, None).await?;
@@ -444,6 +450,14 @@ mod tests {
         let req = server.await.unwrap();
         assert!(req.contains("Authorization: Bearer fresh-rotated-cli-token") || req.to_ascii_lowercase().contains("authorization: bearer fresh-rotated-cli-token"));
         assert!(!req.contains("stale-vault-token"));
+        // T14.2: identifies itself honestly and never impersonates Claude Code.
+        let lower = req.to_ascii_lowercase();
+        assert!(lower.contains(&format!(
+            "user-agent: usagepulse/{}",
+            env!("CARGO_PKG_VERSION")
+        )));
+        assert!(!lower.contains("claude-code"));
+        assert!(!lower.contains("claude-cli"));
         assert_eq!(outcome.snapshot.windows.len(), 1);
         assert_eq!(outcome.snapshot.windows[0].used_percent, 22.0);
         // Legacy vault entry must be deleted.
@@ -503,6 +517,36 @@ mod tests {
         match err {
             ProviderFetchError::SourceNotRunning(msg) => assert_eq!(msg, CLAUDE_CLI_REFRESH_HINT),
             other => panic!("expected SourceNotRunning on CLI 401, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn cli_429_with_zero_retry_after_returns_rate_limited() {
+        let home = tempdir().unwrap();
+        let future_ms = Utc::now().timestamp_millis() + 3_600_000;
+        write_claude_creds(home.path(), "limited-token", future_ms, None, None);
+
+        let acct = sample_claude_cli_account();
+        let vault = InMemoryVault::new();
+        // Field response of `/api/oauth/usage` under rate limiting (header appended to the status line).
+        let (url, server) = serve_once(
+            "/api/oauth/usage",
+            "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0",
+            r#"{"error":{"message":"Rate limited. Please try again later.","type":"rate_limit_error"}}"#,
+        )
+        .await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let err = fetch_claude_cli_quota_with_endpoint(&http, &acct, home.path(), &vault, &url)
+            .await
+            .err()
+            .expect("429 must return error");
+        server.await.unwrap();
+
+        match err {
+            ProviderFetchError::RateLimited {
+                retry_after_seconds,
+            } => assert_eq!(retry_after_seconds, Some(0)),
+            other => panic!("expected RateLimited on CLI 429, got {other:?}"),
         }
     }
 }

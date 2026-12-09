@@ -100,19 +100,29 @@ pub fn parse_retry_after_header(headers: &HeaderMap, now: DateTime<Utc>) -> Opti
     None
 }
 
-/// Computes backoff delay in seconds per AGENTS.md Section 4 & PROVIDER_SPECS.md Section 3:
-/// - With `Retry-After`: `max(retry_after, 60) + jitter(0..=10)`
-/// - Exponential backoff: `min(1800, 60 * 2^attempt) + jitter(0..=15)`
-pub fn compute_backoff_delay_seconds(attempt: u32, retry_after_seconds: Option<u64>) -> u64 {
-    let mut rng = rand::thread_rng();
-    if let Some(ra) = retry_after_seconds {
-        let jitter: u64 = rng.gen_range(0..=10);
-        return ra.max(60).saturating_add(jitter);
-    }
-    let exp_shift = attempt.min(5);
-    let base = (60u64.saturating_mul(1u64 << exp_shift)).min(1800);
-    let jitter: u64 = rng.gen_range(0..=15);
-    base.saturating_add(jitter)
+/// Shortest error backoff in seconds.
+pub const MIN_BACKOFF_SECONDS: u64 = 60;
+/// Longest escalated error backoff in seconds (a longer server `Retry-After` is still honored).
+pub const MAX_BACKOFF_SECONDS: u64 = 1800;
+
+/// Computes the error backoff delay in seconds (AGENTS.md §4, PROVIDER_SPECS.md §3, T14.2):
+/// `max(retryAfter, min(1800, base · 2^attempt)) + jitter(0..=15)` with `base = max(60, base_seconds)`.
+/// - The delay escalates on every consecutive failure even when the server sends `Retry-After`:
+///   Anthropic's `/api/oauth/usage` answers `429` with `retry-after: 0`, which used to pin
+///   retries to ~60s forever. A short or zero `Retry-After` never shortens the backoff.
+/// - A `Retry-After` longer than the escalated delay is honored as-is.
+pub fn compute_backoff_delay_seconds(
+    attempt: u32,
+    retry_after_seconds: Option<u64>,
+    base_seconds: u64,
+) -> u64 {
+    let base = base_seconds.max(MIN_BACKOFF_SECONDS);
+    let escalated = base
+        .saturating_mul(1u64 << attempt.min(5))
+        .min(MAX_BACKOFF_SECONDS);
+    let delay = retry_after_seconds.map_or(escalated, |ra| ra.max(escalated));
+    let jitter: u64 = rand::thread_rng().gen_range(0..=15);
+    delay.saturating_add(jitter)
 }
 
 pub fn clamp_pct(val: f64) -> f64 {
@@ -242,10 +252,37 @@ mod tests {
         let parsed = parse_retry_after_header(&headers, Utc::now());
         assert_eq!(parsed, Some(120));
 
-        let d0 = compute_backoff_delay_seconds(0, Some(120));
-        assert!((120..=130).contains(&d0));
+        let d0 = compute_backoff_delay_seconds(0, Some(120), MIN_BACKOFF_SECONDS);
+        assert!((120..=135).contains(&d0));
 
-        let d_cap = compute_backoff_delay_seconds(9, None);
+        let d_cap = compute_backoff_delay_seconds(9, None, MIN_BACKOFF_SECONDS);
         assert!((1800..=1815).contains(&d_cap));
+    }
+
+    #[test]
+    fn zero_retry_after_never_pins_backoff_and_delay_keeps_escalating() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, HeaderValue::from_static("0"));
+        assert_eq!(parse_retry_after_header(&headers, Utc::now()), Some(0));
+
+        // `delay` within `lo..=lo + 15s jitter`.
+        let within = |delay: u64, lo: u64| (lo..=lo + 15).contains(&delay);
+
+        // Default sources: 60 → 120 → 240 even when the server sends `retry-after: 0`.
+        assert!(within(compute_backoff_delay_seconds(0, Some(0), 60), 60));
+        assert!(within(compute_backoff_delay_seconds(1, Some(0), 60), 120));
+        assert!(within(compute_backoff_delay_seconds(2, Some(5), 60), 240));
+        // A base below 60s is raised to 60s.
+        assert!(within(compute_backoff_delay_seconds(0, None, 5), 60));
+
+        // Claude Code (`cli_oauth`) starts at its 5-minute floor: 300 → 600 → 1200 → 1800 cap.
+        assert!(within(compute_backoff_delay_seconds(0, Some(0), 300), 300));
+        assert!(within(compute_backoff_delay_seconds(1, Some(0), 300), 600));
+        assert!(within(compute_backoff_delay_seconds(2, None, 300), 1200));
+        assert!(within(compute_backoff_delay_seconds(3, Some(0), 300), 1800));
+        assert!(within(compute_backoff_delay_seconds(40, None, 300), 1800));
+
+        // A server `Retry-After` longer than the escalated delay is honored beyond the cap.
+        assert!(within(compute_backoff_delay_seconds(0, Some(3600), 300), 3600));
     }
 }

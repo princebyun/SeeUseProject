@@ -364,6 +364,7 @@ describe("UI_DATA_SPEC.md §7 Refresh Status (Asia/Seoul KST)", () => {
         effectiveIntervalSeconds: 30,
         intervalFloorApplied: false,
         pollState: "scheduled",
+        manualRefreshCooldownSeconds: 5,
       },
     ]);
     expect(Object.keys(map)).toEqual(["a"]);

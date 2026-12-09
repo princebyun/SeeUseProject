@@ -389,7 +389,9 @@ pub struct AppSettings {
 pub const DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 30;
 /// Lowest selectable interval (T14.1 removed the `15초` option); saved lower values normalize up.
 pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 30;
-pub const MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS: u64 = 30;
+/// Claude Code (`cli_oauth`) polls `api.anthropic.com/api/oauth/usage`, which rate-limits
+/// aggressively (Claude Code itself calls it too): poll it at most every 5 minutes (T14.2).
+pub const MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS: u64 = 300;
 pub const LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 180;
 
 pub const DEFAULT_WIDGET_OPACITY: f64 = 0.92;
@@ -477,6 +479,8 @@ pub struct AccountPollStatus {
     /// Earliest time of the next automatic poll; `None` when `pollState == "paused"`.
     pub next_poll_at: Option<String>,
     pub poll_state: PollState,
+    /// Minimum seconds between manual refreshes of this account (longer for Claude Code).
+    pub manual_refresh_cooldown_seconds: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

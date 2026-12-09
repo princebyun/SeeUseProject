@@ -1,7 +1,8 @@
+use crate::events::emit_settings_updated;
 use crate::models::AppSettings;
 use crate::storage::AppStorage;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size};
+use tauri::{AppHandle, LogicalSize, Manager, Size};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 pub fn target_widget_size(settings: &AppSettings) -> (f64, f64) {
@@ -51,7 +52,7 @@ pub fn set_click_through_state(
         .update_settings(settings)
         .map_err(|e| e.to_string())?;
     apply_widget_window_state(app, &saved);
-    let _ = app.emit("usagepulse://settings-updated", &saved);
+    emit_settings_updated(app, &saved);
     Ok(saved)
 }
 
@@ -74,7 +75,7 @@ pub fn set_expanded_state(
         .update_settings(settings)
         .map_err(|e| e.to_string())?;
     apply_widget_window_state(app, &saved);
-    let _ = app.emit("usagepulse://settings-updated", &saved);
+    emit_settings_updated(app, &saved);
     Ok(saved)
 }
 

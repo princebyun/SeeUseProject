@@ -3,6 +3,7 @@ pub mod claude;
 pub mod gemini;
 pub mod scheduler;
 
+use crate::models::AuthStatus;
 use chrono::{DateTime, Utc};
 use rand::Rng;
 use reqwest::header::HeaderMap;
@@ -24,6 +25,50 @@ pub enum ProviderFetchError {
     Network(String),
     #[error("response parse error: {0}")]
     Parse(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorDisposition {
+    Backoff {
+        status: AuthStatus,
+        retry_after_seconds: Option<u64>,
+    },
+    AuthExpired,
+    LocalSourceHint,
+}
+
+impl ProviderFetchError {
+    /// Maps a fetch error to its scheduler state transition and user-facing snapshot message.
+    /// Local-source errors emit their raw Korean hint; remote errors emit `Display`.
+    pub fn disposition(&self) -> (ErrorDisposition, String) {
+        match self {
+            ProviderFetchError::RateLimited {
+                retry_after_seconds,
+            } => (
+                ErrorDisposition::Backoff {
+                    status: AuthStatus::RateLimited,
+                    retry_after_seconds: *retry_after_seconds,
+                },
+                self.to_string(),
+            ),
+            ProviderFetchError::ServerError(_)
+            | ProviderFetchError::Network(_)
+            | ProviderFetchError::Parse(_) => (
+                ErrorDisposition::Backoff {
+                    status: AuthStatus::Error,
+                    retry_after_seconds: None,
+                },
+                self.to_string(),
+            ),
+            ProviderFetchError::AuthExpired(_) => {
+                (ErrorDisposition::AuthExpired, self.to_string())
+            }
+            ProviderFetchError::SourceNotRunning(msg)
+            | ProviderFetchError::LocalUnauthorized(msg) => {
+                (ErrorDisposition::LocalSourceHint, msg.clone())
+            }
+        }
+    }
 }
 
 pub fn parse_retry_after_header(headers: &HeaderMap, now: DateTime<Utc>) -> Option<u64> {

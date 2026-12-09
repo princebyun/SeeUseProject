@@ -1,3 +1,4 @@
+use crate::events::emit_account_updated;
 use crate::models::{normalize_alias, AuthMethod, ProviderAccount, ProviderType};
 use crate::storage::AppStorage;
 use crate::tokens::pricing::{
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
@@ -347,7 +348,7 @@ pub fn launch_claude_webview_login(
                     storage.as_ref(),
                     vault.as_ref(),
                 ) {
-                    let _ = app.emit("usagepulse://accounts-updated", &saved);
+                    emit_account_updated(&app, &saved);
                 }
                 let _ = login_window.close();
                 break;

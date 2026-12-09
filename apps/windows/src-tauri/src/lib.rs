@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod events;
 pub mod models;
 pub mod net_diag;
 pub mod providers;
@@ -14,6 +15,7 @@ use auth::{
     DetectedCliCredentials,
 };
 use chrono::{Local, NaiveDate};
+use events::{broadcast_state, emit_account_updated, emit_settings_updated, poll_and_broadcast};
 use models::{
     normalize_alias, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState,
     ProviderAccount, ProviderType,
@@ -24,7 +26,7 @@ use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use storage::AppStorage;
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Manager, State, WindowEvent};
 use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
     build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics,
@@ -226,9 +228,9 @@ async fn connect_antigravity_account(
         .cloned()
         .unwrap_or(saved);
 
-    refresh_tray_from_state(&app, &refreshed_state);
-    let _ = app.emit("usagepulse://accounts-updated", &final_acct);
-    let _ = app.emit("usagepulse://quotas-updated", &refreshed_state);
+    // Preserve event ordering: accounts-updated before quotas-updated
+    emit_account_updated(&app, &final_acct);
+    broadcast_state(&app, &refreshed_state);
     Ok(final_acct)
 }
 
@@ -241,7 +243,7 @@ fn import_claude_cli_account(
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     let acct =
         import_claude_cli_from_home(&home, &alias, &services.storage).map_err(|e| e.to_string())?;
-    let _ = app.emit("usagepulse://accounts-updated", &acct);
+    emit_account_updated(&app, &acct);
     Ok(acct)
 }
 
@@ -254,7 +256,7 @@ fn import_gemini_cli_account(
     let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
     let acct =
         import_gemini_cli_from_home(&home, &alias, &services.storage).map_err(|e| e.to_string())?;
-    let _ = app.emit("usagepulse://accounts-updated", &acct);
+    emit_account_updated(&app, &acct);
     Ok(acct)
 }
 
@@ -274,18 +276,8 @@ fn open_claude_webview_login(
 }
 
 #[tauri::command]
-async fn refresh_all_quotas(
-    app: AppHandle,
-    services: State<'_, AppServices>,
-) -> Result<PersistedState, String> {
-    services
-        .scheduler
-        .poll_all_due(true, services.storage.as_ref(), services.vault.as_ref())
-        .await;
-    let state = services.storage.get_state_snapshot();
-    refresh_tray_from_state(&app, &state);
-    let _ = app.emit("usagepulse://quotas-updated", &state);
-    Ok(state)
+async fn refresh_all_quotas(app: AppHandle) -> Result<PersistedState, String> {
+    Ok(poll_and_broadcast(&app, true, false).await)
 }
 
 #[tauri::command]
@@ -308,10 +300,10 @@ async fn refresh_account_quota(
             services.storage.as_ref(),
             services.vault.as_ref(),
         )
-        .await;
+        .await
+        .into_snapshot();
     let next_state = services.storage.get_state_snapshot();
-    refresh_tray_from_state(&app, &next_state);
-    let _ = app.emit("usagepulse://quotas-updated", next_state);
+    broadcast_state(&app, &next_state);
     Ok(snap)
 }
 
@@ -333,7 +325,7 @@ fn add_claude_session_account(
         services.vault.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    let _ = app.emit("usagepulse://accounts-updated", &saved);
+    emit_account_updated(&app, &saved);
     Ok(saved)
 }
 
@@ -368,7 +360,9 @@ fn update_account_metadata(
         .storage
         .upsert_account(updated)
         .map_err(|e| e.to_string())?;
-    let _ = app.emit("usagepulse://accounts-updated", &saved);
+    // B9: refresh tray immediately when account metadata/enabled state changes
+    refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
+    emit_account_updated(&app, &saved);
     Ok(saved)
 }
 
@@ -394,8 +388,7 @@ fn delete_account(
         .remove_account(&account_id)
         .map_err(|e| e.to_string())?;
     let next_state = services.storage.get_state_snapshot();
-    refresh_tray_from_state(&app, &next_state);
-    let _ = app.emit("usagepulse://quotas-updated", next_state);
+    broadcast_state(&app, &next_state);
     Ok(removed)
 }
 
@@ -411,7 +404,7 @@ fn save_app_settings(
         .map_err(|e| e.to_string())?;
     apply_widget_window_state(&app, &saved);
     refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
-    let _ = app.emit("usagepulse://settings-updated", &saved);
+    emit_settings_updated(&app, &saved);
     Ok(saved)
 }
 
@@ -444,7 +437,7 @@ fn save_widget_size(
         .storage
         .update_widget_size(width, height)
         .map_err(|e| e.to_string())?;
-    let _ = app.emit("usagepulse://settings-updated", &saved);
+    emit_settings_updated(&app, &saved);
     Ok(saved)
 }
 
@@ -485,18 +478,8 @@ pub fn run() {
             let initial_settings = svc.storage.get_state_snapshot().settings;
             apply_widget_window_state(&handle, &initial_settings);
             register_click_through_hotkey(&handle, Arc::clone(&svc.storage));
-            setup_system_tray(
-                &handle,
-                Arc::clone(&svc.storage),
-                Arc::clone(&svc.vault),
-                Arc::clone(&svc.scheduler),
-            )?;
-            spawn_background_polling_loop(
-                handle,
-                Arc::clone(&svc.scheduler),
-                Arc::clone(&svc.storage),
-                Arc::clone(&svc.vault),
-            );
+            setup_system_tray(&handle)?;
+            spawn_background_polling_loop(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -1,4 +1,5 @@
 use crate::auth::resolve_user_home_dir;
+use crate::events::poll_and_broadcast;
 use crate::models::{
     AccountQuotaSnapshot, AuthMethod, AuthStatus, ProviderAccount, ProviderType,
     MIN_POLLING_INTERVAL_SECONDS, MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
@@ -10,19 +11,41 @@ use crate::providers::claude::{
 use crate::providers::gemini::{
     fetch_gemini_cli_quota_from_home, GEMINI_CLI_REFRESH_HINT, LEGACY_OAUTH_PKCE_HINT,
 };
-use crate::providers::{compute_backoff_delay_seconds, ProviderFetchError};
+use crate::providers::{compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError};
 use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
 use crate::vault::CredentialVault;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
-const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
+pub const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
 const BACKGROUND_TICK_SECS: u64 = 5;
+
+#[derive(Debug, Clone)]
+pub enum PollOutcome {
+    Fetched(AccountQuotaSnapshot),
+    Skipped,
+}
+
+impl PollOutcome {
+    pub fn into_snapshot(self) -> Option<AccountQuotaSnapshot> {
+        match self {
+            PollOutcome::Fetched(snap) => Some(snap),
+            PollOutcome::Skipped => None,
+        }
+    }
+}
+
+struct FetchOutcome {
+    snapshot: AccountQuotaSnapshot,
+    discovered_org_id: Option<String>,
+    discovered_plan_label: Option<String>,
+    discovered_email: Option<String>,
+}
 
 /// Applies provider-discovered metadata onto `account` after a successful poll (B4 / D2):
 /// - Replaces `None` or catalog placeholder plans (e.g., `"Claude Pro / Max"`) with the discovered
@@ -98,13 +121,20 @@ impl QuotaScheduler {
         }
     }
 
+    fn reset_failure_counter(&self, account_id: &str) {
+        let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
+        if let Some(entry) = guard.get_mut(account_id) {
+            entry.consecutive_failures = 0;
+        }
+    }
+
     pub async fn poll_account(
         &self,
         account: ProviderAccount,
         is_manual: bool,
         storage: &AppStorage,
         vault: &dyn CredentialVault,
-    ) -> Option<AccountQuotaSnapshot> {
+    ) -> PollOutcome {
         let home = resolve_user_home_dir().ok();
         self.poll_account_with_home(account, is_manual, storage, vault, home.as_deref())
             .await
@@ -117,12 +147,12 @@ impl QuotaScheduler {
         storage: &AppStorage,
         vault: &dyn CredentialVault,
         home_dir: Option<&Path>,
-    ) -> Option<AccountQuotaSnapshot> {
+    ) -> PollOutcome {
         if !account.enabled {
-            return None;
+            return PollOutcome::Skipped;
         }
         if !is_manual && account.auth_status == AuthStatus::AuthExpired {
-            return None;
+            return PollOutcome::Skipped;
         }
 
         let now = Utc::now();
@@ -136,20 +166,20 @@ impl QuotaScheduler {
             if let Some(backoff_str) = &account.backoff_until {
                 if let Ok(until_dt) = DateTime::parse_from_rfc3339(backoff_str) {
                     if now < until_dt.with_timezone(&Utc) {
-                        return None;
+                        return PollOutcome::Skipped;
                     }
                 }
             }
         }
 
-        // Enforce 5s manual refresh cooldown per account
+        // Enforce manual refresh cooldown per account (`MANUAL_REFRESH_COOLDOWN_SECS` = 5s)
         {
             let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
             let entry = guard.entry(account.account_id.clone()).or_default();
             if is_manual {
                 if let Some(last_manual) = entry.last_manual_at {
                     if (now - last_manual).num_seconds() < MANUAL_REFRESH_COOLDOWN_SECS {
-                        return None;
+                        return PollOutcome::Skipped;
                     }
                 }
                 entry.last_manual_at = Some(now);
@@ -160,90 +190,96 @@ impl QuotaScheduler {
         // Branch on (provider, auth_method) BEFORE vault lookup:
         // - AntigravityLocal, Gemini CliOauth, and Claude CliOauth read local files directly with NO vault copy.
         // - Legacy Gemini OauthPkce is no longer supported (keep visible, pause polling).
-        let fetch_result: Result<
-            (AccountQuotaSnapshot, Option<String>, Option<String>, Option<String>),
-            ProviderFetchError,
-        > = match (account.provider, account.auth_method) {
-            (ProviderType::Gemini, AuthMethod::AntigravityLocal) => match home_dir {
-                Some(dir) => fetch_antigravity_quota_from_home(&account.account_id, dir)
-                    .await
-                    .map(|o| {
-                        (
-                            o.snapshot,
-                            None,
-                            o.discovered_plan_label,
-                            o.discovered_email,
-                        )
-                    }),
-                None => Err(ProviderFetchError::SourceNotRunning(
-                    crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT.to_string(),
-                )),
-            },
-            (ProviderType::Gemini, AuthMethod::CliOauth) => match home_dir {
-                Some(dir) => {
-                    fetch_gemini_cli_quota_from_home(&self.http, &account, dir, vault)
+        let fetch_result: Result<FetchOutcome, ProviderFetchError> =
+            match (account.provider, account.auth_method) {
+                (ProviderType::Gemini, AuthMethod::AntigravityLocal) => match home_dir {
+                    Some(dir) => fetch_antigravity_quota_from_home(&account.account_id, dir)
                         .await
-                        .map(|o| (o.snapshot, None, o.discovered_plan_label, None))
-                }
-                None => Err(ProviderFetchError::SourceNotRunning(
-                    GEMINI_CLI_REFRESH_HINT.to_string(),
-                )),
-            },
-            (ProviderType::Gemini, AuthMethod::OauthPkce) => Err(
-                ProviderFetchError::AuthExpired(LEGACY_OAUTH_PKCE_HINT.to_string()),
-            ),
-            (ProviderType::Claude, AuthMethod::CliOauth) => match home_dir {
-                Some(dir) => {
-                    fetch_claude_cli_quota_from_home(&self.http, &account, dir, vault)
-                        .await
-                        .map(|o| (o.snapshot, o.discovered_org_id, o.discovered_plan_label, None))
-                }
-                None => Err(ProviderFetchError::SourceNotRunning(
-                    CLAUDE_CLI_REFRESH_HINT.to_string(),
-                )),
-            },
-            (ProviderType::Claude, _) | (ProviderType::Gemini, AuthMethod::WebSession) => {
-                let creds = match vault.get_credentials(account.provider, &account.account_id) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        let mut updated = account.clone();
-                        updated.auth_status = AuthStatus::AuthExpired;
-                        let _ = storage.upsert_account(updated);
-                        return self.mark_stale_snapshot(
-                            storage,
-                            &account,
-                            format!("저장된 인증 정보가 없습니다: {e}"),
-                        );
+                        .map(|o| FetchOutcome {
+                            snapshot: o.snapshot,
+                            discovered_org_id: None,
+                            discovered_plan_label: o.discovered_plan_label,
+                            discovered_email: o.discovered_email,
+                        }),
+                    None => Err(ProviderFetchError::SourceNotRunning(
+                        crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT.to_string(),
+                    )),
+                },
+                (ProviderType::Gemini, AuthMethod::CliOauth) => match home_dir {
+                    Some(dir) => {
+                        fetch_gemini_cli_quota_from_home(&self.http, &account, dir, vault)
+                            .await
+                            .map(|o| FetchOutcome {
+                                snapshot: o.snapshot,
+                                discovered_org_id: None,
+                                discovered_plan_label: o.discovered_plan_label,
+                                discovered_email: None,
+                            })
                     }
-                };
+                    None => Err(ProviderFetchError::SourceNotRunning(
+                        GEMINI_CLI_REFRESH_HINT.to_string(),
+                    )),
+                },
+                (ProviderType::Gemini, AuthMethod::OauthPkce) => Err(
+                    ProviderFetchError::AuthExpired(LEGACY_OAUTH_PKCE_HINT.to_string()),
+                ),
+                (ProviderType::Claude, AuthMethod::CliOauth) => match home_dir {
+                    Some(dir) => {
+                        fetch_claude_cli_quota_from_home(&self.http, &account, dir, vault)
+                            .await
+                            .map(|o| FetchOutcome {
+                                snapshot: o.snapshot,
+                                discovered_org_id: o.discovered_org_id,
+                                discovered_plan_label: o.discovered_plan_label,
+                                discovered_email: None,
+                            })
+                    }
+                    None => Err(ProviderFetchError::SourceNotRunning(
+                        CLAUDE_CLI_REFRESH_HINT.to_string(),
+                    )),
+                },
+                (ProviderType::Claude, _) | (ProviderType::Gemini, AuthMethod::WebSession) => {
+                    let creds = match vault.get_credentials(account.provider, &account.account_id) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let mut updated = account.clone();
+                            updated.auth_status = AuthStatus::AuthExpired;
+                            let _ = storage.upsert_account(updated);
+                            return PollOutcome::Fetched(self.mark_stale_snapshot(
+                                storage,
+                                &account,
+                                format!("저장된 인증 정보가 없습니다: {e}"),
+                            ));
+                        }
+                    };
 
-                fetch_claude_quota(&self.http, &account, &creds)
-                    .await
-                    .map(|o| (o.snapshot, o.discovered_org_id, o.discovered_plan_label, None))
-            }
-        };
+                    fetch_claude_quota(&self.http, &account, &creds)
+                        .await
+                        .map(|o| FetchOutcome {
+                            snapshot: o.snapshot,
+                            discovered_org_id: o.discovered_org_id,
+                            discovered_plan_label: o.discovered_plan_label,
+                            discovered_email: None,
+                        })
+                }
+            };
 
         match fetch_result {
-            Ok((snapshot, discovered_org, discovered_plan, discovered_email)) => {
-                {
-                    let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
-                    if let Some(entry) = guard.get_mut(&account.account_id) {
-                        entry.consecutive_failures = 0;
-                    }
-                }
+            Ok(outcome) => {
+                self.reset_failure_counter(&account.account_id);
                 let mut updated = account.clone();
                 updated.auth_status = AuthStatus::Active;
                 updated.backoff_until = None;
-                updated.last_success_at = Some(snapshot.fetched_at.clone());
+                updated.last_success_at = Some(outcome.snapshot.fetched_at.clone());
                 apply_discovered_metadata(
                     &mut updated,
-                    discovered_org,
-                    discovered_plan,
-                    discovered_email,
+                    outcome.discovered_org_id,
+                    outcome.discovered_plan_label,
+                    outcome.discovered_email,
                 );
                 let _ = storage.upsert_account(updated);
-                let _ = storage.save_snapshot(snapshot.clone());
-                Some(snapshot)
+                let _ = storage.save_snapshot(outcome.snapshot.clone());
+                PollOutcome::Fetched(outcome.snapshot)
             }
             Err(err) => {
                 let attempt = {
@@ -255,51 +291,30 @@ impl QuotaScheduler {
                 };
 
                 let mut updated = account.clone();
-                let error_message = match &err {
-                    ProviderFetchError::RateLimited {
+                let (disposition, error_message) = err.disposition();
+                match disposition {
+                    ErrorDisposition::Backoff {
+                        status,
                         retry_after_seconds,
                     } => {
-                        let delay = compute_backoff_delay_seconds(attempt, *retry_after_seconds);
+                        let delay = compute_backoff_delay_seconds(attempt, retry_after_seconds);
                         let until = now + ChronoDuration::seconds(delay as i64);
-                        updated.auth_status = AuthStatus::RateLimited;
+                        updated.auth_status = status;
                         updated.backoff_until = Some(until.to_rfc3339());
-                        err.to_string()
                     }
-                    ProviderFetchError::ServerError(_) => {
-                        let delay = compute_backoff_delay_seconds(attempt, None);
-                        let until = now + ChronoDuration::seconds(delay as i64);
-                        updated.auth_status = AuthStatus::Error;
-                        updated.backoff_until = Some(until.to_rfc3339());
-                        err.to_string()
-                    }
-                    ProviderFetchError::AuthExpired(_) => {
+                    ErrorDisposition::AuthExpired => {
                         updated.auth_status = AuthStatus::AuthExpired;
                         updated.backoff_until = None;
-                        err.to_string()
                     }
-                    ProviderFetchError::SourceNotRunning(msg)
-                    | ProviderFetchError::LocalUnauthorized(msg) => {
-                        // Local source unavailable or CSRF rotated: stay Active, keep normal poll interval.
-                        {
-                            let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
-                            if let Some(entry) = guard.get_mut(&account.account_id) {
-                                entry.consecutive_failures = 0;
-                            }
-                        }
+                    ErrorDisposition::LocalSourceHint => {
+                        // Local/CLI source unavailable or rotated: stay Active, keep normal poll interval.
+                        self.reset_failure_counter(&account.account_id);
                         updated.auth_status = AuthStatus::Active;
                         updated.backoff_until = None;
-                        msg.clone()
                     }
-                    ProviderFetchError::Network(_) | ProviderFetchError::Parse(_) => {
-                        let delay = compute_backoff_delay_seconds(attempt, None);
-                        let until = now + ChronoDuration::seconds(delay as i64);
-                        updated.auth_status = AuthStatus::Error;
-                        updated.backoff_until = Some(until.to_rfc3339());
-                        err.to_string()
-                    }
-                };
+                }
                 let _ = storage.upsert_account(updated);
-                self.mark_stale_snapshot(storage, &account, error_message)
+                PollOutcome::Fetched(self.mark_stale_snapshot(storage, &account, error_message))
             }
         }
     }
@@ -309,6 +324,18 @@ impl QuotaScheduler {
         is_manual: bool,
         storage: &AppStorage,
         vault: &dyn CredentialVault,
+    ) -> Vec<AccountQuotaSnapshot> {
+        let home = resolve_user_home_dir().ok();
+        self.poll_all_due_with_home(is_manual, storage, vault, home.as_deref())
+            .await
+    }
+
+    pub async fn poll_all_due_with_home(
+        &self,
+        is_manual: bool,
+        storage: &AppStorage,
+        vault: &dyn CredentialVault,
+        home_dir: Option<&Path>,
     ) -> Vec<AccountQuotaSnapshot> {
         let state = storage.get_state_snapshot();
         let configured_interval_secs = state.settings.polling_interval_seconds;
@@ -336,7 +363,10 @@ impl QuotaScheduler {
                     continue;
                 }
             }
-            if let Some(snap) = self.poll_account(account, is_manual, storage, vault).await {
+            if let PollOutcome::Fetched(snap) = self
+                .poll_account_with_home(account, is_manual, storage, vault, home_dir)
+                .await
+            {
                 results.push(snap);
             }
         }
@@ -348,7 +378,7 @@ impl QuotaScheduler {
         storage: &AppStorage,
         account: &ProviderAccount,
         error_message: String,
-    ) -> Option<AccountQuotaSnapshot> {
+    ) -> AccountQuotaSnapshot {
         let existing = storage
             .get_state_snapshot()
             .snapshots
@@ -371,7 +401,7 @@ impl QuotaScheduler {
             },
         };
         let _ = storage.save_snapshot(stale.clone());
-        Some(stale)
+        stale
     }
 }
 
@@ -381,35 +411,16 @@ impl Default for QuotaScheduler {
     }
 }
 
-pub fn spawn_background_polling_loop(
-    app: AppHandle,
-    scheduler: Arc<QuotaScheduler>,
-    storage: Arc<AppStorage>,
-    vault: Arc<dyn CredentialVault>,
-) {
+pub fn spawn_background_polling_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Initial poll shortly after startup
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let initial = scheduler
-            .poll_all_due(false, storage.as_ref(), vault.as_ref())
-            .await;
-        if !initial.is_empty() {
-            let snap = storage.get_state_snapshot();
-            crate::tray::refresh_tray_from_state(&app, &snap);
-            let _ = app.emit("usagepulse://quotas-updated", snap);
-        }
+        let _ = poll_and_broadcast(&app, false, true).await;
 
         let mut ticker = tokio::time::interval(Duration::from_secs(BACKGROUND_TICK_SECS));
         loop {
             ticker.tick().await;
-            let updated = scheduler
-                .poll_all_due(false, storage.as_ref(), vault.as_ref())
-                .await;
-            if !updated.is_empty() {
-                let snap = storage.get_state_snapshot();
-                crate::tray::refresh_tray_from_state(&app, &snap);
-                let _ = app.emit("usagepulse://quotas-updated", snap);
-            }
+            let _ = poll_and_broadcast(&app, false, true).await;
         }
     });
 }
@@ -474,6 +485,7 @@ mod tests {
         let snap = scheduler
             .poll_account_with_home(acct.clone(), true, &storage, &vault, Some(fake_home.path()))
             .await
+            .into_snapshot()
             .unwrap();
 
         // Retains previous window data, marks stale with notice
@@ -531,6 +543,7 @@ mod tests {
                 Some(fake_home.path()),
             )
             .await
+            .into_snapshot()
             .unwrap();
 
         assert!(snap.is_stale);
@@ -596,7 +609,13 @@ mod tests {
                 Some(fake_home.path()),
             )
             .await;
-        assert!(outcome.is_none());
+        assert!(matches!(outcome, PollOutcome::Skipped));
+
+        // B5: poll_all_due MUST return empty while accounts are in backoff (prevents 5s redraw/broadcast spam).
+        let bg_updated = scheduler
+            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(bg_updated.is_empty());
 
         let persisted = storage.get_state_snapshot();
         let saved = persisted
@@ -641,6 +660,7 @@ mod tests {
         let snap = scheduler
             .poll_account_with_home(acct, true, &storage, &vault, Some(fake_home.path()))
             .await
+            .into_snapshot()
             .unwrap();
         assert!(snap.is_stale);
         assert_eq!(snap.error_message.as_deref(), Some(CLAUDE_CLI_REFRESH_HINT));

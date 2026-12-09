@@ -1,15 +1,13 @@
+use crate::events::poll_and_broadcast;
 use crate::models::{PersistedState, QuotaDisplayMode};
-use crate::providers::scheduler::QuotaScheduler;
-use crate::storage::AppStorage;
-use crate::vault::CredentialVault;
 use crate::widget::{
     show_and_focus_dashboard, toggle_click_through_state, toggle_widget_visibility,
 };
-use std::sync::Arc;
+use crate::AppServices;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Manager};
 
 pub const TRAY_ID: &str = "usagepulse-tray";
 const ICON_SIZE: usize = 32;
@@ -197,12 +195,7 @@ pub fn refresh_tray_from_state(app: &AppHandle, state: &PersistedState) {
     let _ = tray.set_tooltip(Some(tooltip));
 }
 
-pub fn setup_system_tray(
-    app: &AppHandle,
-    storage: Arc<AppStorage>,
-    vault: Arc<dyn CredentialVault>,
-    scheduler: Arc<QuotaScheduler>,
-) -> tauri::Result<()> {
+pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open_dashboard", "대시보드 열기", true, None::<&str>)?;
     let widget_item = MenuItem::with_id(
         app,
@@ -234,7 +227,7 @@ pub fn setup_system_tray(
         ],
     )?;
 
-    let initial_state = storage.get_state_snapshot();
+    let initial_state = app.state::<AppServices>().storage.get_state_snapshot();
     let initial_peak = compute_peak_used_across_accounts(&initial_state);
     let initial_rgba =
         render_tray_badge_rgba(initial_peak, initial_state.settings.quota_display_mode);
@@ -253,18 +246,13 @@ pub fn setup_system_tray(
                 toggle_widget_visibility(app_handle);
             }
             "toggle_click_through" => {
-                let _ = toggle_click_through_state(app_handle, storage.as_ref());
+                let svc = app_handle.state::<AppServices>();
+                let _ = toggle_click_through_state(app_handle, svc.storage.as_ref());
             }
             "refresh_now" => {
                 let app_clone = app_handle.clone();
-                let st = Arc::clone(&storage);
-                let vt = Arc::clone(&vault);
-                let sc = Arc::clone(&scheduler);
                 tauri::async_runtime::spawn(async move {
-                    sc.poll_all_due(true, st.as_ref(), vt.as_ref()).await;
-                    let snapshot_state = st.get_state_snapshot();
-                    refresh_tray_from_state(&app_clone, &snapshot_state);
-                    let _ = app_clone.emit("usagepulse://quotas-updated", &snapshot_state);
+                    let _ = poll_and_broadcast(&app_clone, true, false).await;
                 });
             }
             "quit" => {

@@ -32,25 +32,29 @@ class QuotaParsingAndBackoffTest {
 
     @Test
     fun backoffRespectsRetryAfterAnd30MinuteCeiling() {
-        val dRetry = QuotaRepository.computeBackoffSeconds(0, 150L)
+        val dRetry = QuotaRepository.computeRateLimitBackoffSeconds(150L)
         assertTrue(dRetry in 150L..165L)
 
-        val dMax = QuotaRepository.computeBackoffSeconds(9, null)
+        val dMax = QuotaRepository.computeErrorBackoffSeconds(9)
         assertTrue(dMax in 1800L..1815L)
     }
 
     @Test
-    fun zeroOrShortRetryAfterStillEscalatesBackoff() {
-        // `delay` within `lo..lo + 15s jitter` (PROVIDER_SPECS.md §3, T14.4).
+    fun rateLimitDelayIsFixedWhileErrorBackoffEscalates() {
+        // `delay` within `lo..lo + 15s jitter` (PROVIDER_SPECS.md §3, T15.2).
         fun within(delay: Long, lo: Long) = delay in lo..(lo + 15L)
 
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(0, 0L), 60L))
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(1, 0L), 120L))
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(2, 5L), 240L))
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(3, null), 480L))
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(5, 0L), 1800L))
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(10, 0L), 1800L))
-        // A long server `Retry-After` is still honored beyond the 30-minute cap.
-        assertTrue(within(QuotaRepository.computeBackoffSeconds(0, 3600L), 3600L))
+        // `429`: fixed 60s for `retry-after: 0`, a short value or none — no growth.
+        repeat(5) { assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(0L), 60L)) }
+        assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(5L), 60L))
+        assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(null), 60L))
+        // A long server `Retry-After` is honored as-is.
+        assertTrue(within(QuotaRepository.computeRateLimitBackoffSeconds(3600L), 3600L))
+
+        // `5xx` / network errors keep escalating: 60 → 120 → 240 … → 1800 cap.
+        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(0), 60L))
+        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(1), 120L))
+        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(2), 240L))
+        assertTrue(within(QuotaRepository.computeErrorBackoffSeconds(10), 1800L))
     }
 }

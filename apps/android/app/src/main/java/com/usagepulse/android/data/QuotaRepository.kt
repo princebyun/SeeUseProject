@@ -146,7 +146,11 @@ class QuotaRepository(
         attempt: Int,
         retryAfterSeconds: Long?
     ): ProviderAccount {
-        val delaySec = computeBackoffSeconds(attempt, retryAfterSeconds)
+        val delaySec = if (status == AuthStatus.RATE_LIMITED) {
+            computeRateLimitBackoffSeconds(retryAfterSeconds)
+        } else {
+            computeErrorBackoffSeconds(attempt)
+        }
         return account.copy(
             authStatus = status,
             backoffUntil = Instant.ofEpochMilli(nowMs + delaySec * 1000L).toString()
@@ -178,16 +182,18 @@ class QuotaRepository(
         private const val MAX_BACKOFF_SECONDS = 1800L
 
         /**
-         * PROVIDER_SPECS.md §3 (T14.4, Windows parity):
-         * `max(retryAfter ?: 0, min(1800, 60 * 2^attempt)) + jitter(0..15)`.
-         * The delay escalates on every consecutive failure even when `Retry-After` is present, so a
-         * short or zero `Retry-After` never pins retries to ~60s; a longer one is honored as-is.
+         * `429` retry delay, PROVIDER_SPECS.md §3 (T15.2, Windows parity):
+         * fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` that does not grow with consecutive
+         * `429`s (user decision); a longer `Retry-After` is honored as-is.
          */
-        fun computeBackoffSeconds(attempt: Int, retryAfterSeconds: Long?): Long {
+        fun computeRateLimitBackoffSeconds(retryAfterSeconds: Long?): Long =
+            max(retryAfterSeconds ?: 0L, MIN_BACKOFF_SECONDS) + Random.nextLong(0L, 16L)
+
+        /** `5xx` / network backoff: `min(1800, 60 * 2^attempt) + jitter(0..15)`. */
+        fun computeErrorBackoffSeconds(attempt: Int): Long {
             val shift = attempt.coerceIn(0, 5)
-            val escalated = min(MAX_BACKOFF_SECONDS, MIN_BACKOFF_SECONDS * (1L shl shift))
-            val delay = max(retryAfterSeconds ?: 0L, escalated)
-            return delay + Random.nextLong(0L, 16L)
+            return min(MAX_BACKOFF_SECONDS, MIN_BACKOFF_SECONDS * (1L shl shift)) +
+                Random.nextLong(0L, 16L)
         }
 
         @Volatile

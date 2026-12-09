@@ -54,6 +54,7 @@ import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
+import com.usagepulse.android.core.RefreshStatusFormatter
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
@@ -470,6 +471,16 @@ private fun MobileAccountCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            // UI_DATA_SPEC.md §7.1: last successful refresh time ("마지막 갱신 14:32").
+            RefreshStatusFormatter.formatLastRefreshed(snapshot?.fetchedAt, nowEpochMs)?.let { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.End)
+                )
             }
         }
     }

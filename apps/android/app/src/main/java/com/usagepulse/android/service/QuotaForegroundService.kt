@@ -15,6 +15,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
+import com.usagepulse.android.core.RefreshStatusFormatter
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.data.SecureAccountStore
@@ -30,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 class QuotaForegroundService : Service() {
 
@@ -141,8 +143,13 @@ class QuotaForegroundService : Service() {
         val nowMs = System.currentTimeMillis()
         val lines = buildExpandedLines(enabledAccounts, snapshots, settings.quotaDisplayMode, nowMs)
         val summaryTitle = buildSummaryTitle(peakUsed, settings.quotaDisplayMode)
+        // UI_DATA_SPEC.md §7.1: show when quota data was last refreshed (header time + body line).
+        val lastFetchedMs = RefreshStatusFormatter.latestFetchedAtMs(enabledAccounts, snapshots)
+        val lastRefreshedLine = lastFetchedMs?.let {
+            RefreshStatusFormatter.formatLastRefreshed(Instant.ofEpochMilli(it).toString(), nowMs)
+        }
         val summaryBody = if (lines.isNotEmpty()) {
-            lines.joinToString("\n")
+            (lines + listOfNotNull(lastRefreshedLine)).joinToString("\n")
         } else {
             "Claude 계정을 연결하면 실시간 5h·7d 한도와 리셋 날짜·시각이 표시됩니다."
         }
@@ -157,7 +164,7 @@ class QuotaForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID_STATUS_HEADER)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID_STATUS_HEADER)
             .setSmallIcon(smallIcon)
             .setContentTitle(summaryTitle)
             .setContentText(lines.firstOrNull() ?: summaryBody)
@@ -165,7 +172,11 @@ class QuotaForegroundService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
+            .setShowWhen(lastFetchedMs != null)
+        if (lastFetchedMs != null) {
+            builder.setWhen(lastFetchedMs)
+        }
+        return builder
             .setGroup(GROUP_SLOT_PRIMARY)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

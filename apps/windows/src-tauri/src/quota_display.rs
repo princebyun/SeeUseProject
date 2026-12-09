@@ -1,5 +1,6 @@
 use crate::models::QuotaDisplayMode;
 use crate::providers::clamp_pct;
+use chrono::{DateTime, TimeZone};
 
 pub const WARNING_THRESHOLD_PERCENT: f64 = 70.0;
 pub const CRITICAL_THRESHOLD_PERCENT: f64 = 85.0;
@@ -81,9 +82,62 @@ pub fn format_tray_tooltip(peak_used: Option<f64>, mode: QuotaDisplayMode) -> St
     }
 }
 
+/// `UI_DATA_SPEC.md` §7.1 / §3.4 short local time: `HH:MM` on the same local day as `now`,
+/// otherwise `MM/DD HH:MM`.
+pub fn format_short_local_time<Tz: TimeZone>(target: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if target.date_naive() == now.date_naive() {
+        target.format("%H:%M").to_string()
+    } else {
+        target.format("%m/%d %H:%M").to_string()
+    }
+}
+
+/// Tray tooltip with an extra `마지막 갱신 HH:MM` line (T13.3, `UI_DATA_SPEC.md` §7.1) so hovering
+/// the tray icon shows when quota data was last refreshed.
+pub fn format_tray_tooltip_with_refresh(
+    peak_used: Option<f64>,
+    mode: QuotaDisplayMode,
+    last_refreshed: Option<&str>,
+) -> String {
+    let base = format_tray_tooltip(peak_used, mode);
+    match last_refreshed {
+        Some(label) => format!("{base}\n마지막 갱신 {label}"),
+        None => base,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::FixedOffset;
+
+    #[test]
+    fn short_local_time_and_tray_refresh_line_follow_spec_7_1() {
+        let kst = FixedOffset::east_opt(9 * 3600).unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-12-07T14:48:00+09:00")
+            .unwrap()
+            .with_timezone(&kst);
+        let same_day = DateTime::parse_from_rfc3339("2026-12-07T05:32:10Z")
+            .unwrap()
+            .with_timezone(&kst);
+        let prev_day = DateTime::parse_from_rfc3339("2026-12-06T14:50:00Z")
+            .unwrap()
+            .with_timezone(&kst);
+        assert_eq!(format_short_local_time(&same_day, &now), "14:32");
+        assert_eq!(format_short_local_time(&prev_day, &now), "12/06 23:50");
+
+        assert_eq!(
+            format_tray_tooltip_with_refresh(Some(64.5), QuotaDisplayMode::Used, Some("14:32")),
+            "UsagePulse — 최고 사용률 65%\n마지막 갱신 14:32"
+        );
+        assert_eq!(
+            format_tray_tooltip_with_refresh(None, QuotaDisplayMode::Used, None),
+            DEFAULT_TRAY_TOOLTIP
+        );
+    }
 
     #[test]
     fn threshold_vectors_match_ui_data_spec_section_6() {

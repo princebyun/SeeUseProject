@@ -46,6 +46,63 @@ export function usePulseOnChange(lastAttemptAt: string | null | undefined): bool
   return pulsing;
 }
 
+/** Tooltip lines shared by the widget badge and compact rows (§7.1 + §7.2). */
+export function buildRefreshTooltip(
+  fetchedAt: string | null | undefined,
+  pollStatus: AccountPollStatus | undefined,
+  nowMs: number,
+  timeZone?: string,
+): string[] {
+  return [
+    formatLastRefreshed(fetchedAt, nowMs, timeZone),
+    pollStatus ? formatNextCheck(pollStatus, nowMs, timeZone) : null,
+    pollStatus && pollStatus.pollState !== "paused"
+      ? formatEffectiveInterval(pollStatus)
+      : null,
+  ].filter((line): line is string => Boolean(line));
+}
+
+interface RefreshAgoBadgeProps {
+  accountId: string;
+  fetchedAt?: string | null;
+  pollStatus?: AccountPollStatus;
+  timeZone?: string;
+}
+
+/** Compact live "● 12초 전 갱신" badge for the floating widget's expanded cards. */
+export function RefreshAgoBadge({
+  accountId,
+  fetchedAt,
+  pollStatus,
+  timeZone,
+}: RefreshAgoBadgeProps) {
+  const nowMs = useSecondTicker();
+  const pulsing = usePulseOnChange(pollStatus?.lastAttemptAt);
+  const refreshedText = formatRefreshedAgo(fetchedAt, nowMs, timeZone);
+  if (!refreshedText) return null;
+  const pollState: PollState = pollStatus?.pollState ?? "scheduled";
+
+  return (
+    <span
+      data-testid={`widget-refresh-${accountId}`}
+      title={buildRefreshTooltip(fetchedAt, pollStatus, nowMs, timeZone).join("\n")}
+      className="inline-flex items-center gap-1 text-[10px] tabular-nums text-slate-500"
+    >
+      <span className="relative inline-flex h-1.5 w-1.5">
+        {pulsing && (
+          <span
+            className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${DOT_CLASS[pollState]}`}
+          />
+        )}
+        <span
+          className={`relative inline-flex h-1.5 w-1.5 rounded-full ${DOT_CLASS[pollState]}`}
+        />
+      </span>
+      {refreshedText}
+    </span>
+  );
+}
+
 interface RefreshStatusLineProps {
   accountId: string;
   fetchedAt?: string | null;

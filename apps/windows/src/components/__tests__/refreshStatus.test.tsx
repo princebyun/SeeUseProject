@@ -7,6 +7,7 @@ import type {
 } from "../../types/models";
 import { AccountQuotaCard } from "../AccountQuotaCard";
 import { DashboardView } from "../DashboardView";
+import { FloatingWidgetView } from "../FloatingWidgetView";
 import { makePulse, mount } from "./testHelpers";
 
 const NOW = "2026-12-07T05:48:00Z"; // 14:48 KST
@@ -186,5 +187,57 @@ describe("Dashboard polling selector floor hint (UI_DATA_SPEC.md §7.2.5)", () =
       normal.container.querySelector('[data-testid="polling-floor-hint"]'),
     ).toBeNull();
     normal.unmount();
+  });
+});
+
+describe("Floating widget refresh status (T13.3)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const basePulse = (widgetExpanded: boolean) =>
+    makePulse({
+      accounts: [account],
+      snapshots: { "acct-1": snapshot },
+      pollStatuses: { "acct-1": makeStatus() },
+      nowMs: Date.parse(NOW),
+      settings: {
+        ...makePulse().settings,
+        widgetExpanded,
+      },
+    });
+
+  it("expanded cards show a live '12초 전 갱신' badge with next-check tooltip", () => {
+    const view = mount(<FloatingWidgetView pulse={basePulse(true)} />);
+    const badge = () =>
+      view.container.querySelector('[data-testid="widget-refresh-acct-1"]');
+    expect(badge()?.textContent).toContain("12초 전 갱신");
+    const title = badge()?.getAttribute("title") ?? "";
+    expect(title).toContain("마지막 갱신 ");
+    expect(title).toContain("다음 확인 18초 후");
+    expect(title).toContain("30초 주기(최소)");
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(badge()?.textContent).toContain("15초 전 갱신");
+    view.unmount();
+  });
+
+  it("compact rows expose last refreshed / next check / interval on hover", () => {
+    const view = mount(<FloatingWidgetView pulse={basePulse(false)} />);
+    const row = view.container.querySelector(
+      '[data-testid="widget-compact-row-acct-1"]',
+    );
+    const title = row?.getAttribute("title") ?? "";
+    expect(title).toContain("마지막 갱신 ");
+    expect(title).toContain("다음 확인 18초 후");
+    expect(title).toContain("30초 주기(최소)");
+    view.unmount();
   });
 });

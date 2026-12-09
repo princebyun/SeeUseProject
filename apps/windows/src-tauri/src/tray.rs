@@ -1,8 +1,10 @@
 use crate::events::poll_and_broadcast;
 use crate::models::{PersistedState, QuotaDisplayMode};
 use crate::quota_display::{
-    evaluate_threshold, format_tray_tooltip, resolve_display_percent,
+    evaluate_threshold, format_short_local_time, format_tray_tooltip_with_refresh,
+    resolve_display_percent,
 };
+use chrono::{DateTime, Local, Utc};
 use crate::widget::{
     show_and_focus_dashboard, toggle_click_through_state, toggle_widget_visibility,
 };
@@ -169,12 +171,26 @@ pub fn compute_peak_used_across_accounts(state: &PersistedState) -> Option<f64> 
     }
 }
 
+/// Most recent successful `fetchedAt` across enabled accounts (T13.3, `UI_DATA_SPEC.md` §7.1).
+pub fn latest_fetched_at(state: &PersistedState) -> Option<DateTime<Utc>> {
+    state
+        .accounts
+        .iter()
+        .filter(|a| a.enabled)
+        .filter_map(|a| state.snapshots.get(&a.account_id))
+        .filter_map(|snap| DateTime::parse_from_rfc3339(&snap.fetched_at).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+        .max()
+}
+
 fn build_tray_icon_and_tooltip(state: &PersistedState) -> (Image<'static>, String) {
     let peak = compute_peak_used_across_accounts(state);
     let mode = state.settings.quota_display_mode;
     let rgba = render_tray_badge_rgba(peak, mode);
     let icon = Image::new_owned(rgba, ICON_SIZE as u32, ICON_SIZE as u32);
-    let tooltip = format_tray_tooltip(peak, mode);
+    let last_refreshed = latest_fetched_at(state)
+        .map(|dt| format_short_local_time(&dt.with_timezone(&Local), &Local::now()));
+    let tooltip = format_tray_tooltip_with_refresh(peak, mode, last_refreshed.as_deref());
     (icon, tooltip)
 }
 
@@ -267,6 +283,34 @@ pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{AccountQuotaSnapshot, AuthMethod, ProviderType};
+    use crate::test_support::sample_account;
+
+    #[test]
+    fn latest_fetched_at_picks_newest_enabled_snapshot() {
+        let mut state = PersistedState::default();
+        let a = sample_account("a", ProviderType::Claude, "A", AuthMethod::WebSession);
+        let b = sample_account("b", ProviderType::Gemini, "B", AuthMethod::AntigravityLocal);
+        let mut c = sample_account("c", ProviderType::Claude, "C", AuthMethod::CliOauth);
+        c.enabled = false;
+        state.accounts = vec![a, b, c];
+        assert_eq!(latest_fetched_at(&state), None);
+
+        for (id, provider, at) in [
+            ("a", ProviderType::Claude, "2026-12-07T05:30:00Z"),
+            ("b", ProviderType::Gemini, "2026-12-07T05:47:00+00:00"),
+            ("c", ProviderType::Claude, "2026-12-07T05:59:00Z"), // disabled: ignored
+        ] {
+            state.snapshots.insert(
+                id.to_string(),
+                AccountQuotaSnapshot::fresh(id, provider, at, Vec::new()),
+            );
+        }
+        assert_eq!(
+            latest_fetched_at(&state).map(|dt| dt.to_rfc3339()),
+            Some("2026-12-07T05:47:00+00:00".to_string())
+        );
+    }
 
     #[test]
     fn renders_valid_32x32_rgba_tray_icon_and_respects_70_85_thresholds() {

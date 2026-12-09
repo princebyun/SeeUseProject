@@ -36,6 +36,7 @@ import {
 } from "../services/tauriBridge";
 import type { AccountQuotaSnapshot, ProviderAccount } from "../types/models";
 import { QuotaBarWithPace } from "./QuotaBarWithPace";
+import { buildRefreshTooltip, RefreshAgoBadge } from "./RefreshStatusLine";
 import { ResetTimeDisplay } from "./ResetTimeDisplay";
 import { IconButton } from "./ui/IconButton";
 import { NoticeBanner, type NoticeTone } from "./ui/NoticeBanner";
@@ -143,6 +144,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     snapshots,
     settings,
     tokenAnalytics,
+    pollStatuses,
     isRefreshing,
     nowMs,
     applySettingsFromBackend,
@@ -325,10 +327,23 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                   staleInfo && win7d && isResetPast(win7d.resetsAt, nowMs),
                 );
 
+                // T13.3: hover shows last refreshed / next check / interval (UI_DATA_SPEC.md §7).
+                const rowTitle = [
+                  staleInfo?.bannerText,
+                  ...buildRefreshTooltip(
+                    snap?.fetchedAt,
+                    pollStatuses[acct.accountId],
+                    Date.now(), // `nowMs` only ticks every 15s; keep the countdown accurate at render.
+                  ),
+                ]
+                  .filter(Boolean)
+                  .join("\n");
+
                 return (
                   <div
                     key={acct.accountId}
-                    title={staleInfo?.bannerText}
+                    data-testid={`widget-compact-row-${acct.accountId}`}
+                    title={rowTitle || undefined}
                     className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] shrink-0"
                   >
                     <ProviderDot provider={acct.provider} size="sm" />
@@ -398,9 +413,18 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                           {acct.alias}
                         </span>
                       </div>
-                      <span className="text-[10px] text-slate-400">
-                        {acct.planLabel}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <RefreshAgoBadge
+                          accountId={acct.accountId}
+                          fetchedAt={snap?.fetchedAt}
+                          pollStatus={pollStatuses[acct.accountId]}
+                        />
+                        {acct.planLabel && (
+                          <span className="text-[10px] text-slate-400">
+                            {acct.planLabel}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {staleInfo && (

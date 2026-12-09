@@ -14,6 +14,11 @@ use tauri::{AppHandle, Manager};
 
 pub const TRAY_ID: &str = "usagepulse-tray";
 const ICON_SIZE: usize = 32;
+const MENU_OPEN_DASHBOARD: &str = "open_dashboard";
+const MENU_TOGGLE_WIDGET: &str = "toggle_widget";
+const MENU_TOGGLE_CLICK_THROUGH: &str = "toggle_click_through";
+const MENU_REFRESH_NOW: &str = "refresh_now";
+const MENU_QUIT: &str = "quit";
 
 /// 5x7 pixel bitmap font for digits '0'-'9' and '-'
 fn glyph_5x7(ch: char) -> [u8; 7] {
@@ -183,24 +188,24 @@ pub fn refresh_tray_from_state(app: &AppHandle, state: &PersistedState) {
 }
 
 pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, "open_dashboard", "대시보드 열기", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, MENU_OPEN_DASHBOARD, "대시보드 열기", true, None::<&str>)?;
     let widget_item = MenuItem::with_id(
         app,
-        "toggle_widget",
+        MENU_TOGGLE_WIDGET,
         "플로팅 위젯 표시 / 숨기기",
         true,
         None::<&str>,
     )?;
     let click_through_item = MenuItem::with_id(
         app,
-        "toggle_click_through",
+        MENU_TOGGLE_CLICK_THROUGH,
         "위치 잠금 전환 (Ctrl+Shift+U)",
         true,
         None::<&str>,
     )?;
-    let refresh_item = MenuItem::with_id(app, "refresh_now", "지금 새로고침", true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(app, MENU_REFRESH_NOW, "지금 새로고침", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "UsagePulse 종료", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "UsagePulse 종료", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -223,23 +228,23 @@ pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
-            "open_dashboard" => {
+            MENU_OPEN_DASHBOARD => {
                 show_and_focus_dashboard(app_handle);
             }
-            "toggle_widget" => {
+            MENU_TOGGLE_WIDGET => {
                 toggle_widget_visibility(app_handle);
             }
-            "toggle_click_through" => {
+            MENU_TOGGLE_CLICK_THROUGH => {
                 let svc = app_handle.state::<AppServices>();
                 let _ = toggle_click_through_state(app_handle, svc.storage.as_ref());
             }
-            "refresh_now" => {
+            MENU_REFRESH_NOW => {
                 let app_clone = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = poll_and_broadcast(&app_clone, true, false).await;
                 });
             }
-            "quit" => {
+            MENU_QUIT => {
                 app_handle.exit(0);
             }
             _ => {}

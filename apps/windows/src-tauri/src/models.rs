@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub const APP_IDENTIFIER: &str = "com.usagepulse.desktop";
+pub const WINDOW_DASHBOARD: &str = "dashboard";
+pub const WINDOW_WIDGET: &str = "widget";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderType {
@@ -292,6 +296,25 @@ pub struct TokenBucket {
 }
 
 impl TokenBucket {
+    pub fn new(
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_write_tokens: u64,
+        cache_read_tokens: u64,
+        thinking_tokens: u64,
+    ) -> Self {
+        let mut bucket = Self {
+            input_tokens,
+            output_tokens,
+            cache_write_tokens,
+            cache_read_tokens,
+            thinking_tokens,
+            total_tokens: 0,
+        };
+        bucket.recompute_total();
+        bucket
+    }
+
     pub fn add_assign(&mut self, other: &TokenBucket) {
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
@@ -302,6 +325,15 @@ impl TokenBucket {
             .cache_read_tokens
             .saturating_add(other.cache_read_tokens);
         self.thinking_tokens = self.thinking_tokens.saturating_add(other.thinking_tokens);
+        self.recompute_total();
+    }
+
+    pub fn max_assign(&mut self, other: &TokenBucket) {
+        self.input_tokens = self.input_tokens.max(other.input_tokens);
+        self.output_tokens = self.output_tokens.max(other.output_tokens);
+        self.cache_write_tokens = self.cache_write_tokens.max(other.cache_write_tokens);
+        self.cache_read_tokens = self.cache_read_tokens.max(other.cache_read_tokens);
+        self.thinking_tokens = self.thinking_tokens.max(other.thinking_tokens);
         self.recompute_total();
     }
 

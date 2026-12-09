@@ -1,8 +1,8 @@
 use crate::models::{AppSettings, ModelPricingOverride, ProviderAccount, ProviderType, TokenBucket};
-use crate::tokens::parser::{AggregatedTokenUsage, MonthlyTokenUsage};
+use crate::tokens::parser::{AggregatedTokenUsage, ModelTokenMap, MonthlyTokenUsage};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const EMBEDDED_PRICING_JSON: &str = include_str!("../../../../../shared/pricing.json");
@@ -43,6 +43,32 @@ pub struct SubscriptionPreset {
     pub is_placeholder: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateCard {
+    pub input_per_million_usd: f64,
+    pub output_per_million_usd: f64,
+    pub cache_write_per_million_usd: f64,
+    pub cache_read_per_million_usd: f64,
+}
+
+impl RateCard {
+    pub fn apply_override(&mut self, ov: &ModelPricingOverride) {
+        if let Some(v) = ov.input_per_million_usd {
+            self.input_per_million_usd = v.max(0.0);
+        }
+        if let Some(v) = ov.output_per_million_usd {
+            self.output_per_million_usd = v.max(0.0);
+        }
+        if let Some(v) = ov.cache_write_per_million_usd {
+            self.cache_write_per_million_usd = v.max(0.0);
+        }
+        if let Some(v) = ov.cache_read_per_million_usd {
+            self.cache_read_per_million_usd = v.max(0.0);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelPricingEntry {
@@ -50,20 +76,11 @@ pub struct ModelPricingEntry {
     pub provider: ProviderType,
     pub display_name: String,
     pub match_prefixes: Vec<String>,
-    pub input_per_million_usd: f64,
-    pub output_per_million_usd: f64,
-    pub cache_write_per_million_usd: f64,
-    pub cache_read_per_million_usd: f64,
+    #[serde(flatten)]
+    pub rates: RateCard,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FallbackRates {
-    pub input_per_million_usd: f64,
-    pub output_per_million_usd: f64,
-    pub cache_write_per_million_usd: f64,
-    pub cache_read_per_million_usd: f64,
-}
+pub type FallbackRates = RateCard;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,10 +194,7 @@ impl PricingCatalog {
 pub struct EffectiveModelRates {
     pub canonical_id: String,
     pub display_name: String,
-    pub input_per_m: f64,
-    pub output_per_m: f64,
-    pub cache_write_per_m: f64,
-    pub cache_read_per_m: f64,
+    pub rates: RateCard,
 }
 
 pub fn resolve_effective_rates(
@@ -209,75 +223,84 @@ pub fn resolve_effective_rates(
         }
     }
 
-    let mut rates = if let Some((entry, _)) = best_match {
+    let mut resolved = if let Some((entry, _)) = best_match {
         EffectiveModelRates {
             canonical_id: entry.id.clone(),
             display_name: entry.display_name.clone(),
-            input_per_m: entry.input_per_million_usd,
-            output_per_m: entry.output_per_million_usd,
-            cache_write_per_m: entry.cache_write_per_million_usd,
-            cache_read_per_m: entry.cache_read_per_million_usd,
+            rates: entry.rates,
         }
     } else {
         let fb = match provider {
-            ProviderType::Claude => &catalog.fallback_pricing.claude,
-            ProviderType::Gemini => &catalog.fallback_pricing.gemini,
+            ProviderType::Claude => catalog.fallback_pricing.claude,
+            ProviderType::Gemini => catalog.fallback_pricing.gemini,
         };
         EffectiveModelRates {
             canonical_id: raw_model_id.to_string(),
             display_name: raw_model_id.to_string(),
-            input_per_m: fb.input_per_million_usd,
-            output_per_m: fb.output_per_million_usd,
-            cache_write_per_m: fb.cache_write_per_million_usd,
-            cache_read_per_m: fb.cache_read_per_million_usd,
+            rates: fb,
         }
     };
 
     if let Some(ov) = overrides
-        .get(&rates.canonical_id)
+        .get(&resolved.canonical_id)
         .or_else(|| overrides.get(raw_model_id))
     {
-        if let Some(v) = ov.input_per_million_usd {
-            rates.input_per_m = v.max(0.0);
-        }
-        if let Some(v) = ov.output_per_million_usd {
-            rates.output_per_m = v.max(0.0);
-        }
-        if let Some(v) = ov.cache_write_per_million_usd {
-            rates.cache_write_per_m = v.max(0.0);
-        }
-        if let Some(v) = ov.cache_read_per_million_usd {
-            rates.cache_read_per_m = v.max(0.0);
-        }
+        resolved.rates.apply_override(ov);
     }
 
-    rates
+    resolved
 }
 
 /// Computes USD equivalent cost for a `TokenBucket`.
-/// `thinking_tokens` are strictly billed at `output_per_m` per PROVIDER_SPECS.md Section 4.3.
-pub fn compute_bucket_cost_usd(bucket: &TokenBucket, rates: &EffectiveModelRates) -> f64 {
+/// `thinking_tokens` are strictly billed at `output_per_million_usd` per PROVIDER_SPECS.md Section 4.3.
+pub fn compute_bucket_cost_usd(bucket: &TokenBucket, effective: &EffectiveModelRates) -> f64 {
     let unit = 1_000_000.0;
-    let in_cost = (bucket.input_tokens as f64 / unit) * rates.input_per_m;
+    let r = &effective.rates;
+    let in_cost = (bucket.input_tokens as f64 / unit) * r.input_per_million_usd;
     let out_and_think_tokens = bucket.output_tokens.saturating_add(bucket.thinking_tokens);
-    let out_cost = (out_and_think_tokens as f64 / unit) * rates.output_per_m;
-    let cw_cost = (bucket.cache_write_tokens as f64 / unit) * rates.cache_write_per_m;
-    let cr_cost = (bucket.cache_read_tokens as f64 / unit) * rates.cache_read_per_m;
+    let out_cost = (out_and_think_tokens as f64 / unit) * r.output_per_million_usd;
+    let cw_cost = (bucket.cache_write_tokens as f64 / unit) * r.cache_write_per_million_usd;
+    let cr_cost = (bucket.cache_read_tokens as f64 / unit) * r.cache_read_per_million_usd;
     in_cost + out_cost + cw_cost + cr_cost
 }
 
-fn sum_map_cost_usd(
-    by_model: &BTreeMap<String, (ProviderType, TokenBucket)>,
-    catalog: &PricingCatalog,
-    overrides: &HashMap<String, ModelPricingOverride>,
-) -> f64 {
-    by_model
-        .iter()
-        .map(|(model_id, (provider, bucket))| {
-            let rates = resolve_effective_rates(catalog, overrides, model_id, *provider);
-            compute_bucket_cost_usd(bucket, &rates)
-        })
-        .sum()
+struct Pricer<'a> {
+    catalog: &'a PricingCatalog,
+    overrides: &'a HashMap<String, ModelPricingOverride>,
+    krw_rate: f64,
+}
+
+impl<'a> Pricer<'a> {
+    fn resolve(&self, model_id: &str, provider: ProviderType) -> EffectiveModelRates {
+        resolve_effective_rates(self.catalog, self.overrides, model_id, provider)
+    }
+
+    fn sum_usd(&self, by_model: &ModelTokenMap) -> f64 {
+        by_model
+            .iter()
+            .map(|(model_id, (provider, bucket))| {
+                let rates = self.resolve(model_id, *provider);
+                compute_bucket_cost_usd(bucket, &rates)
+            })
+            .sum()
+    }
+
+    fn summarize_period(&self, tokens: TokenBucket, by_model: &ModelTokenMap) -> PeriodCostSummary {
+        let cost_usd = self.sum_usd(by_model);
+        PeriodCostSummary {
+            tokens,
+            cost_usd,
+            cost_krw: cost_usd * self.krw_rate,
+        }
+    }
+
+    fn roi(cost_usd: f64, monthly_subscription_total_usd: f64) -> Option<f64> {
+        if monthly_subscription_total_usd > 0.0 {
+            Some(cost_usd / monthly_subscription_total_usd)
+        } else {
+            None
+        }
+    }
 }
 
 fn is_valid_month_key(raw: &str) -> bool {
@@ -299,6 +322,11 @@ pub fn build_local_token_analytics(
         settings.usd_to_krw_rate
     } else {
         catalog.currency_defaults.usd_to_krw
+    };
+    let pricer = Pricer {
+        catalog,
+        overrides: &settings.custom_model_pricing,
+        krw_rate,
     };
 
     let current_month_key = usage.current_month_key.clone();
@@ -334,53 +362,35 @@ pub fn build_local_token_analytics(
             .unwrap_or_default()
     };
 
-    let today_usd = sum_map_cost_usd(
-        &usage.today_by_model,
-        catalog,
-        &settings.custom_model_pricing,
-    );
-    let week_usd = sum_map_cost_usd(
-        &usage.week_7d_by_model,
-        catalog,
-        &settings.custom_model_pricing,
-    );
-    let selected_month_usd = sum_map_cost_usd(
+    let today = pricer.summarize_period(usage.today_tokens, &usage.today_by_model);
+    let week7d = pricer.summarize_period(usage.week_7d_tokens, &usage.week_7d_by_model);
+    let month30d = pricer.summarize_period(
+        selected_month_usage.tokens,
         &selected_month_usage.by_model,
-        catalog,
-        &settings.custom_model_pricing,
     );
-    let current_month_usd = sum_map_cost_usd(
+    let current_month = pricer.summarize_period(
+        current_month_usage.tokens,
         &current_month_usage.by_model,
-        catalog,
-        &settings.custom_model_pricing,
     );
 
     let daily_bars7d: Vec<DailyTokenBar> = usage
         .daily_7d
         .into_iter()
-        .map(|day| {
-            let day_usd = sum_map_cost_usd(&day.by_model, catalog, &settings.custom_model_pricing);
-            DailyTokenBar {
-                date_key: day.date_key,
-                weekday_initial: day.weekday_initial,
-                weekday_ko: day.weekday_ko,
-                claude_tokens: day.claude_tokens,
-                gemini_tokens: day.gemini_tokens,
-                total_tokens: day.total_tokens,
-                cost_usd: day_usd,
-            }
+        .map(|day| DailyTokenBar {
+            date_key: day.date_key,
+            weekday_initial: day.weekday_initial,
+            weekday_ko: day.weekday_ko,
+            claude_tokens: day.claude_tokens,
+            gemini_tokens: day.gemini_tokens,
+            total_tokens: day.total_tokens,
+            cost_usd: pricer.sum_usd(&day.by_model),
         })
         .collect();
 
     // Group selected-month breakdown by canonical model ID so versioned snapshots roll up cleanly
     let mut grouped_models: HashMap<String, ModelTokenCostSummary> = HashMap::new();
     for (raw_model_id, (provider, bucket)) in selected_month_usage.by_model {
-        let rates = resolve_effective_rates(
-            catalog,
-            &settings.custom_model_pricing,
-            &raw_model_id,
-            provider,
-        );
+        let rates = pricer.resolve(&raw_model_id, provider);
         let usd = compute_bucket_cost_usd(&bucket, &rates);
         let entry = grouped_models
             .entry(rates.canonical_id.clone())
@@ -394,7 +404,7 @@ pub fn build_local_token_analytics(
             });
         entry.tokens.add_assign(&bucket);
         entry.cost_usd += usd;
-        entry.cost_krw = entry.cost_usd * krw_rate;
+        entry.cost_krw = entry.cost_usd * pricer.krw_rate;
     }
 
     let mut by_model30d: Vec<ModelTokenCostSummary> = grouped_models.into_values().collect();
@@ -410,17 +420,9 @@ pub fn build_local_token_analytics(
         .map(|a| a.monthly_subscription_usd.max(0.0))
         .sum();
 
-    let roi_multiplier = if monthly_subscription_total_usd > 0.0 {
-        Some(selected_month_usd / monthly_subscription_total_usd)
-    } else {
-        None
-    };
-
-    let current_month_roi_multiplier = if monthly_subscription_total_usd > 0.0 {
-        Some(current_month_usd / monthly_subscription_total_usd)
-    } else {
-        None
-    };
+    let roi_multiplier = Pricer::roi(month30d.cost_usd, monthly_subscription_total_usd);
+    let current_month_roi_multiplier =
+        Pricer::roi(current_month.cost_usd, monthly_subscription_total_usd);
 
     LocalTokenAnalytics {
         scanned_at: Utc::now().to_rfc3339(),
@@ -429,26 +431,10 @@ pub fn build_local_token_analytics(
         current_month_key,
         selected_month_key,
         available_months,
-        today: PeriodCostSummary {
-            tokens: usage.today_tokens,
-            cost_usd: today_usd,
-            cost_krw: today_usd * krw_rate,
-        },
-        week7d: PeriodCostSummary {
-            tokens: usage.week_7d_tokens,
-            cost_usd: week_usd,
-            cost_krw: week_usd * krw_rate,
-        },
-        month30d: PeriodCostSummary {
-            tokens: selected_month_usage.tokens,
-            cost_usd: selected_month_usd,
-            cost_krw: selected_month_usd * krw_rate,
-        },
-        current_month: PeriodCostSummary {
-            tokens: current_month_usage.tokens,
-            cost_usd: current_month_usd,
-            cost_krw: current_month_usd * krw_rate,
-        },
+        today,
+        week7d,
+        month30d,
+        current_month,
         daily_bars7d,
         by_model30d,
         monthly_subscription_total_usd,
@@ -461,6 +447,7 @@ pub fn build_local_token_analytics(
 mod tests {
     use super::*;
     use crate::models::{AuthMethod, AuthStatus};
+    use std::collections::BTreeMap;
 
     #[test]
     fn bills_thinking_at_output_rate_and_computes_usd_krw_and_roi() {
@@ -475,9 +462,14 @@ mod tests {
             ProviderType::Gemini,
         );
         assert_eq!(carbon_rates.canonical_id, "gemini-4-carbon");
-        assert_eq!(carbon_rates.input_per_m, 4.0);
-        assert_eq!(carbon_rates.output_per_m, 20.0);
-        assert_eq!(carbon_rates.cache_read_per_m, 0.20);
+        assert_eq!(carbon_rates.rates.input_per_million_usd, 4.0);
+        assert_eq!(carbon_rates.rates.output_per_million_usd, 20.0);
+        assert_eq!(carbon_rates.rates.cache_read_per_million_usd, 0.20);
+
+        // Verify `#[serde(flatten)]` preserves exact flat JSON keys for `get_pricing_catalog`
+        let serialized = serde_json::to_value(&catalog).unwrap();
+        assert!(serialized["models"][0].get("inputPerMillionUsd").is_some());
+        assert!(serialized["models"][0].get("rates").is_none());
 
         // Verify Opus 5.5 ($4/$20) wins over Opus 5 ($5/$25)
         let opus55 = resolve_effective_rates(
@@ -487,8 +479,8 @@ mod tests {
             ProviderType::Claude,
         );
         assert_eq!(opus55.canonical_id, "claude-opus-5-5");
-        assert_eq!(opus55.input_per_m, 4.0);
-        assert_eq!(opus55.output_per_m, 20.0);
+        assert_eq!(opus55.rates.input_per_million_usd, 4.0);
+        assert_eq!(opus55.rates.output_per_million_usd, 20.0);
 
         let opus5 = resolve_effective_rates(
             &catalog,
@@ -497,8 +489,8 @@ mod tests {
             ProviderType::Claude,
         );
         assert_eq!(opus5.canonical_id, "claude-opus-5");
-        assert_eq!(opus5.input_per_m, 5.0);
-        assert_eq!(opus5.output_per_m, 25.0);
+        assert_eq!(opus5.rates.input_per_million_usd, 5.0);
+        assert_eq!(opus5.rates.output_per_million_usd, 25.0);
 
         // 1M input ($4) + 0.5M output + 0.5M thinking (1M * $20 = $20) + 10M cache read (10 * $0.20 = $2) = $26.00
         let mut bucket = TokenBucket {
@@ -529,7 +521,7 @@ mod tests {
             "gemini-4-carbon",
             ProviderType::Gemini,
         );
-        assert_eq!(custom_rates.input_per_m, 3.0);
+        assert_eq!(custom_rates.rates.input_per_million_usd, 3.0);
 
         // ROI test: $260 monthly cost vs $100 subscription = 2.6x ROI
         let mut m30 = BTreeMap::new();

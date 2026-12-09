@@ -1,6 +1,6 @@
 use crate::events::emit_settings_updated;
-use crate::models::AppSettings;
-use crate::storage::AppStorage;
+use crate::models::{AppSettings, WINDOW_DASHBOARD, WINDOW_WIDGET};
+use crate::storage::{AppStorage, StorageError};
 use std::sync::Arc;
 use tauri::{AppHandle, LogicalSize, Manager, Size};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -17,7 +17,7 @@ pub fn target_widget_size(settings: &AppSettings) -> (f64, f64) {
 }
 
 pub fn apply_widget_window_state(app: &AppHandle, settings: &AppSettings) {
-    if let Some(widget_win) = app.get_webview_window("widget") {
+    if let Some(widget_win) = app.get_webview_window(WINDOW_WIDGET) {
         let _ = widget_win.set_always_on_top(settings.widget_always_on_top);
         // When position lock (widget_click_through) is active, disable both cursor interaction and resizing.
         let _ = widget_win.set_ignore_cursor_events(settings.widget_click_through);
@@ -41,46 +41,44 @@ pub fn apply_widget_window_state(app: &AppHandle, settings: &AppSettings) {
     }
 }
 
-pub fn set_click_through_state(
+fn mutate_widget_setting(
     app: &AppHandle,
     storage: &AppStorage,
-    enabled: bool,
-) -> Result<AppSettings, String> {
-    let mut settings = storage.get_state_snapshot().settings;
-    settings.widget_click_through = enabled;
-    let saved = storage
-        .update_settings(settings)
-        .map_err(|e| e.to_string())?;
+    mutate: impl FnOnce(&mut AppSettings),
+) -> Result<AppSettings, StorageError> {
+    let saved = storage.modify_settings(mutate)?;
     apply_widget_window_state(app, &saved);
     emit_settings_updated(app, &saved);
     Ok(saved)
 }
 
+pub fn set_click_through_state(
+    app: &AppHandle,
+    storage: &AppStorage,
+    enabled: bool,
+) -> Result<AppSettings, StorageError> {
+    mutate_widget_setting(app, storage, |s| s.widget_click_through = enabled)
+}
+
 pub fn toggle_click_through_state(
     app: &AppHandle,
     storage: &AppStorage,
-) -> Result<AppSettings, String> {
-    let current = storage.get_state_snapshot().settings.widget_click_through;
-    set_click_through_state(app, storage, !current)
+) -> Result<AppSettings, StorageError> {
+    mutate_widget_setting(app, storage, |s| {
+        s.widget_click_through = !s.widget_click_through
+    })
 }
 
 pub fn set_expanded_state(
     app: &AppHandle,
     storage: &AppStorage,
     expanded: bool,
-) -> Result<AppSettings, String> {
-    let mut settings = storage.get_state_snapshot().settings;
-    settings.widget_expanded = expanded;
-    let saved = storage
-        .update_settings(settings)
-        .map_err(|e| e.to_string())?;
-    apply_widget_window_state(app, &saved);
-    emit_settings_updated(app, &saved);
-    Ok(saved)
+) -> Result<AppSettings, StorageError> {
+    mutate_widget_setting(app, storage, |s| s.widget_expanded = expanded)
 }
 
 pub fn show_and_focus_dashboard(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("dashboard") {
+    if let Some(win) = app.get_webview_window(WINDOW_DASHBOARD) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -88,7 +86,7 @@ pub fn show_and_focus_dashboard(app: &AppHandle) {
 }
 
 pub fn toggle_widget_visibility(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("widget") {
+    if let Some(win) = app.get_webview_window(WINDOW_WIDGET) {
         let visible = win.is_visible().unwrap_or(false);
         if visible {
             let _ = win.hide();

@@ -1,5 +1,5 @@
 use crate::models::{
-    AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount,
+    AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount, APP_IDENTIFIER,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
     DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_OPACITY, DEFAULT_WIDGET_WIDTH,
     LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS, MAX_WIDGET_OPACITY, MIN_POLLING_INTERVAL_SECONDS,
@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use thiserror::Error;
 
-const APP_DIR_NAME: &str = "com.usagepulse.desktop";
+const APP_DIR_NAME: &str = APP_IDENTIFIER;
 const ACCOUNTS_FILE: &str = "accounts.json";
 const SNAPSHOTS_FILE: &str = "snapshots.json";
 const SETTINGS_FILE: &str = "settings.json";
@@ -124,6 +124,14 @@ impl AppStorage {
         &self.base_dir
     }
 
+    fn mutate<R>(
+        &self,
+        f: impl FnOnce(&mut PersistedState, &Path) -> Result<R, StorageError>,
+    ) -> Result<R, StorageError> {
+        let mut guard = self.state.lock().expect("storage mutex poisoned");
+        f(&mut guard, &self.base_dir)
+    }
+
     pub fn get_state_snapshot(&self) -> PersistedState {
         self.state.lock().expect("storage mutex poisoned").clone()
     }
@@ -136,50 +144,72 @@ impl AppStorage {
             .clone()
     }
 
-    pub fn upsert_account(&self, account: ProviderAccount) -> Result<ProviderAccount, StorageError> {
-        let mut guard = self.state.lock().expect("storage mutex poisoned");
-        if let Some(existing) = guard
+    pub fn find_account(&self, account_id: &str) -> Option<ProviderAccount> {
+        self.state
+            .lock()
+            .expect("storage mutex poisoned")
             .accounts
-            .iter_mut()
-            .find(|a| a.account_id == account.account_id)
-        {
-            *existing = account.clone();
-        } else {
-            guard.accounts.push(account.clone());
-        }
-        write_json_atomic(&self.base_dir.join(ACCOUNTS_FILE), &guard.accounts)?;
-        Ok(account)
+            .iter()
+            .find(|a| a.account_id == account_id)
+            .cloned()
+    }
+
+    pub fn upsert_account(&self, account: ProviderAccount) -> Result<ProviderAccount, StorageError> {
+        self.mutate(|state, base| {
+            if let Some(existing) = state
+                .accounts
+                .iter_mut()
+                .find(|a| a.account_id == account.account_id)
+            {
+                *existing = account.clone();
+            } else {
+                state.accounts.push(account.clone());
+            }
+            write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
+            Ok(account)
+        })
     }
 
     pub fn remove_account(&self, account_id: &str) -> Result<bool, StorageError> {
-        let mut guard = self.state.lock().expect("storage mutex poisoned");
-        let before = guard.accounts.len();
-        guard.accounts.retain(|a| a.account_id != account_id);
-        let removed = guard.accounts.len() != before;
-        if removed {
-            guard.snapshots.remove(account_id);
-            write_json_atomic(&self.base_dir.join(ACCOUNTS_FILE), &guard.accounts)?;
-            write_json_atomic(&self.base_dir.join(SNAPSHOTS_FILE), &guard.snapshots)?;
-        }
-        Ok(removed)
+        self.mutate(|state, base| {
+            let before = state.accounts.len();
+            state.accounts.retain(|a| a.account_id != account_id);
+            let removed = state.accounts.len() != before;
+            if removed {
+                state.snapshots.remove(account_id);
+                write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
+                write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
+            }
+            Ok(removed)
+        })
     }
 
     pub fn save_snapshot(&self, snapshot: AccountQuotaSnapshot) -> Result<(), StorageError> {
-        let mut guard = self.state.lock().expect("storage mutex poisoned");
-        guard
-            .snapshots
-            .insert(snapshot.account_id.clone(), snapshot);
-        write_json_atomic(&self.base_dir.join(SNAPSHOTS_FILE), &guard.snapshots)?;
-        Ok(())
+        self.mutate(|state, base| {
+            state
+                .snapshots
+                .insert(snapshot.account_id.clone(), snapshot);
+            write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
+            Ok(())
+        })
     }
 
-    pub fn update_settings(&self, mut settings: AppSettings) -> Result<AppSettings, StorageError> {
-        sanitize_settings(&mut settings);
+    /// Reads, mutates, sanitizes, and atomically persists `AppSettings` under a single lock (C3).
+    pub fn modify_settings(
+        &self,
+        f: impl FnOnce(&mut AppSettings),
+    ) -> Result<AppSettings, StorageError> {
+        self.mutate(|state, base| {
+            f(&mut state.settings);
+            sanitize_settings(&mut state.settings);
+            let updated = state.settings.clone();
+            write_json_atomic(&base.join(SETTINGS_FILE), &updated)?;
+            Ok(updated)
+        })
+    }
 
-        let mut guard = self.state.lock().expect("storage mutex poisoned");
-        guard.settings = settings.clone();
-        write_json_atomic(&self.base_dir.join(SETTINGS_FILE), &guard.settings)?;
-        Ok(settings)
+    pub fn update_settings(&self, settings: AppSettings) -> Result<AppSettings, StorageError> {
+        self.modify_settings(|current| *current = settings)
     }
 
     pub fn update_widget_size(
@@ -187,18 +217,15 @@ impl AppStorage {
         width: f64,
         height: f64,
     ) -> Result<AppSettings, StorageError> {
-        let mut guard = self.state.lock().expect("storage mutex poisoned");
-        if guard.settings.widget_expanded {
-            guard.settings.widget_expanded_width = width;
-            guard.settings.widget_expanded_height = height;
-        } else {
-            guard.settings.widget_compact_width = width;
-            guard.settings.widget_compact_height = height;
-        }
-        sanitize_settings(&mut guard.settings);
-        let updated = guard.settings.clone();
-        write_json_atomic(&self.base_dir.join(SETTINGS_FILE), &updated)?;
-        Ok(updated)
+        self.modify_settings(|settings| {
+            if settings.widget_expanded {
+                settings.widget_expanded_width = width;
+                settings.widget_expanded_height = height;
+            } else {
+                settings.widget_compact_width = width;
+                settings.widget_compact_height = height;
+            }
+        })
     }
 }
 
@@ -214,6 +241,49 @@ where
         return Ok(T::default());
     }
     Ok(serde_json::from_str(&content)?)
+}
+
+/// Reads JSON from `path`; if parsing fails, quarantines the corrupt file to `corrupt_filename`
+/// using `rename_with_retry` (with copy+remove fallback) and returns `(default_fn(), true)`.
+/// Use ONLY for rebuildable caches (such as `token_index.json`), NEVER for `accounts.json`.
+pub fn read_json_or_quarantine<T>(
+    path: &Path,
+    corrupt_filename: &str,
+    default_fn: impl FnOnce() -> T,
+) -> Result<(T, bool), StorageError>
+where
+    T: DeserializeOwned,
+{
+    if !path.exists() {
+        return Ok((default_fn(), false));
+    }
+    let raw = fs::read(path)?;
+    if raw.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok((default_fn(), false));
+    }
+    match serde_json::from_slice::<T>(&raw) {
+        Ok(val) => Ok((val, false)),
+        Err(parse_err) => {
+            let corrupt_path = path.with_file_name(corrupt_filename);
+            if corrupt_path.exists() {
+                let _ = fs::remove_file(&corrupt_path);
+            }
+            if let Err(rename_err) = rename_with_retry(path, &corrupt_path) {
+                let _ = fs::copy(path, &corrupt_path);
+                let _ = fs::remove_file(path);
+                eprintln!(
+                    "[UsagePulse] {} parse failed ({parse_err}); rename fallback used ({rename_err}), rebuilding cache",
+                    path.display()
+                );
+            } else {
+                eprintln!(
+                    "[UsagePulse] {} parse failed ({parse_err}); moved aside to {corrupt_filename} and rebuilding cache",
+                    path.display()
+                );
+            }
+            Ok((default_fn(), true))
+        }
+    }
 }
 
 static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -233,6 +303,22 @@ fn is_transient_rename_error(err: &std::io::Error) -> bool {
         return true;
     }
     matches!(err.raw_os_error(), Some(5) | Some(32))
+}
+
+pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), std::io::Error> {
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt < 5 && is_transient_rename_error(&err) => {
+                last_err = Some(err);
+                std::thread::sleep(Duration::from_millis(5 * (attempt as u64 + 1)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err
+        .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "atomic rename failed")))
 }
 
 pub fn write_json_atomic<T>(path: &Path, value: &T) -> Result<(), StorageError>
@@ -255,24 +341,11 @@ where
         return Err(err.into());
     }
 
-    let mut last_err = None;
-    for attempt in 0..6 {
-        match fs::rename(&tmp_path, path) {
-            Ok(()) => return Ok(()),
-            Err(err) if attempt < 5 && is_transient_rename_error(&err) => {
-                last_err = Some(err);
-                std::thread::sleep(Duration::from_millis(5 * (attempt as u64 + 1)));
-            }
-            Err(err) => {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(err.into());
-            }
-        }
+    if let Err(err) = rename_with_retry(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
-    let _ = fs::remove_file(&tmp_path);
-    Err(last_err
-        .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "atomic rename failed"))
-        .into())
+    Ok(())
 }
 
 #[cfg(test)]

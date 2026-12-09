@@ -1,11 +1,11 @@
-use crate::models::ProviderType;
+use crate::models::{ProviderType, APP_IDENTIFIER};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Mutex;
 use thiserror::Error;
 
-const DEFAULT_KEYRING_SERVICE: &str = "com.usagepulse.desktop";
+const DEFAULT_KEYRING_SERVICE: &str = APP_IDENTIFIER;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]

@@ -12,21 +12,22 @@ pub mod widget;
 
 use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
-    launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir,
+    launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir, AuthError,
     DetectedCliCredentials,
 };
 use chrono::{Local, NaiveDate};
 use events::{broadcast_state, emit_account_updated, emit_settings_updated, poll_and_broadcast};
 use models::{
     normalize_alias, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState,
-    ProviderAccount, ProviderType,
+    ProviderAccount, ProviderType, WINDOW_DASHBOARD,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use storage::AppStorage;
+use storage::{AppStorage, StorageError};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
@@ -35,7 +36,7 @@ use tokens::pricing::{
 };
 use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
-use vault::{CredentialVault, OsKeyringVault};
+use vault::{CredentialVault, OsKeyringVault, VaultError};
 use widget::{
     apply_widget_window_state, register_click_through_hotkey, set_click_through_state,
     set_expanded_state, show_and_focus_dashboard,
@@ -43,10 +44,85 @@ use widget::{
 
 const TOKEN_SCAN_CACHE_TTL: Duration = Duration::from_secs(5);
 
+/// Uniform Tauri IPC error serialized as its Display string so UI error messages remain identical (C2).
+#[derive(Debug)]
+pub struct CommandError(String);
+
+impl Serialize for CommandError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl From<AuthError> for CommandError {
+    fn from(e: AuthError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<StorageError> for CommandError {
+    fn from(e: StorageError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<VaultError> for CommandError {
+    fn from(e: VaultError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<tokio::task::JoinError> for CommandError {
+    fn from(e: tokio::task::JoinError) -> Self {
+        Self(e.to_string())
+    }
+}
+
 pub struct CachedTokenScan {
     pub scanned_at: Instant,
     pub today_local: NaiveDate,
     pub usage: AggregatedTokenUsage,
+}
+
+#[derive(Default)]
+pub struct TokenScanCache {
+    inner: Mutex<Option<CachedTokenScan>>,
+}
+
+impl TokenScanCache {
+    /// Returns cached local token usage when still fresh for `today_local` within `TOKEN_SCAN_CACHE_TTL`;
+    /// otherwise performs a serialized incremental scan under the cache mutex (T9.1 / C1).
+    pub fn get_or_scan(
+        &self,
+        home_dir: &Path,
+        cache_dir: &Path,
+        today_local: NaiveDate,
+    ) -> Result<AggregatedTokenUsage, StorageError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = guard.as_ref() {
+            if cached.today_local == today_local
+                && cached.scanned_at.elapsed() < TOKEN_SCAN_CACHE_TTL
+            {
+                return Ok(cached.usage.clone());
+            }
+        }
+        let fresh = scan_and_aggregate_local_tokens(home_dir, cache_dir, today_local)?;
+        *guard = Some(CachedTokenScan {
+            scanned_at: Instant::now(),
+            today_local,
+            usage: fresh.clone(),
+        });
+        Ok(fresh)
+    }
 }
 
 pub struct AppServices {
@@ -54,7 +130,7 @@ pub struct AppServices {
     pub vault: Arc<dyn CredentialVault>,
     pub scheduler: Arc<QuotaScheduler>,
     pub pricing_catalog: Arc<PricingCatalog>,
-    pub token_scan_lock: Arc<Mutex<Option<CachedTokenScan>>>,
+    pub token_scan_cache: Arc<TokenScanCache>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,46 +169,15 @@ fn get_pricing_catalog(services: State<'_, AppServices>) -> PricingCatalog {
 async fn get_local_token_analytics(
     services: State<'_, AppServices>,
     month_key: Option<String>,
-) -> Result<LocalTokenAnalytics, String> {
-    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+) -> Result<LocalTokenAnalytics, CommandError> {
+    let home = resolve_user_home_dir()?;
     let storage = Arc::clone(&services.storage);
     let catalog = Arc::clone(&services.pricing_catalog);
-    let scan_lock = Arc::clone(&services.token_scan_lock);
+    let scan_cache = Arc::clone(&services.token_scan_cache);
 
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || -> Result<LocalTokenAnalytics, CommandError> {
         let today_local = Local::now().date_naive();
-        let usage = {
-            let mut cache_guard = scan_lock
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(cached) = cache_guard.as_ref() {
-                if cached.today_local == today_local
-                    && cached.scanned_at.elapsed() < TOKEN_SCAN_CACHE_TTL
-                {
-                    cached.usage.clone()
-                } else {
-                    let fresh =
-                        scan_and_aggregate_local_tokens(&home, storage.base_dir(), today_local)
-                            .map_err(|e| e.to_string())?;
-                    *cache_guard = Some(CachedTokenScan {
-                        scanned_at: Instant::now(),
-                        today_local,
-                        usage: fresh.clone(),
-                    });
-                    fresh
-                }
-            } else {
-                let fresh =
-                    scan_and_aggregate_local_tokens(&home, storage.base_dir(), today_local)
-                        .map_err(|e| e.to_string())?;
-                *cache_guard = Some(CachedTokenScan {
-                    scanned_at: Instant::now(),
-                    today_local,
-                    usage: fresh.clone(),
-                });
-                fresh
-            }
-        };
+        let usage = scan_cache.get_or_scan(&home, storage.base_dir(), today_local)?;
         let state = storage.get_state_snapshot();
         Ok(build_local_token_analytics(
             usage,
@@ -142,8 +187,7 @@ async fn get_local_token_analytics(
             month_key.as_deref(),
         ))
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -152,14 +196,14 @@ fn list_accounts(services: State<'_, AppServices>) -> Vec<ProviderAccount> {
 }
 
 #[tauri::command]
-fn detect_local_cli_credentials() -> Result<DetectedCliCredentials, String> {
-    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+fn detect_local_cli_credentials() -> Result<DetectedCliCredentials, CommandError> {
+    let home = resolve_user_home_dir()?;
     Ok(detect_cli_credentials_in(&home))
 }
 
 #[tauri::command]
-fn detect_antigravity() -> Result<AntigravityDetection, String> {
-    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
+fn detect_antigravity() -> Result<AntigravityDetection, CommandError> {
+    let home = resolve_user_home_dir()?;
     Ok(detect_antigravity_in_home(&home))
 }
 
@@ -168,7 +212,7 @@ async fn connect_antigravity_account(
     app: AppHandle,
     services: State<'_, AppServices>,
     alias: Option<String>,
-) -> Result<ProviderAccount, String> {
+) -> Result<ProviderAccount, CommandError> {
     let chosen_alias = normalize_alias(alias.as_deref().unwrap_or(""), "Antigravity");
 
     // Maintain a single local Antigravity account (display metadata updates automatically on poll).
@@ -205,10 +249,7 @@ async fn connect_antigravity_account(
         }
     };
 
-    let saved = services
-        .storage
-        .upsert_account(account)
-        .map_err(|e| e.to_string())?;
+    let saved = services.storage.upsert_account(account)?;
 
     // Immediately poll so Gemini usage & plan metadata populate right away when Antigravity is running.
     let _ = services
@@ -240,10 +281,9 @@ fn import_claude_cli_account(
     app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
-) -> Result<ProviderAccount, String> {
-    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
-    let acct =
-        import_claude_cli_from_home(&home, &alias, &services.storage).map_err(|e| e.to_string())?;
+) -> Result<ProviderAccount, CommandError> {
+    let home = resolve_user_home_dir()?;
+    let acct = import_claude_cli_from_home(&home, &alias, &services.storage)?;
     emit_account_updated(&app, &acct);
     Ok(acct)
 }
@@ -253,10 +293,9 @@ fn import_gemini_cli_account(
     app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
-) -> Result<ProviderAccount, String> {
-    let home = resolve_user_home_dir().map_err(|e| e.to_string())?;
-    let acct =
-        import_gemini_cli_from_home(&home, &alias, &services.storage).map_err(|e| e.to_string())?;
+) -> Result<ProviderAccount, CommandError> {
+    let home = resolve_user_home_dir()?;
+    let acct = import_gemini_cli_from_home(&home, &alias, &services.storage)?;
     emit_account_updated(&app, &acct);
     Ok(acct)
 }
@@ -266,18 +305,18 @@ fn open_claude_webview_login(
     app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     launch_claude_webview_login(
         app,
         alias,
         Arc::clone(&services.storage),
         Arc::clone(&services.vault),
-    )
-    .map_err(|e| e.to_string())
+    )?;
+    Ok(())
 }
 
 #[tauri::command]
-async fn refresh_all_quotas(app: AppHandle) -> Result<PersistedState, String> {
+async fn refresh_all_quotas(app: AppHandle) -> Result<PersistedState, CommandError> {
     Ok(poll_and_broadcast(&app, true, false).await)
 }
 
@@ -286,13 +325,11 @@ async fn refresh_account_quota(
     app: AppHandle,
     services: State<'_, AppServices>,
     account_id: String,
-) -> Result<Option<AccountQuotaSnapshot>, String> {
+) -> Result<Option<AccountQuotaSnapshot>, CommandError> {
     let account = services
         .storage
-        .list_accounts()
-        .into_iter()
-        .find(|a| a.account_id == account_id)
-        .ok_or_else(|| format!("Account `{account_id}` not found"))?;
+        .find_account(&account_id)
+        .ok_or_else(|| CommandError::from(format!("Account `{account_id}` not found")))?;
     let snap = services
         .scheduler
         .poll_account(
@@ -313,7 +350,7 @@ fn add_claude_session_account(
     app: AppHandle,
     services: State<'_, AppServices>,
     input: AddClaudeSessionInput,
-) -> Result<ProviderAccount, String> {
+) -> Result<ProviderAccount, CommandError> {
     let saved = register_claude_web_session(
         &input.alias,
         &input.session_key,
@@ -324,8 +361,7 @@ fn add_claude_session_account(
         PRESET_CLAUDE_PRO,
         &services.storage,
         services.vault.as_ref(),
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     emit_account_updated(&app, &saved);
     Ok(saved)
 }
@@ -335,13 +371,11 @@ fn update_account_metadata(
     app: AppHandle,
     services: State<'_, AppServices>,
     input: UpdateAccountMetadataInput,
-) -> Result<ProviderAccount, String> {
+) -> Result<ProviderAccount, CommandError> {
     let existing = services
         .storage
-        .list_accounts()
-        .into_iter()
-        .find(|a| a.account_id == input.account_id)
-        .ok_or_else(|| format!("Account `{}` not found", input.account_id))?;
+        .find_account(&input.account_id)
+        .ok_or_else(|| CommandError::from(format!("Account `{}` not found", input.account_id)))?;
 
     let next_usd = input.monthly_subscription_usd.max(0.0);
     let plan_changed = input.plan_label != existing.plan_label
@@ -357,10 +391,7 @@ fn update_account_metadata(
         ..existing
     };
 
-    let saved = services
-        .storage
-        .upsert_account(updated)
-        .map_err(|e| e.to_string())?;
+    let saved = services.storage.upsert_account(updated)?;
     // B9: refresh tray immediately when account metadata/enabled state changes
     refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
     emit_account_updated(&app, &saved);
@@ -372,22 +403,13 @@ fn delete_account(
     app: AppHandle,
     services: State<'_, AppServices>,
     account_id: String,
-) -> Result<bool, String> {
-    if let Some(existing) = services
-        .storage
-        .list_accounts()
-        .into_iter()
-        .find(|a| a.account_id == account_id)
-    {
+) -> Result<bool, CommandError> {
+    if let Some(existing) = services.storage.find_account(&account_id) {
         services
             .vault
-            .delete_credentials(existing.provider, &account_id)
-            .map_err(|e| e.to_string())?;
+            .delete_credentials(existing.provider, &account_id)?;
     }
-    let removed = services
-        .storage
-        .remove_account(&account_id)
-        .map_err(|e| e.to_string())?;
+    let removed = services.storage.remove_account(&account_id)?;
     let next_state = services.storage.get_state_snapshot();
     broadcast_state(&app, &next_state);
     Ok(removed)
@@ -398,11 +420,8 @@ fn save_app_settings(
     app: AppHandle,
     services: State<'_, AppServices>,
     settings: AppSettings,
-) -> Result<AppSettings, String> {
-    let saved = services
-        .storage
-        .update_settings(settings)
-        .map_err(|e| e.to_string())?;
+) -> Result<AppSettings, CommandError> {
+    let saved = services.storage.update_settings(settings)?;
     apply_widget_window_state(&app, &saved);
     refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
     emit_settings_updated(&app, &saved);
@@ -414,8 +433,12 @@ fn set_widget_click_through(
     app: AppHandle,
     services: State<'_, AppServices>,
     enabled: bool,
-) -> Result<AppSettings, String> {
-    set_click_through_state(&app, services.storage.as_ref(), enabled)
+) -> Result<AppSettings, CommandError> {
+    Ok(set_click_through_state(
+        &app,
+        services.storage.as_ref(),
+        enabled,
+    )?)
 }
 
 #[tauri::command]
@@ -423,8 +446,12 @@ fn set_widget_expanded(
     app: AppHandle,
     services: State<'_, AppServices>,
     expanded: bool,
-) -> Result<AppSettings, String> {
-    set_expanded_state(&app, services.storage.as_ref(), expanded)
+) -> Result<AppSettings, CommandError> {
+    Ok(set_expanded_state(
+        &app,
+        services.storage.as_ref(),
+        expanded,
+    )?)
 }
 
 #[tauri::command]
@@ -433,11 +460,8 @@ fn save_widget_size(
     services: State<'_, AppServices>,
     width: f64,
     height: f64,
-) -> Result<AppSettings, String> {
-    let saved = services
-        .storage
-        .update_widget_size(width, height)
-        .map_err(|e| e.to_string())?;
+) -> Result<AppSettings, CommandError> {
+    let saved = services.storage.update_widget_size(width, height)?;
     emit_settings_updated(&app, &saved);
     Ok(saved)
 }
@@ -463,10 +487,10 @@ pub fn run() {
             vault: Arc::clone(&vault),
             scheduler: Arc::clone(&scheduler),
             pricing_catalog,
-            token_scan_lock: Arc::new(Mutex::new(None)),
+            token_scan_cache: Arc::new(TokenScanCache::default()),
         })
         .on_window_event(|window, event| {
-            if window.label() == "dashboard" {
+            if window.label() == WINDOW_DASHBOARD {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();

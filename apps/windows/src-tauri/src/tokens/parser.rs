@@ -1,12 +1,12 @@
 use crate::models::{ProviderType, TokenBucket};
-use crate::storage::{write_json_atomic, StorageError};
-use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, TimeZone, Weekday};
+use crate::storage::{read_json_or_quarantine, write_json_atomic, StorageError};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
@@ -17,6 +17,8 @@ const CURRENT_INDEX_VERSION: u32 = 2;
 const RETENTION_DAYS: i64 = 400;
 
 static TOKEN_SCAN_LOCK: Mutex<()> = Mutex::new(());
+
+pub type ModelTokenMap = BTreeMap<String, (ProviderType, TokenBucket)>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,9 +59,30 @@ pub struct TokenScanIndex {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct MonthlyTokenUsage {
+pub struct PeriodUsage {
     pub tokens: TokenBucket,
-    pub by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
+    pub by_model: ModelTokenMap,
+}
+
+impl PeriodUsage {
+    pub fn absorb(&mut self, provider: ProviderType, model_id: &str, tokens: &TokenBucket) {
+        self.tokens.add_assign(tokens);
+        accumulate_by_model(&mut self.by_model, provider, model_id, tokens);
+    }
+}
+
+pub type MonthlyTokenUsage = PeriodUsage;
+
+fn accumulate_by_model(
+    by_model: &mut ModelTokenMap,
+    provider: ProviderType,
+    model_id: &str,
+    tokens: &TokenBucket,
+) {
+    let entry = by_model
+        .entry(model_id.to_string())
+        .or_insert_with(|| (provider, TokenBucket::default()));
+    entry.1.add_assign(tokens);
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,7 +94,7 @@ pub struct RawDailyTokenSummary {
     pub claude_tokens: u64,
     pub gemini_tokens: u64,
     pub total_tokens: u64,
-    pub by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
+    pub by_model: ModelTokenMap,
 }
 
 #[derive(Debug, Clone)]
@@ -82,11 +105,26 @@ pub struct AggregatedTokenUsage {
     pub today_tokens: TokenBucket,
     pub week_7d_tokens: TokenBucket,
     pub month_30d_tokens: TokenBucket,
-    pub today_by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
-    pub week_7d_by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
-    pub month_30d_by_model: BTreeMap<String, (ProviderType, TokenBucket)>,
+    pub today_by_model: ModelTokenMap,
+    pub week_7d_by_model: ModelTokenMap,
+    pub month_30d_by_model: ModelTokenMap,
     pub daily_7d: Vec<RawDailyTokenSummary>,
     pub monthly_buckets: BTreeMap<String, MonthlyTokenUsage>,
+}
+
+fn format_date_key(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+/// Key-presence fallback lookup matching existing parser semantics: returns the first key
+/// present in `obj` parsed via `as_u64().unwrap_or(0)`.
+fn u64_field(obj: &Value, keys: &[&str]) -> u64 {
+    for key in keys {
+        if let Some(v) = obj.get(*key) {
+            return v.as_u64().unwrap_or(0);
+        }
+    }
+    0
 }
 
 pub fn weekday_labels(weekday: Weekday) -> (&'static str, &'static str) {
@@ -133,27 +171,7 @@ fn merge_turn_max(existing: &mut RecordedTokenTurn, incoming: RecordedTokenTurn)
     if !incoming.model_id.is_empty() && incoming.model_id != "unknown" {
         existing.model_id = incoming.model_id;
     }
-    existing.tokens.input_tokens = existing
-        .tokens
-        .input_tokens
-        .max(incoming.tokens.input_tokens);
-    existing.tokens.output_tokens = existing
-        .tokens
-        .output_tokens
-        .max(incoming.tokens.output_tokens);
-    existing.tokens.cache_write_tokens = existing
-        .tokens
-        .cache_write_tokens
-        .max(incoming.tokens.cache_write_tokens);
-    existing.tokens.cache_read_tokens = existing
-        .tokens
-        .cache_read_tokens
-        .max(incoming.tokens.cache_read_tokens);
-    existing.tokens.thinking_tokens = existing
-        .tokens
-        .thinking_tokens
-        .max(incoming.tokens.thinking_tokens);
-    existing.tokens.recompute_total();
+    existing.tokens.max_assign(&incoming.tokens);
 }
 
 fn parse_claude_jsonl_line(
@@ -165,36 +183,13 @@ fn parse_claude_jsonl_line(
     let message = val.get("message").unwrap_or(&val);
     let usage = message.get("usage").or_else(|| val.get("usage"))?;
 
-    let input_tokens = usage
-        .get("input_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let output_tokens = usage
-        .get("output_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let cache_write_tokens = usage
-        .get("cache_creation_input_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let cache_read_tokens = usage
-        .get("cache_read_input_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let thinking_tokens = usage
-        .get("thinking_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-
-    let mut bucket = TokenBucket {
-        input_tokens,
-        output_tokens,
-        cache_write_tokens,
-        cache_read_tokens,
-        thinking_tokens,
-        total_tokens: 0,
-    };
-    bucket.recompute_total();
+    let bucket = TokenBucket::new(
+        u64_field(usage, &["input_tokens"]),
+        u64_field(usage, &["output_tokens"]),
+        u64_field(usage, &["cache_creation_input_tokens"]),
+        u64_field(usage, &["cache_read_input_tokens"]),
+        u64_field(usage, &["thinking_tokens"]),
+    );
     if bucket.total_tokens == 0 {
         return None;
     }
@@ -228,7 +223,7 @@ fn parse_claude_jsonl_line(
     Some((
         dedup_id,
         RecordedTokenTurn {
-            date_key: local_date.format("%Y-%m-%d").to_string(),
+            date_key: format_date_key(local_date),
             provider: ProviderType::Claude,
             model_id,
             tokens: bucket,
@@ -244,39 +239,19 @@ fn parse_gemini_otel_jsonl_line(
     let val: Value = serde_json::from_str(line).ok()?;
     let attrs = val.get("attributes").unwrap_or(&val);
 
-    let raw_input = attrs
-        .get("input_token_count")
-        .or_else(|| attrs.get("gen_ai.usage.input_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let output_tokens = attrs
-        .get("output_token_count")
-        .or_else(|| attrs.get("gen_ai.usage.output_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let cache_read_tokens = attrs
-        .get("cached_content_token_count")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let thinking_tokens = attrs
-        .get("thoughts_token_count")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let tool_tokens = attrs
-        .get("tool_token_count")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let raw_input = u64_field(attrs, &["input_token_count", "gen_ai.usage.input_tokens"]);
+    let output_tokens = u64_field(attrs, &["output_token_count", "gen_ai.usage.output_tokens"]);
+    let cache_read_tokens = u64_field(attrs, &["cached_content_token_count"]);
+    let thinking_tokens = u64_field(attrs, &["thoughts_token_count"]);
+    let tool_tokens = u64_field(attrs, &["tool_token_count"]);
 
-    let non_cached_input = raw_input.saturating_sub(cache_read_tokens);
-    let mut bucket = TokenBucket {
-        input_tokens: non_cached_input,
-        output_tokens: output_tokens.saturating_add(tool_tokens),
-        cache_write_tokens: 0,
+    let bucket = TokenBucket::new(
+        raw_input.saturating_sub(cache_read_tokens),
+        output_tokens.saturating_add(tool_tokens),
+        0,
         cache_read_tokens,
         thinking_tokens,
-        total_tokens: 0,
-    };
-    bucket.recompute_total();
+    );
     if bucket.total_tokens == 0 {
         return None;
     }
@@ -304,7 +279,7 @@ fn parse_gemini_otel_jsonl_line(
     Some((
         dedup_id,
         RecordedTokenTurn {
-            date_key: local_date.format("%Y-%m-%d").to_string(),
+            date_key: format_date_key(local_date),
             provider: ProviderType::Gemini,
             model_id,
             tokens: bucket,
@@ -417,37 +392,19 @@ fn scan_gemini_session_json(path: &Path, cursor: &mut JsonSessionCursor) -> bool
                 continue;
             };
 
-            let raw_input = tokens_obj
-                .get("input")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let output = tokens_obj
-                .get("output")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let cached = tokens_obj
-                .get("cached")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let thoughts = tokens_obj
-                .get("thoughts")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let tool = tokens_obj
-                .get("tool")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let raw_input = u64_field(tokens_obj, &["input"]);
+            let output = u64_field(tokens_obj, &["output"]);
+            let cached = u64_field(tokens_obj, &["cached"]);
+            let thoughts = u64_field(tokens_obj, &["thoughts"]);
+            let tool = u64_field(tokens_obj, &["tool"]);
 
-            let non_cached_input = raw_input.saturating_sub(cached);
-            let mut bucket = TokenBucket {
-                input_tokens: non_cached_input,
-                output_tokens: output.saturating_add(tool),
-                cache_write_tokens: 0,
-                cache_read_tokens: cached,
-                thinking_tokens: thoughts,
-                total_tokens: 0,
-            };
-            bucket.recompute_total();
+            let bucket = TokenBucket::new(
+                raw_input.saturating_sub(cached),
+                output.saturating_add(tool),
+                0,
+                cached,
+                thoughts,
+            );
             if bucket.total_tokens == 0 {
                 continue;
             }
@@ -461,7 +418,7 @@ fn scan_gemini_session_json(path: &Path, cursor: &mut JsonSessionCursor) -> bool
             let local_date = parse_timestamp_to_local_date(ts, fallback_date);
 
             extracted.push(RecordedTokenTurn {
-                date_key: local_date.format("%Y-%m-%d").to_string(),
+                date_key: format_date_key(local_date),
                 provider: ProviderType::Gemini,
                 model_id,
                 tokens: bucket,
@@ -491,41 +448,13 @@ fn fresh_token_index() -> TokenScanIndex {
 }
 
 fn load_token_index_or_recover(index_path: &Path) -> Result<(TokenScanIndex, bool), StorageError> {
-    if !index_path.exists() {
-        return Ok((fresh_token_index(), false));
+    let (index, recovered) =
+        read_json_or_quarantine(index_path, TOKEN_INDEX_CORRUPT_FILENAME, fresh_token_index)?;
+    if !recovered && index.index_version < CURRENT_INDEX_VERSION {
+        // Rebuild once so older 45-day-pruned caches backfill historical calendar months.
+        return Ok((fresh_token_index(), true));
     }
-    let raw = fs::read(index_path)?;
-    if raw.iter().all(|b| b.is_ascii_whitespace()) {
-        return Ok((fresh_token_index(), false));
-    }
-    match serde_json::from_slice::<TokenScanIndex>(&raw) {
-        Ok(index) => {
-            if index.index_version < CURRENT_INDEX_VERSION {
-                // Rebuild once so older 45-day-pruned caches backfill historical calendar months.
-                return Ok((fresh_token_index(), true));
-            }
-            Ok((index, false))
-        }
-        Err(parse_err) => {
-            let corrupt_path = index_path.with_file_name(TOKEN_INDEX_CORRUPT_FILENAME);
-            if corrupt_path.exists() {
-                let _ = fs::remove_file(&corrupt_path);
-            }
-            if let Err(rename_err) = fs::rename(index_path, &corrupt_path) {
-                // Fallback if rename fails on a locked/cross-device path
-                let _ = fs::copy(index_path, &corrupt_path);
-                let _ = fs::remove_file(index_path);
-                eprintln!(
-                    "[UsagePulse] token_index.json parse failed ({parse_err}); rename fallback used ({rename_err}), rebuilding cache"
-                );
-            } else {
-                eprintln!(
-                    "[UsagePulse] token_index.json parse failed ({parse_err}); moved aside to {TOKEN_INDEX_CORRUPT_FILENAME} and rebuilding cache"
-                );
-            }
-            Ok((fresh_token_index(), true))
-        }
-    }
+    Ok((index, recovered))
 }
 
 pub fn scan_and_aggregate_local_tokens(
@@ -602,9 +531,7 @@ pub fn scan_and_aggregate_local_tokens(
     }
 
     // Prune turns older than RETENTION_DAYS so index stays small
-    let retention_cutoff = (today_local - ChronoDuration::days(RETENTION_DAYS))
-        .format("%Y-%m-%d")
-        .to_string();
+    let retention_cutoff = format_date_key(today_local - ChronoDuration::days(RETENTION_DAYS));
     for cursor in index.jsonl_files.values_mut() {
         let before = cursor.turns.len();
         cursor.turns.retain(|_, t| t.date_key >= retention_cutoff);
@@ -619,28 +546,21 @@ pub fn scan_and_aggregate_local_tokens(
 
     // Aggregate across Calendar Today, Calendar Week (Mon..=Sun), Calendar Months (`YYYY-MM`),
     // and Rolling 7d (`WTFSSMT`) daily bars.
-    let today_key = today_local.format("%Y-%m-%d").to_string();
+    let today_key = format_date_key(today_local);
     let days_from_monday = today_local.weekday().num_days_from_monday() as i64;
-    let week_start_date_key = (today_local - ChronoDuration::days(days_from_monday))
-        .format("%Y-%m-%d")
-        .to_string();
+    let week_start_date_key = format_date_key(today_local - ChronoDuration::days(days_from_monday));
     let current_month_key = today_local.format("%Y-%m").to_string();
-    let start_7d_key = (today_local - ChronoDuration::days(6))
-        .format("%Y-%m-%d")
-        .to_string();
+    let start_7d_key = format_date_key(today_local - ChronoDuration::days(6));
 
-    let mut today_tokens = TokenBucket::default();
-    let mut week_7d_tokens = TokenBucket::default();
-
-    let mut today_by_model: BTreeMap<String, (ProviderType, TokenBucket)> = BTreeMap::new();
-    let mut week_7d_by_model: BTreeMap<String, (ProviderType, TokenBucket)> = BTreeMap::new();
+    let mut today_usage = PeriodUsage::default();
+    let mut week_usage = PeriodUsage::default();
     let mut monthly_buckets: BTreeMap<String, MonthlyTokenUsage> = BTreeMap::new();
     monthly_buckets.entry(current_month_key.clone()).or_default();
 
     let mut daily_map: BTreeMap<String, RawDailyTokenSummary> = BTreeMap::new();
     for offset in (0..7).rev() {
         let d = today_local - ChronoDuration::days(offset);
-        let key = d.format("%Y-%m-%d").to_string();
+        let key = format_date_key(d);
         let (w_init, w_ko) = weekday_labels(d.weekday());
         daily_map.insert(
             key.clone(),
@@ -662,22 +582,13 @@ pub fn scan_and_aggregate_local_tokens(
         }
         if turn.date_key.len() >= 7 {
             let month_key = &turn.date_key[..7];
-            let month_entry = monthly_buckets
+            monthly_buckets
                 .entry(month_key.to_string())
-                .or_default();
-            month_entry.tokens.add_assign(&turn.tokens);
-            let m_model = month_entry
-                .by_model
-                .entry(turn.model_id.clone())
-                .or_insert_with(|| (turn.provider, TokenBucket::default()));
-            m_model.1.add_assign(&turn.tokens);
+                .or_default()
+                .absorb(turn.provider, &turn.model_id, &turn.tokens);
         }
         if turn.date_key >= week_start_date_key {
-            week_7d_tokens.add_assign(&turn.tokens);
-            let entry = week_7d_by_model
-                .entry(turn.model_id.clone())
-                .or_insert_with(|| (turn.provider, TokenBucket::default()));
-            entry.1.add_assign(&turn.tokens);
+            week_usage.absorb(turn.provider, &turn.model_id, &turn.tokens);
         }
         if turn.date_key >= start_7d_key {
             if let Some(day_bar) = daily_map.get_mut(&turn.date_key) {
@@ -696,19 +607,16 @@ pub fn scan_and_aggregate_local_tokens(
                 day_bar.total_tokens = day_bar
                     .total_tokens
                     .saturating_add(turn.tokens.total_tokens);
-                let dm = day_bar
-                    .by_model
-                    .entry(turn.model_id.clone())
-                    .or_insert_with(|| (turn.provider, TokenBucket::default()));
-                dm.1.add_assign(&turn.tokens);
+                accumulate_by_model(
+                    &mut day_bar.by_model,
+                    turn.provider,
+                    &turn.model_id,
+                    &turn.tokens,
+                );
             }
         }
         if turn.date_key == today_key {
-            today_tokens.add_assign(&turn.tokens);
-            let entry = today_by_model
-                .entry(turn.model_id.clone())
-                .or_insert_with(|| (turn.provider, TokenBucket::default()));
-            entry.1.add_assign(&turn.tokens);
+            today_usage.absorb(turn.provider, &turn.model_id, &turn.tokens);
         }
     };
 
@@ -729,18 +637,16 @@ pub fn scan_and_aggregate_local_tokens(
         .unwrap_or_default();
 
     let daily_7d: Vec<RawDailyTokenSummary> = daily_map.into_values().collect();
-    let _ = PathBuf::from(&today_key); // silence unused warning if any
-    let _ = Local.from_utc_datetime(&today_local.and_hms_opt(0, 0, 0).unwrap());
 
     Ok(AggregatedTokenUsage {
         today_date_key: today_key,
         week_start_date_key,
         current_month_key,
-        today_tokens,
-        week_7d_tokens,
+        today_tokens: today_usage.tokens,
+        week_7d_tokens: week_usage.tokens,
         month_30d_tokens: current_month_usage.tokens,
-        today_by_model,
-        week_7d_by_model,
+        today_by_model: today_usage.by_model,
+        week_7d_by_model: week_usage.by_model,
         month_30d_by_model: current_month_usage.by_model,
         daily_7d,
         monthly_buckets,
@@ -750,7 +656,9 @@ pub fn scan_and_aggregate_local_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use std::io::Write;
+    use std::path::PathBuf;
     use tempfile::tempdir;
 
     #[test]

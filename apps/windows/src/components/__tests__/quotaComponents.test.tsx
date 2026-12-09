@@ -770,4 +770,59 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     });
     container.remove();
   });
+
+  it("renders '리셋 시각 미정' from core formatter when resetsAt is null and shows 5초 쿨다운 tooltip (B7 / B8)", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    const extraOnlySnap: AccountQuotaSnapshot = {
+      accountId: "acct-1",
+      provider: "claude",
+      fetchedAt: "2026-12-09T00:00:00Z",
+      peakUsedPercent: 25,
+      isStale: false,
+      windows: [
+        {
+          windowId: "extra_usage",
+          label: "추가 사용량 (Extra)",
+          shortLabel: "Extra",
+          windowKind: "monthly_extra",
+          cycleDurationSeconds: 2_592_000,
+          usedPercent: 25,
+          remainingPercent: 75,
+          resetsAt: null,
+          extraCreditsUsedUsd: 12.5,
+          extraCreditsLimitUsd: 50,
+        },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        <AccountQuotaCard
+          account={mockAccount}
+          snapshot={extraOnlySnap}
+          displayMode="used"
+          compactResetMode="datetime"
+          onToggleCompactResetMode={() => {}}
+          onRefreshAccount={() => {}}
+          nowMs={Date.parse("2026-12-09T00:00:00Z")}
+          timeZone="Asia/Seoul"
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain("리셋 시각 미정");
+    const refreshBtn = container.querySelector(
+      '[data-testid="refresh-account-acct-1"]',
+    ) as HTMLButtonElement | null;
+    expect(refreshBtn?.title).toContain("5초 쿨다운");
+    expect(refreshBtn?.title).not.toContain("15초 쿨다운");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

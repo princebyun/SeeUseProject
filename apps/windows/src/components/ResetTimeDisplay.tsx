@@ -29,10 +29,6 @@ export function ResetTimeDisplay({
   timeZone,
   staleContext,
 }: ResetTimeDisplayProps) {
-  if (!resetsAt) {
-    return <span className="text-[11px] text-slate-500">리셋 미정</span>;
-  }
-
   const stalePast = Boolean(staleContext?.isStale && isResetPast(resetsAt, nowMs));
   if (stalePast && staleContext) {
     const fullLabel = formatStalePastResetLabel(staleContext, nowMs, timeZone);

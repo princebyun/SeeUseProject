@@ -2,6 +2,7 @@ import { AlertTriangle, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-r
 import {
   formatShortLocalTime,
   getThresholdStyle,
+  MANUAL_REFRESH_COOLDOWN_SECONDS,
   type StaleContext,
 } from "../core";
 import type {
@@ -151,7 +152,7 @@ export function AccountQuotaCard({
               title={
                 isRateLimitedBackoffActive && retryTimeText
                   ? `${retryTimeText} 이후 재시도 가능 (429 요청 제한)`
-                  : "이 계정 즉시 새로고침 (15초 쿨다운)"
+                  : `이 계정 즉시 새로고침 (${MANUAL_REFRESH_COOLDOWN_SECONDS}초 쿨다운)`
               }
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
             >

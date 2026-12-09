@@ -19,11 +19,14 @@ use auth::{
     launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir, AuthError,
     DetectedCliCredentials,
 };
-use chrono::{Local, NaiveDate};
-use events::{broadcast_state, emit_account_updated, emit_settings_updated, poll_and_broadcast};
+use chrono::{Local, NaiveDate, Utc};
+use events::{
+    broadcast_state, emit_account_updated, emit_poll_status, emit_settings_updated,
+    poll_and_broadcast,
+};
 use models::{
-    normalize_alias, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, PersistedState,
-    ProviderAccount, ProviderType, WINDOW_DASHBOARD,
+    normalize_alias, AccountPollStatus, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus,
+    PersistedState, ProviderAccount, ProviderType, WINDOW_DASHBOARD,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
@@ -163,6 +166,13 @@ pub struct UpdateAccountMetadataInput {
 #[tauri::command]
 fn get_persisted_state(services: State<'_, AppServices>) -> PersistedState {
     services.storage.get_state_snapshot()
+}
+
+#[tauri::command]
+fn get_poll_status(services: State<'_, AppServices>) -> Vec<AccountPollStatus> {
+    services
+        .scheduler
+        .poll_statuses(&services.storage.get_state_snapshot(), Utc::now())
 }
 
 #[tauri::command]
@@ -398,8 +408,11 @@ fn update_account_metadata(
 
     let saved = services.storage.upsert_account(updated)?;
     // B9: refresh tray immediately when account metadata/enabled state changes
-    refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
+    let next_state = services.storage.get_state_snapshot();
+    refresh_tray_from_state(&app, &next_state);
     emit_account_updated(&app, &saved);
+    // T13.1: enabling/disabling an account changes its paused/scheduled poll status.
+    emit_poll_status(&app, &next_state);
     Ok(saved)
 }
 
@@ -428,8 +441,11 @@ fn save_app_settings(
 ) -> Result<AppSettings, CommandError> {
     let saved = services.storage.update_settings(settings)?;
     apply_widget_window_state(&app, &saved);
-    refresh_tray_from_state(&app, &services.storage.get_state_snapshot());
+    let next_state = services.storage.get_state_snapshot();
+    refresh_tray_from_state(&app, &next_state);
     emit_settings_updated(&app, &saved);
+    // T13.1: a new polling interval immediately moves every account's next check time.
+    emit_poll_status(&app, &next_state);
     Ok(saved)
 }
 
@@ -514,6 +530,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_persisted_state,
+            get_poll_status,
             get_pricing_catalog,
             get_local_token_analytics,
             list_accounts,

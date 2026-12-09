@@ -1,8 +1,9 @@
 use crate::auth::resolve_user_home_dir;
 use crate::events::poll_and_broadcast;
 use crate::models::{
-    AccountQuotaSnapshot, AuthMethod, AuthStatus, ProviderAccount, ProviderType,
-    MIN_POLLING_INTERVAL_SECONDS, MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
+    AccountPollStatus, AccountQuotaSnapshot, AuthMethod, AuthStatus, PersistedState, PollState,
+    ProviderAccount, ProviderType, MIN_POLLING_INTERVAL_SECONDS,
+    MIN_REMOTE_CLAUDE_POLLING_INTERVAL_SECONDS,
 };
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::{fetch_claude_cli_quota_from_home, fetch_claude_quota};
@@ -93,6 +94,52 @@ pub fn effective_polling_interval_seconds(
     }
 }
 
+/// Derives the visible polling schedule of one account (T13.1, `UI_DATA_SPEC.md` §7):
+/// - `paused` when the account is disabled or `auth_expired` (background polling skips it).
+/// - `backoff` when an active `backoffUntil` is later than the normal due time.
+/// - otherwise `scheduled` at `lastAttemptAt + effectiveInterval` (or `now` before the first poll).
+///
+/// The background ticker runs every `BACKGROUND_TICK_SECS`, so the actual poll may start up to
+/// that many seconds after `nextPollAt`.
+pub fn compute_poll_status(
+    account: &ProviderAccount,
+    configured_interval_secs: u64,
+    last_attempt_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> AccountPollStatus {
+    let effective = effective_polling_interval_seconds(account, configured_interval_secs);
+    let effective_u64 = effective.max(0) as u64;
+    let paused = !account.enabled || account.auth_status == AuthStatus::AuthExpired;
+
+    let (poll_state, next_poll_at) = if paused {
+        (PollState::Paused, None)
+    } else {
+        let due = last_attempt_at
+            .map(|last| last + ChronoDuration::seconds(effective))
+            .unwrap_or(now);
+        let backoff_until = account
+            .backoff_until
+            .as_deref()
+            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+            .map(|dt| dt.with_timezone(&Utc))
+            .filter(|until| *until > now && *until > due);
+        match backoff_until {
+            Some(until) => (PollState::Backoff, Some(until)),
+            None => (PollState::Scheduled, Some(due)),
+        }
+    };
+
+    AccountPollStatus {
+        account_id: account.account_id.clone(),
+        configured_interval_seconds: configured_interval_secs,
+        effective_interval_seconds: effective_u64,
+        interval_floor_applied: effective_u64 > configured_interval_secs,
+        last_attempt_at: last_attempt_at.map(|dt| dt.to_rfc3339()),
+        next_poll_at: next_poll_at.map(|dt| dt.to_rfc3339()),
+        poll_state,
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct AccountRuntimePollState {
     consecutive_failures: u32,
@@ -115,6 +162,30 @@ impl QuotaScheduler {
             http,
             runtime: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Current polling schedule for every account in `state` (runtime only, never persisted).
+    pub fn poll_statuses(
+        &self,
+        state: &PersistedState,
+        now: DateTime<Utc>,
+    ) -> Vec<AccountPollStatus> {
+        let guard = self.runtime.lock().expect("scheduler mutex poisoned");
+        state
+            .accounts
+            .iter()
+            .map(|account| {
+                let last_attempt = guard
+                    .get(&account.account_id)
+                    .and_then(|r| r.last_attempt_at);
+                compute_poll_status(
+                    account,
+                    state.settings.polling_interval_seconds,
+                    last_attempt,
+                    now,
+                )
+            })
+            .collect()
     }
 
     fn reset_failure_counter(&self, account_id: &str) {
@@ -641,6 +712,126 @@ mod tests {
         assert_eq!(effective_polling_interval_seconds(&claude_cli, 60), 60);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 15), 15);
         assert_eq!(effective_polling_interval_seconds(&agy_local, 5), 15);
+    }
+
+    fn ts(raw: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(raw)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn poll_status_schedules_next_poll_from_last_attempt_and_reports_floor() {
+        let now = ts("2026-12-09T03:00:10Z");
+        let last = ts("2026-12-09T03:00:00Z");
+        let claude = sample_account("c1", ProviderType::Claude, "A", AuthMethod::WebSession);
+        let agy = sample_account("g1", ProviderType::Gemini, "B", AuthMethod::AntigravityLocal);
+
+        // User picked 15s: remote Claude is floored to 30s, local Antigravity keeps 15s.
+        let c = compute_poll_status(&claude, 15, Some(last), now);
+        assert_eq!(c.poll_state, PollState::Scheduled);
+        assert_eq!(c.configured_interval_seconds, 15);
+        assert_eq!(c.effective_interval_seconds, 30);
+        assert!(c.interval_floor_applied);
+        assert_eq!(c.last_attempt_at.as_deref(), Some(last.to_rfc3339().as_str()));
+        assert_eq!(
+            c.next_poll_at.as_deref(),
+            Some(ts("2026-12-09T03:00:30Z").to_rfc3339().as_str())
+        );
+
+        let g = compute_poll_status(&agy, 15, Some(last), now);
+        assert_eq!(g.effective_interval_seconds, 15);
+        assert!(!g.interval_floor_applied);
+        assert_eq!(
+            g.next_poll_at.as_deref(),
+            Some(ts("2026-12-09T03:00:15Z").to_rfc3339().as_str())
+        );
+
+        // 60s selection is above every floor.
+        let c60 = compute_poll_status(&claude, 60, Some(last), now);
+        assert_eq!(c60.effective_interval_seconds, 60);
+        assert!(!c60.interval_floor_applied);
+
+        // Before the first attempt the next poll is "now" (startup poll pending).
+        let fresh = compute_poll_status(&claude, 30, None, now);
+        assert_eq!(fresh.last_attempt_at, None);
+        assert_eq!(fresh.next_poll_at.as_deref(), Some(now.to_rfc3339().as_str()));
+    }
+
+    #[test]
+    fn poll_status_reports_backoff_and_paused_states() {
+        let now = ts("2026-12-09T03:00:10Z");
+        let last = ts("2026-12-09T03:00:00Z");
+
+        let mut limited = sample_account("c1", ProviderType::Claude, "A", AuthMethod::WebSession);
+        limited.auth_status = AuthStatus::RateLimited;
+        limited.backoff_until = Some("2026-12-09T03:10:00+00:00".to_string());
+        let s = compute_poll_status(&limited, 30, Some(last), now);
+        assert_eq!(s.poll_state, PollState::Backoff);
+        assert_eq!(
+            s.next_poll_at.as_deref(),
+            Some(ts("2026-12-09T03:10:00Z").to_rfc3339().as_str())
+        );
+
+        // An already-expired backoff falls back to the normal schedule.
+        limited.backoff_until = Some("2026-12-09T03:00:05+00:00".to_string());
+        let s = compute_poll_status(&limited, 30, Some(last), now);
+        assert_eq!(s.poll_state, PollState::Scheduled);
+
+        let mut expired = sample_account("c2", ProviderType::Claude, "B", AuthMethod::WebSession);
+        expired.auth_status = AuthStatus::AuthExpired;
+        let s = compute_poll_status(&expired, 30, Some(last), now);
+        assert_eq!(s.poll_state, PollState::Paused);
+        assert_eq!(s.next_poll_at, None);
+
+        let mut disabled = sample_account("g1", ProviderType::Gemini, "C", AuthMethod::CliOauth);
+        disabled.enabled = false;
+        let s = compute_poll_status(&disabled, 30, None, now);
+        assert_eq!(s.poll_state, PollState::Paused);
+        assert_eq!(s.next_poll_at, None);
+    }
+
+    #[tokio::test]
+    async fn poll_statuses_track_last_attempt_after_a_poll() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        let acct = sample_account(
+            "agy-status-1",
+            ProviderType::Gemini,
+            "Antigravity",
+            AuthMethod::AntigravityLocal,
+        );
+        storage.upsert_account(acct.clone()).unwrap();
+
+        let before = scheduler.poll_statuses(&storage.get_state_snapshot(), Utc::now());
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].last_attempt_at, None);
+
+        let started = Utc::now();
+        let _ = scheduler
+            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()))
+            .await;
+
+        let state = storage.get_state_snapshot();
+        let after = scheduler.poll_statuses(&state, Utc::now());
+        let status = &after[0];
+        assert_eq!(status.account_id, "agy-status-1");
+        assert_eq!(status.poll_state, PollState::Scheduled);
+        let last = ts(status.last_attempt_at.as_deref().unwrap());
+        assert!(last >= started - ChronoDuration::seconds(1));
+        let next = ts(status.next_poll_at.as_deref().unwrap());
+        assert_eq!(
+            (next - last).num_seconds(),
+            status.effective_interval_seconds as i64
+        );
+        assert_eq!(
+            status.effective_interval_seconds,
+            state.settings.polling_interval_seconds
+        );
     }
 
     #[test]

@@ -446,6 +446,38 @@ impl Default for AppSettings {
     }
 }
 
+/// Runtime auto-poll state of one account (T13.1, `UI_DATA_SPEC.md` §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PollState {
+    // Plain comments (not `///`) keep schemars emitting a simple string enum.
+    // Next automatic poll runs at `nextPollAt` (normal interval).
+    Scheduled,
+    // Waiting for `backoffUntil` (429 `Retry-After` / 5xx backoff) before the next poll.
+    Backoff,
+    // Automatic polling is stopped (account disabled or `auth_expired`).
+    Paused,
+}
+
+/// Runtime-only (never persisted) per-account polling schedule, so the UI can show
+/// when an account was last checked and when the next automatic check happens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPollStatus {
+    pub account_id: String,
+    /// Interval chosen in the Dashboard `갱신` selector (`AppSettings.pollingIntervalSeconds`).
+    pub configured_interval_seconds: u64,
+    /// Interval actually applied to this account after floors (15s local / 30s remote Claude).
+    pub effective_interval_seconds: u64,
+    /// `true` when a floor raised the configured interval (e.g. `15초` → Claude `30초`).
+    pub interval_floor_applied: bool,
+    /// Last poll attempt this session (success or failure); `None` before the first poll.
+    pub last_attempt_at: Option<String>,
+    /// Earliest time of the next automatic poll; `None` when `pollState == "paused"`.
+    pub next_poll_at: Option<String>,
+    pub poll_state: PollState,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedState {

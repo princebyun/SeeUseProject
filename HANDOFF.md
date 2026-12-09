@@ -1,14 +1,18 @@
 # HANDOFF.md — UsagePulse Live Relay Baton
 
 ## Current Relay Status
-- **Active Agent**: Gemini 4 Neon
-- **Current Task**: **IDLE (`v0.2.5` released — Phase 12 `T12.1`–`T12.17` complete)**
-- **Last Completed**: **T12.17** — Released `v0.2.5` (Android `versionCode = 7`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml`, and `apps/android/app/build.gradle.kts`, updated `README.md`, verified full monorepo (`pnpm typecheck`, `pnpm test` 24/24, `cargo test --offline` 50 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`), packaged the 3 Release-only `v0.2.5` artifacts into `releases/`, and deleted all 3 old `v0.2.4` files (`UsagePulse_Android_Release_v0.2.4.apk`, `UsagePulse_Windows_Portable_v0.2.4.exe`, `UsagePulse_Windows_Setup_v0.2.4_x64.exe`) per the Release Cleanup Rule.
-- **Files Being Edited**: None (clean after `T12.17` commit & push).
-- **Working Tree State**: clean after `T12.17` commit & push.
+- **Active Agent**: Claude Opus 5.5
+- **Current Task**: **T13.2 (READY)** — Phase 13 Visible Refresh Status (user request 2026-12-09, see `TASKS.md`)
+- **Last Completed**: **T13.1** — Windows Rust runtime poll status: `models.rs` `PollState` (`scheduled`/`backoff`/`paused`) + `AccountPollStatus` (configured/effective interval, `intervalFloorApplied`, `lastAttemptAt`, `nextPollAt`); `scheduler.rs` `compute_poll_status` + `QuotaScheduler::poll_statuses`; `events.rs` `EVT_POLL_STATUS_UPDATED` (`usagepulse://poll-status-updated`) emitted from `broadcast_state`, `save_app_settings`, `update_account_metadata`; `get_poll_status` command; IPC types regenerated (`AccountPollStatus`, `PollState`, `TAURI_EVENTS.POLL_STATUS_UPDATED`, `get_poll_status`). Verified `cargo test --offline` 53 passed / 2 ignored, `pnpm typecheck`, `pnpm test` 24/24.
+- **Previous Release**: **T12.17** — Released `v0.2.5` (Android `versionCode = 7`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml`, and `apps/android/app/build.gradle.kts`, updated `README.md`, verified full monorepo (`pnpm typecheck`, `pnpm test` 24/24, `cargo test --offline` 50 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`), packaged the 3 Release-only `v0.2.5` artifacts into `releases/`, and deleted all 3 old `v0.2.4` files (`UsagePulse_Android_Release_v0.2.4.apk`, `UsagePulse_Windows_Portable_v0.2.4.exe`, `UsagePulse_Windows_Setup_v0.2.4_x64.exe`) per the Release Cleanup Rule.
+- **Working Tree State**: clean after `T13.1` commit & push.
 - **Releases**: `releases/` holds **only** the 3 `v0.2.5` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files (`v0.2.4` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for next user request or Phase 13 planning.
+- **Next Command**: `Get-Content apps/windows/src/components/AccountQuotaCard.tsx` — start `T13.2` (spec §7 + TS formatters + dashboard card status line).
+
+## Phase 13 Work (2026-12-09, Claude Opus 5.5) — Visible Refresh Status
+- **Goal (user request)**: the Dashboard `갱신` selector gave no visible feedback; show last refreshed time, next check countdown, and the effective interval (incl. the 30s remote Claude floor) on Windows, plus last refreshed time on Android.
+- **`T13.1`**: Rust runtime poll status (`AccountPollStatus`, `PollState`, `compute_poll_status`, `QuotaScheduler::poll_statuses`, `get_poll_status`, `usagepulse://poll-status-updated`). Runtime-only — never written to `state.json`. `nextPollAt` is the due time; the 5s background ticker may start the poll up to 5s later.
 
 ## Recent Completed Work (2026-12-09, Gemini 4 Neon)
 

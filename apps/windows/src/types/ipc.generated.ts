@@ -95,6 +95,18 @@ export interface PersistedState {
   snapshots: Record<string, AccountQuotaSnapshot>;
 }
 
+export type PollState = "scheduled" | "backoff" | "paused";
+
+export interface AccountPollStatus {
+  accountId: string;
+  configuredIntervalSeconds: number;
+  effectiveIntervalSeconds: number;
+  intervalFloorApplied: boolean;
+  lastAttemptAt?: string | null;
+  nextPollAt?: string | null;
+  pollState: PollState;
+}
+
 export interface DetectedCliCredentials {
   claudeCliFound: boolean;
   claudeRateLimitTier?: string | null;
@@ -217,12 +229,14 @@ export const TAURI_EVENTS = {
   QUOTAS_UPDATED: "usagepulse://quotas-updated",
   ACCOUNTS_UPDATED: "usagepulse://accounts-updated",
   SETTINGS_UPDATED: "usagepulse://settings-updated",
+  POLL_STATUS_UPDATED: "usagepulse://poll-status-updated",
 } as const;
 
 export type TauriEventName = (typeof TAURI_EVENTS)[keyof typeof TAURI_EVENTS];
 
 export interface TauriCommandMap {
   get_persisted_state: { args: undefined; result: PersistedState };
+  get_poll_status: { args: undefined; result: AccountPollStatus[] };
   get_pricing_catalog: { args: undefined; result: PricingCatalog };
   get_local_token_analytics: { args: { monthKey: string | null }; result: LocalTokenAnalytics };
   list_accounts: { args: undefined; result: ProviderAccount[] };

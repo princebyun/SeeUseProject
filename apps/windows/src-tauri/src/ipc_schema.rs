@@ -5,11 +5,13 @@
 //! the generated TS file never drifts from Rust definitions and never leaks `AccountCredentials`.
 
 use crate::auth::DetectedCliCredentials;
-use crate::events::{EVT_ACCOUNTS_UPDATED, EVT_QUOTAS_UPDATED, EVT_SETTINGS_UPDATED};
+use crate::events::{
+    EVT_ACCOUNTS_UPDATED, EVT_POLL_STATUS_UPDATED, EVT_QUOTAS_UPDATED, EVT_SETTINGS_UPDATED,
+};
 use crate::models::{
-    AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus, CompactResetMode,
-    ModelPricingOverride, PersistedState, ProviderAccount, ProviderType, QuotaDisplayMode,
-    QuotaWindow, TokenBucket, WindowKind,
+    AccountPollStatus, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus,
+    CompactResetMode, ModelPricingOverride, PersistedState, PollState, ProviderAccount,
+    ProviderType, QuotaDisplayMode, QuotaWindow, TokenBucket, WindowKind,
 };
 use crate::providers::antigravity::AntigravityDetection;
 use crate::tokens::pricing::{
@@ -236,6 +238,8 @@ pub fn generate_ipc_typescript() -> String {
     register_type::<ModelPricingOverride>(&mut gen, &mut defs);
     register_type::<AppSettings>(&mut gen, &mut defs);
     register_type::<PersistedState>(&mut gen, &mut defs);
+    register_type::<PollState>(&mut gen, &mut defs);
+    register_type::<AccountPollStatus>(&mut gen, &mut defs);
     register_type::<DetectedCliCredentials>(&mut gen, &mut defs);
     register_type::<AntigravityDetection>(&mut gen, &mut defs);
     register_type::<CurrencyDefaults>(&mut gen, &mut defs);
@@ -265,6 +269,8 @@ pub fn generate_ipc_typescript() -> String {
         "ModelPricingOverride",
         "AppSettings",
         "PersistedState",
+        "PollState",
+        "AccountPollStatus",
         "DetectedCliCredentials",
         "AntigravityDetection",
         "CurrencyDefaults",
@@ -325,12 +331,14 @@ pub fn generate_ipc_typescript() -> String {
     out.push_str(&format!("  QUOTAS_UPDATED: \"{EVT_QUOTAS_UPDATED}\",\n"));
     out.push_str(&format!("  ACCOUNTS_UPDATED: \"{EVT_ACCOUNTS_UPDATED}\",\n"));
     out.push_str(&format!("  SETTINGS_UPDATED: \"{EVT_SETTINGS_UPDATED}\",\n"));
+    out.push_str(&format!("  POLL_STATUS_UPDATED: \"{EVT_POLL_STATUS_UPDATED}\",\n"));
     out.push_str("} as const;\n\n");
     out.push_str("export type TauriEventName = (typeof TAURI_EVENTS)[keyof typeof TAURI_EVENTS];\n\n");
 
     // Typed Tauri command map matching `tauri::generate_handler![...]` in `lib.rs`.
     out.push_str("export interface TauriCommandMap {\n");
     out.push_str("  get_persisted_state: { args: undefined; result: PersistedState };\n");
+    out.push_str("  get_poll_status: { args: undefined; result: AccountPollStatus[] };\n");
     out.push_str("  get_pricing_catalog: { args: undefined; result: PricingCatalog };\n");
     out.push_str("  get_local_token_analytics: { args: { monthKey: string | null }; result: LocalTokenAnalytics };\n");
     out.push_str("  list_accounts: { args: undefined; result: ProviderAccount[] };\n");

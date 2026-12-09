@@ -1,5 +1,6 @@
 // Re-export Rust-generated IPC domain models (single source of truth in `ipc.generated.ts`).
 export type {
+  AccountPollStatus,
   AccountQuotaSnapshot,
   AddClaudeSessionInput,
   AntigravityDetection,
@@ -17,6 +18,7 @@ export type {
   ModelTokenCostSummary,
   PeriodCostSummary,
   PersistedState,
+  PollState,
   PricingCatalog,
   ProviderAccount,
   ProviderType,

@@ -3,6 +3,9 @@ package com.usagepulse.android.core
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+const val DEFAULT_ACCOUNT_ALIAS = "Personal"
+const val DEFAULT_CLAUDE_PLAN_PLACEHOLDER = "Claude Pro / Max"
+
 @Serializable
 enum class ProviderType {
     @SerialName("claude") CLAUDE,
@@ -44,6 +47,10 @@ enum class WindowKind(val defaultCycleSeconds: Long?) {
 
     val isShortTerm: Boolean
         get() = this == ROLLING_5H || this == DAILY_24H || this == UNKNOWN
+
+    /** Monthly extra credit is excluded from peak utilization per UI_DATA_SPEC.md §1.4. */
+    val countsTowardPeak: Boolean
+        get() = this != MONTHLY_EXTRA
 }
 
 @Serializable
@@ -53,9 +60,14 @@ enum class QuotaDisplayMode {
 }
 
 @Serializable
-enum class CompactResetMode {
-    @SerialName("datetime") DATETIME,
-    @SerialName("countdown") COUNTDOWN
+enum class CompactResetMode(val labelKo: String) {
+    @SerialName("datetime") DATETIME("날짜·시각"),
+    @SerialName("countdown") COUNTDOWN("카운트다운");
+
+    fun toggled(): CompactResetMode = when (this) {
+        DATETIME -> COUNTDOWN
+        COUNTDOWN -> DATETIME
+    }
 }
 
 @Serializable
@@ -98,7 +110,13 @@ data class ProviderAccount(
     val createdAt: String,
     val lastSuccessAt: String? = null,
     val backoffUntil: String? = null
-)
+) {
+    val aliasWithProvider: String
+        get() = "$alias (${provider.displayTitle})"
+
+    val providerWithAlias: String
+        get() = "${provider.displayTitle} · $alias"
+}
 
 @Serializable
 data class QuotaWindow(
@@ -113,7 +131,36 @@ data class QuotaWindow(
     val modelTag: String? = null,
     val extraCreditsUsedUsd: Double? = null,
     val extraCreditsLimitUsd: Double? = null
-)
+) {
+    companion object {
+        fun fromUsed(
+            windowId: String,
+            label: String,
+            shortLabel: String,
+            windowKind: WindowKind,
+            usedPercent: Double,
+            resetsAt: String? = null,
+            modelTag: String? = null,
+            extraCreditsUsedUsd: Double? = null,
+            extraCreditsLimitUsd: Double? = null
+        ): QuotaWindow {
+            val used = ThresholdEvaluator.clampPercent(usedPercent)
+            return QuotaWindow(
+                windowId = windowId,
+                label = label,
+                shortLabel = shortLabel,
+                windowKind = windowKind,
+                cycleDurationSeconds = windowKind.defaultCycleSeconds,
+                usedPercent = used,
+                remainingPercent = ThresholdEvaluator.clampPercent(100.0 - used),
+                resetsAt = resetsAt,
+                modelTag = modelTag,
+                extraCreditsUsedUsd = extraCreditsUsedUsd,
+                extraCreditsLimitUsd = extraCreditsLimitUsd
+            )
+        }
+    }
+}
 
 @Serializable
 data class AccountQuotaSnapshot(
@@ -130,11 +177,24 @@ data class AccountQuotaSnapshot(
 data class AndroidAppSettings(
     val quotaDisplayMode: QuotaDisplayMode = QuotaDisplayMode.USED,
     val compactResetMode: CompactResetMode = CompactResetMode.DATETIME,
-    val pollingIntervalSeconds: Long = 180L,
+    val pollingIntervalSeconds: Long = DEFAULT_POLLING_INTERVAL_SECONDS,
     val statusBarEnabled: Boolean = true,
     val statusBarMode: StatusBarHeaderMode = StatusBarHeaderMode.SINGLE_PEAK,
     val thresholdAlertsEnabled: Boolean = true,
     val resetCompletedAlertsEnabled: Boolean = true,
     /** Global Pace Marker visibility toggle (UI_DATA_SPEC.md §4.3); legacy settings without the key load as `true`. */
     val showPaceMarker: Boolean = true
-)
+) {
+    val pollingIntervalMs: Long
+        get() = pollingIntervalSeconds.coerceAtLeast(MIN_POLLING_INTERVAL_SECONDS) * 1000L
+
+    fun normalized(): AndroidAppSettings = copy(
+        pollingIntervalSeconds = pollingIntervalSeconds.coerceAtLeast(MIN_POLLING_INTERVAL_SECONDS),
+        statusBarMode = StatusBarHeaderMode.SINGLE_PEAK
+    )
+
+    companion object {
+        const val DEFAULT_POLLING_INTERVAL_SECONDS = 180L
+        const val MIN_POLLING_INTERVAL_SECONDS = 60L
+    }
+}

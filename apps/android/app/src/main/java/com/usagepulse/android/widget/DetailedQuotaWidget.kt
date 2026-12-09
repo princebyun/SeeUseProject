@@ -1,7 +1,6 @@
 package com.usagepulse.android.widget
 
 import android.content.Context
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -28,13 +27,7 @@ import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import com.usagepulse.android.MainActivity
-import com.usagepulse.android.core.AuthStatus
-import com.usagepulse.android.core.CompactResetMode
-import com.usagepulse.android.core.ResetTimeFormatter
-import com.usagepulse.android.core.ThresholdEvaluator
-import com.usagepulse.android.data.SecureAccountStore
 
 /**
  * 4x2 Detailed Multi-Account Home Widget showing 5h / 7d / tier gauge bars,
@@ -43,63 +36,27 @@ import com.usagepulse.android.data.SecureAccountStore
 class DetailedQuotaWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val store = SecureAccountStore.getInstance(context)
-        val accounts = store.accountsFlow.value.filter { it.enabled }
-        val snapshots = store.snapshotsFlow.value
-        val settings = store.settingsFlow.value
-        val nowMs = System.currentTimeMillis()
+        val state = WidgetState.load(context)
 
         provideContent {
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ColorProvider(Color(0xF50F172A)))
+                    .background(WidgetPalette.DetailedBg)
                     .cornerRadius(20.dp)
                     .padding(14.dp)
             ) {
-                // Header
-                Row(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.Vertical.CenterVertically
-                ) {
-                    Text(
-                        text = "UsagePulse",
-                        style = TextStyle(
-                            color = ColorProvider(Color(0xFFF8FAFC)),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>())
-                    )
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-                    Text(
-                        text = if (settings.compactResetMode == CompactResetMode.DATETIME) {
-                            "날짜·시각"
-                        } else {
-                            "남은시간"
-                        },
-                        style = TextStyle(
-                            color = ColorProvider(Color(0xFF94A3B8)),
-                            fontSize = 11.sp
-                        ),
-                        modifier = GlanceModifier
-                            .padding(end = 10.dp)
-                            .clickable(actionRunCallback<ToggleCompactResetModeAction>())
-                    )
-                    Text(
-                        text = "새로고침 ↻",
-                        style = TextStyle(
-                            color = ColorProvider(Color(0xFF34D399)),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgetsAction>())
-                    )
-                }
+                WidgetHeader(
+                    context = context,
+                    titleSize = 14.sp,
+                    refreshLabel = "새로고침 ↻",
+                    refreshColor = WidgetPalette.AccentEmerald,
+                    refreshSize = 11.sp,
+                    resetModeLabel = state.settings.compactResetMode.labelKo,
+                    bottomPadding = 8.dp
+                )
 
-                if (accounts.isEmpty()) {
+                if (state.accounts.isEmpty()) {
                     Column(
                         modifier = GlanceModifier
                             .fillMaxSize()
@@ -110,63 +67,49 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                         Text(
                             text = "연결된 Claude 계정이 없습니다. 탭하여 추가하세요.",
                             style = TextStyle(
-                                color = ColorProvider(Color(0xFF94A3B8)),
+                                color = WidgetPalette.Muted,
                                 fontSize = 12.sp
                             )
                         )
                     }
                 } else {
                     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                        items(accounts, itemId = { it.accountId.hashCode().toLong() }) { acct ->
-                            val snap = snapshots[acct.accountId]
+                        items(state.accounts, itemId = { it.accountId.hashCode().toLong() }) { acct ->
+                            val rows = buildWidgetWindowRows(
+                                account = acct,
+                                snapshot = state.snapshots[acct.accountId],
+                                settings = state.settings,
+                                nowMs = state.nowMs,
+                                maxRows = 2
+                            )
                             Column(
                                 modifier = GlanceModifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "${acct.provider.displayTitle} · ${acct.alias}",
+                                    text = acct.providerWithAlias,
                                     style = TextStyle(
-                                        color = ColorProvider(Color(0xFFE2E8F0)),
+                                        color = WidgetPalette.Heading,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 )
 
-                                val windows = snap?.windows?.take(2).orEmpty()
-                                if (windows.isEmpty()) {
+                                if (rows.isEmpty()) {
                                     Text(
                                         text = "실시간 한도 조회 대기 중...",
                                         style = TextStyle(
-                                            color = ColorProvider(Color(0xFF64748B)),
+                                            color = WidgetPalette.Subtle,
                                             fontSize = 11.sp
                                         )
                                     )
                                 } else {
-                                    val isAccountStale =
-                                        snap?.isStale == true || acct.authStatus != AuthStatus.ACTIVE
-                                    windows.forEach { win ->
-                                        val pct = ThresholdEvaluator.resolveDisplay(
-                                            win.usedPercent,
-                                            settings.quotaDisplayMode
-                                        )
-                                        val isStalePast = isAccountStale &&
-                                            ResetTimeFormatter.isResetPast(win.resetsAt, nowMs)
-                                        // D1 / B10: follow UI_DATA_SPEC.md §3.3 compact format in both modes
-                                        val resetLabel = if (isStalePast) {
-                                            "리셋 지남"
+                                    rows.forEach { row ->
+                                        val barColor = if (row.isStalePast) {
+                                            WidgetPalette.StaleBar
                                         } else {
-                                            ResetTimeFormatter.formatResetCompact(
-                                                resetIso = win.resetsAt,
-                                                windowKind = win.windowKind,
-                                                mode = settings.compactResetMode,
-                                                nowEpochMs = nowMs
-                                            )
-                                        }
-                                        val barColor = if (isStalePast) {
-                                            ColorProvider(Color(0xFF475569))
-                                        } else {
-                                            UsagePulseWidgetUpdater.thresholdColorProvider(pct.threshold)
+                                            UsagePulseWidgetUpdater.thresholdColorProvider(row.threshold)
                                         }
 
                                         Column(
@@ -179,22 +122,26 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                 verticalAlignment = Alignment.Vertical.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = win.shortLabel,
+                                                    text = row.shortLabel,
                                                     style = TextStyle(
-                                                        color = ColorProvider(
-                                                            if (isStalePast) Color(0xFF94A3B8) else Color(0xFFCBD5E1)
-                                                        ),
+                                                        color = if (row.isStalePast) {
+                                                            WidgetPalette.Muted
+                                                        } else {
+                                                            WidgetPalette.Body
+                                                        },
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Medium
                                                     )
                                                 )
                                                 Spacer(modifier = GlanceModifier.defaultWeight())
                                                 Text(
-                                                    text = resetLabel,
+                                                    text = row.resetLabel,
                                                     style = TextStyle(
-                                                        color = ColorProvider(
-                                                            if (isStalePast) Color(0xFFFCD34D) else Color(0xFF94A3B8)
-                                                        ),
+                                                        color = if (row.isStalePast) {
+                                                            WidgetPalette.WarningAmber
+                                                        } else {
+                                                            WidgetPalette.Muted
+                                                        },
                                                         fontSize = 10.sp
                                                     ),
                                                     modifier = GlanceModifier
@@ -204,33 +151,29 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                         )
                                                 )
                                                 Text(
-                                                    text = if (isStalePast) {
-                                                        "마지막 ${pct.formattedPercent}"
-                                                    } else {
-                                                        pct.formattedPercent
-                                                    },
+                                                    text = row.detailedPercentText,
                                                     style = TextStyle(
-                                                        color = if (isStalePast) {
-                                                            ColorProvider(Color(0xFF94A3B8))
+                                                        color = if (row.isStalePast) {
+                                                            WidgetPalette.Muted
                                                         } else {
                                                             UsagePulseWidgetUpdater.thresholdColorProvider(
-                                                                pct.threshold
+                                                                row.threshold
                                                             )
                                                         },
                                                         fontSize = 11.sp,
-                                                        fontWeight = if (isStalePast) FontWeight.Normal else FontWeight.Bold
+                                                        fontWeight = if (row.isStalePast) FontWeight.Normal else FontWeight.Bold
                                                     )
                                                 )
                                             }
 
                                             LinearProgressIndicator(
-                                                progress = pct.barFillFraction,
+                                                progress = row.barFillFraction,
                                                 modifier = GlanceModifier
                                                     .fillMaxWidth()
                                                     .height(6.dp)
                                                     .padding(top = 2.dp),
                                                 color = barColor,
-                                                backgroundColor = ColorProvider(Color(0xFF1E293B))
+                                                backgroundColor = WidgetPalette.Track
                                             )
                                         }
                                     }

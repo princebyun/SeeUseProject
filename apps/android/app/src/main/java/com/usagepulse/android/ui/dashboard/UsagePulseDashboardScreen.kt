@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,25 +42,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.usagepulse.android.R
 import com.usagepulse.android.auth.ClaudeLoginScreen
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.CompactResetMode
+import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
+import com.usagepulse.android.ui.UsagePulseColors
 import com.usagepulse.android.ui.toComposeColor
 
 @Composable
 fun UsagePulseDashboardScreen(
-    viewModel: UsagePulseViewModel,
-    onSyncForegroundService: (AndroidAppSettings) -> Unit
+    viewModel: UsagePulseViewModel
 ) {
     val accounts by viewModel.accountsFlow.collectAsState()
     val snapshots by viewModel.snapshotsFlow.collectAsState()
@@ -73,7 +74,7 @@ fun UsagePulseDashboardScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showClaudeWebView by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var pendingAlias by remember { mutableStateOf("Personal") }
+    var pendingAlias by remember { mutableStateOf(DEFAULT_ACCOUNT_ALIAS) }
 
     Scaffold(
         modifier = Modifier
@@ -95,7 +96,7 @@ fun UsagePulseDashboardScreen(
                 ) {
                     Column {
                         Text(
-                            text = "UsagePulse",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -133,50 +134,28 @@ fun UsagePulseDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
+                    DisplayModeChip(
+                        label = "사용한 %",
                         selected = settings.quotaDisplayMode == QuotaDisplayMode.USED,
                         onClick = {
-                            viewModel.updateSettings {
-                                val next = it.copy(quotaDisplayMode = QuotaDisplayMode.USED)
-                                onSyncForegroundService(next)
-                                next
-                            }
-                        },
-                        label = { Text("사용한 %") }
+                            viewModel.updateSettings { it.copy(quotaDisplayMode = QuotaDisplayMode.USED) }
+                        }
                     )
-                    FilterChip(
+                    DisplayModeChip(
+                        label = "남은 %",
                         selected = settings.quotaDisplayMode == QuotaDisplayMode.REMAINING,
                         onClick = {
-                            viewModel.updateSettings {
-                                val next = it.copy(quotaDisplayMode = QuotaDisplayMode.REMAINING)
-                                onSyncForegroundService(next)
-                                next
-                            }
-                        },
-                        label = { Text("남은 %") }
+                            viewModel.updateSettings { it.copy(quotaDisplayMode = QuotaDisplayMode.REMAINING) }
+                        }
                     )
                     Spacer(modifier = Modifier.weight(1f))
-                    FilterChip(
+                    DisplayModeChip(
+                        label = "위젯: ${settings.compactResetMode.labelKo}",
                         selected = settings.compactResetMode == CompactResetMode.COUNTDOWN,
                         onClick = {
                             viewModel.updateSettings {
-                                it.copy(
-                                    compactResetMode = if (it.compactResetMode == CompactResetMode.DATETIME) {
-                                        CompactResetMode.COUNTDOWN
-                                    } else {
-                                        CompactResetMode.DATETIME
-                                    }
-                                )
+                                it.copy(compactResetMode = it.compactResetMode.toggled())
                             }
-                        },
-                        label = {
-                            Text(
-                                if (settings.compactResetMode == CompactResetMode.DATETIME) {
-                                    "위젯: 날짜·시각"
-                                } else {
-                                    "위젯: 카운트다운"
-                                }
-                            )
                         }
                     )
                 }
@@ -193,7 +172,7 @@ fun UsagePulseDashboardScreen(
             if (statusBanner != null) {
                 item {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF064E3B))
+                        colors = CardDefaults.cardColors(containerColor = UsagePulseColors.SuccessBannerBg)
                     ) {
                         Row(
                             modifier = Modifier
@@ -205,7 +184,7 @@ fun UsagePulseDashboardScreen(
                             Text(
                                 text = statusBanner.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFA7F3D0),
+                                color = UsagePulseColors.SuccessBannerFg,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = { viewModel.dismissBanner() }) {
@@ -262,11 +241,45 @@ fun UsagePulseDashboardScreen(
     if (showSettingsDialog) {
         MobileSettingsDialog(
             settings = settings,
-            onUpdate = { updated ->
-                viewModel.updateSettings { updated }
-                onSyncForegroundService(updated)
-            },
+            onUpdate = { updated -> viewModel.updateSettings { updated } },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun DisplayModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) }
+    )
+}
+
+@Composable
+private fun SettingSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    expandLabel: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = if (expandLabel) Modifier.weight(1f) else Modifier
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
         )
     }
 }
@@ -331,15 +344,12 @@ private fun MobileAccountCard(
         errorMessage = snapshot?.errorMessage
     )
 
-    val providerBg = Color(0x33F97316)
-    val providerFg = Color(0xFFFDBA74)
-
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = 1.dp,
-            color = if (threshold.isElevated) accent.copy(alpha = 0.5f) else Color(0xFF1E293B)
+            color = if (threshold.isElevated) accent.copy(alpha = 0.5f) else UsagePulseColors.BorderSubtle
         ),
         shape = RoundedCornerShape(16.dp)
     ) {
@@ -359,27 +369,27 @@ private fun MobileAccountCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
+                    Pill(
                         text = account.provider.displayTitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = providerFg,
-                        modifier = Modifier
-                            .background(providerBg, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                        backgroundColor = UsagePulseColors.ClaudeBadgeBg,
+                        textColor = UsagePulseColors.ClaudeBadgeFg,
+                        cornerRadius = 6.dp,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 3.dp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = account.alias,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
+                    Pill(
                         text = threshold.labelKo,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        modifier = Modifier
-                            .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                        backgroundColor = accent.copy(alpha = 0.16f),
+                        textColor = accent,
+                        cornerRadius = 999.dp,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 2.dp
                     )
                 }
 
@@ -394,45 +404,50 @@ private fun MobileAccountCard(
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "계정 삭제",
-                            tint = Color(0xFFF87171)
+                            tint = UsagePulseColors.ErrorIcon
                         )
                     }
                 }
             }
 
-            if (account.authStatus == AuthStatus.AUTH_EXPIRED) {
-                val suffix = lastSuccessText?.let { " (마지막 성공 $it)" }.orEmpty()
-                Text(
-                    text = "인증이 만료되었습니다. 계정을 다시 연결해 주세요.$suffix",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFFCA5A5)
-                )
-            } else if (account.authStatus == AuthStatus.RATE_LIMITED) {
-                val parts = listOfNotNull(
-                    lastSuccessText?.let { "마지막 성공 $it" },
-                    retryTimeText?.let { "$it 이후 재시도" } ?: "백오프 후 자동 재시도"
-                ).joinToString(" · ")
-                Text(
-                    text = "429 요청 제한 — $parts",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFFCD34D)
-                )
-            } else if (account.authStatus == AuthStatus.ERROR) {
-                val parts = listOfNotNull(
-                    lastSuccessText?.let { "마지막 성공 $it" },
-                    retryTimeText?.let { "$it 이후 자동 재시도" } ?: "연결 확인 후 자동 재시도"
-                ).joinToString(" · ")
-                Text(
-                    text = "조회 오류 — $parts",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFFCA5A5)
-                )
+            when (account.authStatus) {
+                AuthStatus.AUTH_EXPIRED -> {
+                    val suffix = lastSuccessText?.let { " (마지막 성공 $it)" }.orEmpty()
+                    Text(
+                        text = "인증이 만료되었습니다. 계정을 다시 연결해 주세요.$suffix",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = UsagePulseColors.ErrorText
+                    )
+                }
+                AuthStatus.RATE_LIMITED -> {
+                    val parts = listOfNotNull(
+                        lastSuccessText?.let { "마지막 성공 $it" },
+                        retryTimeText?.let { "$it 이후 재시도" } ?: "백오프 후 자동 재시도"
+                    ).joinToString(" · ")
+                    Text(
+                        text = "429 요청 제한 — $parts",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = UsagePulseColors.WarningAmber
+                    )
+                }
+                AuthStatus.ERROR -> {
+                    val parts = listOfNotNull(
+                        lastSuccessText?.let { "마지막 성공 $it" },
+                        retryTimeText?.let { "$it 이후 자동 재시도" } ?: "연결 확인 후 자동 재시도"
+                    ).joinToString(" · ")
+                    Text(
+                        text = "조회 오류 — $parts",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = UsagePulseColors.ErrorText
+                    )
+                }
+                AuthStatus.ACTIVE -> Unit
             }
 
             if (snapshot != null && snapshot.windows.isNotEmpty()) {
                 snapshot.windows.forEachIndexed { idx, win ->
                     if (idx > 0) {
-                        HorizontalDivider(color = Color(0xFF1E293B))
+                        HorizontalDivider(color = UsagePulseColors.BorderSubtle)
                     }
                     QuotaGaugeRow(
                         window = win,
@@ -506,64 +521,32 @@ private fun MobileSettingsDialog(
         title = { Text("상태 표시줄 & 알림 설정") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("상단 상태 표시줄 실시간 % 표시", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = settings.statusBarEnabled,
-                        onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
-                    )
-                }
+                SettingSwitchRow(
+                    label = "상단 상태 표시줄 실시간 % 표시",
+                    checked = settings.statusBarEnabled,
+                    onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "소비 속도 기준선(Pace Marker) 표시",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = settings.showPaceMarker,
-                        onCheckedChange = { onUpdate(settings.copy(showPaceMarker = it)) }
-                    )
-                }
+                SettingSwitchRow(
+                    label = "소비 속도 기준선(Pace Marker) 표시",
+                    checked = settings.showPaceMarker,
+                    onCheckedChange = { onUpdate(settings.copy(showPaceMarker = it)) },
+                    expandLabel = true
+                )
 
                 HorizontalDivider()
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의 · ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 알림",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = settings.thresholdAlertsEnabled,
-                        onCheckedChange = { onUpdate(settings.copy(thresholdAlertsEnabled = it)) }
-                    )
-                }
+                SettingSwitchRow(
+                    label = "${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의 · ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 알림",
+                    checked = settings.thresholdAlertsEnabled,
+                    onCheckedChange = { onUpdate(settings.copy(thresholdAlertsEnabled = it)) }
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("한도 리셋 완료 시각 알림", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = settings.resetCompletedAlertsEnabled,
-                        onCheckedChange = {
-                            onUpdate(settings.copy(resetCompletedAlertsEnabled = it))
-                        }
-                    )
-                }
+                SettingSwitchRow(
+                    label = "한도 리셋 완료 시각 알림",
+                    checked = settings.resetCompletedAlertsEnabled,
+                    onCheckedChange = { onUpdate(settings.copy(resetCompletedAlertsEnabled = it)) }
+                )
             }
         },
         confirmButton = {

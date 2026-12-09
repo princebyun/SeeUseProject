@@ -6,10 +6,8 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.updateAll
 import androidx.glance.unit.ColorProvider
-import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.ThresholdLevel
-import com.usagepulse.android.data.QuotaRepository
-import com.usagepulse.android.data.SecureAccountStore
+import com.usagepulse.android.sync.QuotaSyncCoordinator
 import com.usagepulse.android.ui.toComposeColor
 
 object UsagePulseWidgetUpdater {
@@ -29,8 +27,7 @@ class RefreshWidgetsAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        QuotaRepository.getInstance(context).refreshAll(isManual = true)
-        UsagePulseWidgetUpdater.updateAllWidgets(context)
+        QuotaSyncCoordinator.refreshAll(context, isManual = true)
     }
 }
 
@@ -40,14 +37,8 @@ class ToggleCompactResetModeAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        val store = SecureAccountStore.getInstance(context)
-        val current = store.settingsFlow.value
-        val nextMode = if (current.compactResetMode == CompactResetMode.DATETIME) {
-            CompactResetMode.COUNTDOWN
-        } else {
-            CompactResetMode.DATETIME
+        QuotaSyncCoordinator.applySettings(context) { current ->
+            current.copy(compactResetMode = current.compactResetMode.toggled())
         }
-        store.updateSettings(current.copy(compactResetMode = nextMode))
-        UsagePulseWidgetUpdater.updateAllWidgets(context)
     }
 }

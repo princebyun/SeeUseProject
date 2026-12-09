@@ -3,6 +3,7 @@ package com.usagepulse.android.data
 import android.content.Context
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.ResetTimeFormatter
@@ -28,7 +29,7 @@ class QuotaRepository(
 
     suspend fun refreshAll(isManual: Boolean): List<AccountQuotaSnapshot> {
         val accounts = store.accountsFlow.value
-        val intervalMs = store.settingsFlow.value.pollingIntervalSeconds.coerceAtLeast(60L) * 1000L
+        val intervalMs = store.settingsFlow.value.pollingIntervalMs
         val nowMs = System.currentTimeMillis()
         val updated = mutableListOf<AccountQuotaSnapshot>()
 
@@ -99,8 +100,14 @@ class QuotaRepository(
                 ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
             val res = claudeClient.fetchQuota(account, webCred)
             val snapshot = res.snapshot
-            val orgId = res.discoveredOrgId
-            val planLabel = res.discoveredPlanLabel
+            val resolvedPlan = if (
+                account.planLabel.isNullOrBlank() ||
+                account.planLabel == DEFAULT_CLAUDE_PLAN_PLACEHOLDER
+            ) {
+                res.discoveredPlanLabel ?: account.planLabel
+            } else {
+                account.planLabel
+            }
 
             meta.consecutiveFailures = 0
             store.upsertAccountMetadata(
@@ -108,8 +115,8 @@ class QuotaRepository(
                     authStatus = AuthStatus.ACTIVE,
                     backoffUntil = null,
                     lastSuccessAt = snapshot.fetchedAt,
-                    organizationId = orgId ?: account.organizationId,
-                    planLabel = account.planLabel ?: planLabel
+                    organizationId = res.discoveredOrgId ?: account.organizationId,
+                    planLabel = resolvedPlan
                 )
             )
             store.saveSnapshot(snapshot)
@@ -119,30 +126,30 @@ class QuotaRepository(
             meta.consecutiveFailures = (attempt + 1).coerceAtMost(10)
 
             val updatedAccount = when (err) {
-                is QuotaFetchException.RateLimited -> {
-                    val delaySec = computeBackoffSeconds(attempt, err.retryAfterSeconds)
-                    account.copy(
-                        authStatus = AuthStatus.RATE_LIMITED,
-                        backoffUntil = Instant.ofEpochMilli(nowMs + delaySec * 1000L).toString()
-                    )
-                }
-                is QuotaFetchException.AuthExpired -> {
-                    account.copy(
-                        authStatus = AuthStatus.AUTH_EXPIRED,
-                        backoffUntil = null
-                    )
-                }
-                else -> {
-                    val delaySec = computeBackoffSeconds(attempt, null)
-                    account.copy(
-                        authStatus = AuthStatus.ERROR,
-                        backoffUntil = Instant.ofEpochMilli(nowMs + delaySec * 1000L).toString()
-                    )
-                }
+                is QuotaFetchException.RateLimited ->
+                    accountWithBackoff(account, AuthStatus.RATE_LIMITED, nowMs, attempt, err.retryAfterSeconds)
+                is QuotaFetchException.AuthExpired ->
+                    account.copy(authStatus = AuthStatus.AUTH_EXPIRED, backoffUntil = null)
+                else ->
+                    accountWithBackoff(account, AuthStatus.ERROR, nowMs, attempt, retryAfterSeconds = null)
             }
             store.upsertAccountMetadata(updatedAccount)
             markStaleSnapshot(account, err.message ?: "조회 오류")
         }
+    }
+
+    private fun accountWithBackoff(
+        account: ProviderAccount,
+        status: AuthStatus,
+        nowMs: Long,
+        attempt: Int,
+        retryAfterSeconds: Long?
+    ): ProviderAccount {
+        val delaySec = computeBackoffSeconds(attempt, retryAfterSeconds)
+        return account.copy(
+            authStatus = status,
+            backoffUntil = Instant.ofEpochMilli(nowMs + delaySec * 1000L).toString()
+        )
     }
 
     private fun markStaleSnapshot(
@@ -166,13 +173,14 @@ class QuotaRepository(
 
     companion object {
         private const val MANUAL_COOLDOWN_MS = 15_000L
+        private const val MIN_BACKOFF_SECONDS = 60L
 
         fun computeBackoffSeconds(attempt: Int, retryAfterSeconds: Long?): Long {
             if (retryAfterSeconds != null) {
-                return retryAfterSeconds.coerceAtLeast(60L) + Random.nextLong(0L, 11L)
+                return retryAfterSeconds.coerceAtLeast(MIN_BACKOFF_SECONDS) + Random.nextLong(0L, 11L)
             }
             val shift = attempt.coerceIn(0, 5)
-            val base = min(1800L, 60L * (1L shl shift))
+            val base = min(1800L, MIN_BACKOFF_SECONDS * (1L shl shift))
             return base + Random.nextLong(0L, 16L)
         }
 

@@ -2,7 +2,6 @@ package com.usagepulse.android.notification
 
 import android.Manifest
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -11,19 +10,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.usagepulse.android.MainActivity
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.ThresholdLevel
-import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
-import com.usagepulse.android.widget.UsagePulseWidgetUpdater
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 data class PendingThresholdAlert(
@@ -69,7 +61,7 @@ object QuotaAlertEvaluator {
                 dedupKey = dedupKey,
                 alsoSuppressKey = alsoSuppressKey,
                 thresholdPercent = alertPercent,
-                title = "[${level.labelKo} ${alertPercent}% 도달] ${account.alias} (${account.provider.displayTitle}) · ${win.shortLabel}",
+                title = "[${level.labelKo} ${alertPercent}% 도달] ${account.aliasWithProvider} · ${win.shortLabel}",
                 body = "${win.label} ${roundedUsed}% 사용 중 · 리셋: $resetText"
             )
         }
@@ -79,21 +71,7 @@ object QuotaAlertEvaluator {
 
 object QuotaAlertManager {
 
-    const val CHANNEL_ID_ALERTS = "usagepulse_quota_alerts"
-    private val hookScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    fun installRepositoryPostRefreshHook(context: Context) {
-        val appCtx = context.applicationContext
-        val repository = QuotaRepository.getInstance(appCtx)
-        if (repository.onPostRefreshHook == null) {
-            repository.onPostRefreshHook = { snapshots ->
-                processUpdatedSnapshots(appCtx, snapshots)
-                hookScope.launch {
-                    UsagePulseWidgetUpdater.updateAllWidgets(appCtx)
-                }
-            }
-        }
-    }
+    const val CHANNEL_ID_ALERTS = NotificationChannels.ALERTS
 
     fun processUpdatedSnapshots(
         context: Context,
@@ -104,7 +82,7 @@ object QuotaAlertManager {
         val accounts = store.accountsFlow.value.filter { it.enabled }
         val nowMs = System.currentTimeMillis()
 
-        ensureAlertChannel(context)
+        NotificationChannels.ensureAlertChannel(context)
 
         for (acct in accounts) {
             val snap = snapshots[acct.accountId] ?: continue
@@ -117,7 +95,7 @@ object QuotaAlertManager {
                     hasAlertFired = store::hasAlertFired
                 )
                 for (alert in alerts) {
-                    store.markAlertFired(alert.dedupKey)
+                    if (!store.markAlertFiredIfNew(alert.dedupKey)) continue
                     alert.alsoSuppressKey?.let { store.markAlertFired(it) }
                     postPushNotification(
                         context = context,
@@ -183,15 +161,8 @@ object QuotaAlertManager {
             if (!granted) return
         }
 
-        ensureAlertChannel(context)
-        val openPendingIntent = PendingIntent.getActivity(
-            context,
-            notificationId,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        NotificationChannels.ensureAlertChannel(context)
+        val openPendingIntent = PendingIntents.openApp(context, requestCode = notificationId)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_ALERTS)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -205,17 +176,5 @@ object QuotaAlertManager {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notificationId, notification)
-    }
-
-    private fun ensureAlertChannel(context: Context) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            CHANNEL_ID_ALERTS,
-            "한도 임계치(${ThresholdEvaluator.WARNING_ALERT_PERCENT}%·${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}%) 및 리셋 완료 알림",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "사용량 ${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의, ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 도달 및 한도 리셋 완료 시각에 푸시 알림을 보냅니다."
-        }
-        nm.createNotificationChannel(channel)
     }
 }

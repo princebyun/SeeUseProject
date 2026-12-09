@@ -1,0 +1,117 @@
+package com.usagepulse.android.widget
+
+import com.usagepulse.android.core.AccountQuotaSnapshot
+import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.AuthMethod
+import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.CompactResetMode
+import com.usagepulse.android.core.ProviderAccount
+import com.usagepulse.android.core.ProviderType
+import com.usagepulse.android.core.QuotaDisplayMode
+import com.usagepulse.android.core.QuotaWindow
+import com.usagepulse.android.core.StatusBarHeaderMode
+import com.usagepulse.android.core.ThresholdLevel
+import com.usagepulse.android.core.WindowKind
+import com.usagepulse.android.data.ClaudeQuotaClient
+import com.usagepulse.android.data.InMemoryKeyValueBackend
+import com.usagepulse.android.data.SecureAccountStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class WidgetComponentsTest {
+
+    @Test
+    fun `buildWidgetWindowRows formats fresh and stale past-reset rows consistently for widgets`() {
+        val nowMs = Instant.parse("2026-12-09T05:00:00Z").toEpochMilli()
+        val account = ProviderAccount(
+            accountId = "acct-1",
+            provider = ProviderType.CLAUDE,
+            alias = "Personal",
+            authMethod = AuthMethod.WEB_SESSION,
+            authStatus = AuthStatus.RATE_LIMITED,
+            createdAt = "2026-12-08T00:00:00Z"
+        )
+        val snapshot = AccountQuotaSnapshot(
+            accountId = "acct-1",
+            provider = ProviderType.CLAUDE,
+            fetchedAt = "2026-12-08T12:00:00Z",
+            peakUsedPercent = 72.0,
+            isStale = true,
+            windows = listOf(
+                QuotaWindow.fromUsed(
+                    windowId = "five_hour",
+                    label = "5h 세션 한도",
+                    shortLabel = "5h",
+                    windowKind = WindowKind.ROLLING_5H,
+                    usedPercent = 50.0,
+                    resetsAt = "2026-12-08T18:00:00Z" // Past!
+                ),
+                QuotaWindow.fromUsed(
+                    windowId = "seven_day",
+                    label = "7d 주간 전체",
+                    shortLabel = "7d",
+                    windowKind = WindowKind.WEEKLY_7D,
+                    usedPercent = 72.0,
+                    resetsAt = "2026-12-12T05:00:00Z" // Future!
+                )
+            )
+        )
+        val settings = AndroidAppSettings(
+            quotaDisplayMode = QuotaDisplayMode.USED,
+            compactResetMode = CompactResetMode.COUNTDOWN
+        )
+
+        val rows = buildWidgetWindowRows(account, snapshot, settings, nowMs, maxRows = 2)
+        assertEquals(2, rows.size)
+
+        // Past reset while stale -> "리셋 지남" + "마지막 50%"
+        assertTrue(rows[0].isStalePast)
+        assertEquals("리셋 지남", rows[0].resetLabel)
+        assertEquals("50%", rows[0].formattedPercent)
+        assertEquals("마지막 50%", rows[0].detailedPercentText)
+
+        // Future reset -> countdown "3d 0h" + normal "72%"
+        assertFalse(rows[1].isStalePast)
+        assertEquals("3d 0h", rows[1].resetLabel)
+        assertEquals("72%", rows[1].formattedPercent)
+        assertEquals("72%", rows[1].detailedPercentText)
+        assertEquals(ThresholdLevel.WARNING, rows[1].threshold)
+    }
+
+    @Test
+    fun `AndroidAppSettings normalized enforces 60s floor and SINGLE_PEAK while CompactResetMode toggles`() {
+        @Suppress("DEPRECATION")
+        val raw = AndroidAppSettings(
+            pollingIntervalSeconds = 10L,
+            statusBarMode = StatusBarHeaderMode.DUAL_CLAUDE_GEMINI
+        )
+        val norm = raw.normalized()
+        assertEquals(AndroidAppSettings.MIN_POLLING_INTERVAL_SECONDS, norm.pollingIntervalSeconds)
+        assertEquals(60_000L, norm.pollingIntervalMs)
+        assertEquals(StatusBarHeaderMode.SINGLE_PEAK, norm.statusBarMode)
+
+        assertEquals(CompactResetMode.COUNTDOWN, CompactResetMode.DATETIME.toggled())
+        assertEquals(CompactResetMode.DATETIME, CompactResetMode.COUNTDOWN.toggled())
+    }
+
+    @Test
+    fun `markAlertFiredIfNew fires once and MonthlyExtra is excluded from peak`() {
+        val store = SecureAccountStore(InMemoryKeyValueBackend(), InMemoryKeyValueBackend())
+        assertTrue(store.markAlertFiredIfNew("acct:5h:ts:70"))
+        assertFalse(store.markAlertFiredIfNew("acct:5h:ts:70"))
+        assertTrue(store.hasAlertFired("acct:5h:ts:70"))
+
+        val json = """
+            {
+              "five_hour": { "utilization": 40.0, "resets_at": "2026-12-09T10:00:00+00:00" },
+              "extra_usage": { "is_enabled": true, "monthly_limit": 5000, "used_credits": 4750, "utilization": 95.0 }
+            }
+        """.trimIndent()
+        val snap = ClaudeQuotaClient.parseUsageResponse("acct-1", json, "2026-12-09T05:00:00Z")
+        assertEquals(2, snap.windows.size)
+        assertEquals(40.0, snap.peakUsedPercent, 0.001)
+    }
+}

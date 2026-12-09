@@ -29,25 +29,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 
-object ClaudeCookieParser {
-    /**
-     * Extracts `sessionKey` from a standard `Cookie` header string (`a=1; sessionKey=sk-ant-...; b=2`).
-     */
-    fun extractSessionKey(cookieHeader: String?): String? {
-        if (cookieHeader.isNullOrBlank()) return null
-        for (segment in cookieHeader.split(';')) {
-            val trimmed = segment.trim()
-            val eqIdx = trimmed.indexOf('=')
-            if (eqIdx <= 0) continue
-            val name = trimmed.substring(0, eqIdx).trim()
-            val value = trimmed.substring(eqIdx + 1).trim()
-            if (name == "sessionKey" && value.isNotEmpty()) {
-                return value
-            }
-        }
-        return null
-    }
+private fun CookieManager.clearAllAndFlush() {
+    removeAllCookies(null)
+    flush()
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -57,7 +43,7 @@ fun ClaudeLoginScreen(
     onSessionCaptured: (alias: String, sessionKey: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var currentAlias by remember { mutableStateOf(alias.ifBlank { "Personal" }) }
+    var currentAlias by remember { mutableStateOf(alias.ifBlank { DEFAULT_ACCOUNT_ALIAS }) }
     var manualKey by remember { mutableStateOf("") }
     var showManualPaste by remember { mutableStateOf(false) }
     var capturedOnce by remember { mutableStateOf(false) }
@@ -131,7 +117,7 @@ fun ClaudeLoginScreen(
                             enabled = manualKey.isNotBlank(),
                             onClick = {
                                 onSessionCaptured(
-                                    currentAlias.trim().ifEmpty { "Personal" },
+                                    currentAlias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
                                     manualKey.trim()
                                 )
                             },
@@ -149,8 +135,7 @@ fun ClaudeLoginScreen(
                             val cookieManager = CookieManager.getInstance()
                             cookieManager.setAcceptCookie(true)
                             // Clear prior WebView cookies so multi-account logins stay 100% isolated
-                            cookieManager.removeAllCookies(null)
-                            cookieManager.flush()
+                            cookieManager.clearAllAndFlush()
 
                             WebView(ctx).apply {
                                 layoutParams = ViewGroup.LayoutParams(
@@ -176,24 +161,21 @@ fun ClaudeLoginScreen(
 
                                     private fun inspectCookies(view: WebView?) {
                                         if (capturedOnce) return
-                                        val rawCookies =
-                                            cookieManager.getCookie("https://claude.ai")
-                                        val foundKey =
-                                            ClaudeCookieParser.extractSessionKey(rawCookies)
+                                        val rawCookies = cookieManager.getCookie(ClaudeWeb.BASE_URL)
+                                        val foundKey = ClaudeCookieParser.extractSessionKey(rawCookies)
                                         if (!foundKey.isNullOrBlank()) {
                                             capturedOnce = true
                                             // Scrub WebView cookies after capturing into Keystore
-                                            cookieManager.removeAllCookies(null)
-                                            cookieManager.flush()
+                                            cookieManager.clearAllAndFlush()
                                             view?.clearCache(true)
                                             onSessionCaptured(
-                                                currentAlias.trim().ifEmpty { "Personal" },
+                                                currentAlias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
                                                 foundKey
                                             )
                                         }
                                     }
                                 }
-                                loadUrl("https://claude.ai/login")
+                                loadUrl(ClaudeWeb.LOGIN_URL)
                             }
                         }
                     )

@@ -14,8 +14,7 @@ class QuotaResetReceiver : BroadcastReceiver() {
         if (!store.settingsFlow.value.resetCompletedAlertsEnabled) return
 
         val dedupKey = intent.getStringExtra(EXTRA_DEDUP_KEY) ?: return
-        if (store.hasAlertFired(dedupKey)) return
-        store.markAlertFired(dedupKey)
+        if (!store.markAlertFiredIfNew(dedupKey)) return
 
         val alias = intent.getStringExtra(EXTRA_ACCOUNT_ALIAS) ?: "계정"
         val provider = intent.getStringExtra(EXTRA_PROVIDER_TITLE) ?: "AI"

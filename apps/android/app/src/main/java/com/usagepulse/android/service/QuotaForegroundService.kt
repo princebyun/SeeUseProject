@@ -1,7 +1,6 @@
 package com.usagepulse.android.service
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -12,16 +11,16 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import com.usagepulse.android.MainActivity
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.ThresholdEvaluator
-import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
-import com.usagepulse.android.notification.QuotaAlertManager
+import com.usagepulse.android.notification.NotificationChannels
+import com.usagepulse.android.notification.PendingIntents
+import com.usagepulse.android.sync.QuotaSyncCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,17 +37,15 @@ class QuotaForegroundService : Service() {
     private var pollingJob: Job? = null
 
     private lateinit var store: SecureAccountStore
-    private lateinit var repository: QuotaRepository
     private lateinit var notificationManager: NotificationManager
 
     override fun onCreate() {
         super.onCreate()
+        QuotaSyncCoordinator.init(this)
         store = SecureAccountStore.getInstance(this)
-        repository = QuotaRepository.getInstance(this)
-        QuotaAlertManager.installRepositoryPostRefreshHook(this)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        ensureSilentChannel()
+        NotificationChannels.ensureStatusHeaderChannel(this)
         notificationManager.cancel(LEGACY_NOTIFICATION_ID_DUAL_SLOT)
         startForegroundCompat(
             buildOngoingNotification(
@@ -82,7 +79,7 @@ class QuotaForegroundService : Service() {
         when (intent?.action) {
             ACTION_REFRESH_NOW -> {
                 serviceScope.launch {
-                    repository.refreshAll(isManual = true)
+                    QuotaSyncCoordinator.refreshAll(applicationContext, isManual = true)
                 }
             }
             ACTION_STOP_SERVICE -> {
@@ -105,9 +102,8 @@ class QuotaForegroundService : Service() {
         pollingJob?.cancel()
         pollingJob = serviceScope.launch {
             while (isActive) {
-                repository.refreshAll(isManual = false)
-                val intervalSec = store.settingsFlow.value.pollingIntervalSeconds.coerceAtLeast(60L)
-                delay(intervalSec * 1000L)
+                QuotaSyncCoordinator.refreshAll(applicationContext, isManual = false)
+                delay(store.settingsFlow.value.pollingIntervalMs)
             }
         }
     }
@@ -151,15 +147,7 @@ class QuotaForegroundService : Service() {
             "Claude 계정을 연결하면 실시간 5h·7d 한도와 리셋 날짜·시각이 표시됩니다."
         }
 
-        val openAppPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        val openAppPendingIntent = PendingIntents.openApp(this, requestCode = 0)
         val refreshPendingIntent = PendingIntent.getService(
             this,
             1,
@@ -210,7 +198,7 @@ class QuotaForegroundService : Service() {
         for (acct in accounts) {
             val snap = snapshots[acct.accountId]
             if (snap == null || snap.windows.isEmpty()) {
-                lines += "[${acct.provider.displayTitle} · ${acct.alias}] 조회 대기 중"
+                lines += "[${acct.providerWithAlias}] 조회 대기 중"
                 continue
             }
             for (win in snap.windows.take(2)) {
@@ -239,22 +227,8 @@ class QuotaForegroundService : Service() {
         }
     }
 
-    private fun ensureSilentChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID_STATUS_HEADER,
-            "상단 상태 표시줄 실시간 % 헤더",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "상단 상태 표시줄에 실시간 AI 사용량 % 아이콘을 무음으로 상시 표시합니다."
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
-    }
-
     companion object {
-        const val CHANNEL_ID_STATUS_HEADER = "usagepulse_status_header_silent"
+        const val CHANNEL_ID_STATUS_HEADER = NotificationChannels.STATUS_HEADER
         const val NOTIFICATION_ID_PRIMARY = 1001
         private const val LEGACY_NOTIFICATION_ID_DUAL_SLOT = 1002
 

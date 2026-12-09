@@ -19,18 +19,41 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.usagepulse.android.core.PaceCalculator
-import com.usagepulse.android.core.PaceVerdict
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.WindowKind
+import com.usagepulse.android.ui.UsagePulseColors
+import com.usagepulse.android.ui.toColors
 import com.usagepulse.android.ui.toComposeColor
 import java.util.Locale
 import kotlin.math.roundToInt
+
+@Composable
+internal fun Pill(
+    text: String,
+    backgroundColor: Color,
+    textColor: Color,
+    cornerRadius: Dp = 4.dp,
+    horizontalPadding: Dp = 6.dp,
+    verticalPadding: Dp = 2.dp,
+    fontWeight: FontWeight? = null
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = fontWeight,
+        color = textColor,
+        modifier = Modifier
+            .background(backgroundColor, RoundedCornerShape(cornerRadius))
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+    )
+}
 
 @Composable
 fun QuotaGaugeRow(
@@ -54,8 +77,8 @@ fun QuotaGaugeRow(
         displayMode = displayMode
     )
     val renderPace = !isStalePastReset && showPaceMarker && pace.showPaceMarker
-    val barColor = if (isStalePastReset) Color(0xFF475569) else pct.threshold.toComposeColor()
-    val trackColor = Color(0xFF1E293B)
+    val barColor = if (isStalePastReset) UsagePulseColors.StaleBar else pct.threshold.toComposeColor()
+    val paceColors = pace.verdict.toColors()
 
     val extraBadge = if (
         window.windowKind == WindowKind.MONTHLY_EXTRA &&
@@ -97,23 +120,11 @@ fun QuotaGaugeRow(
                 )
 
                 if (renderPace) {
-                    val paceBg = when (pace.verdict) {
-                        PaceVerdict.OVER_PACE -> Color(0x33F59E0B)
-                        PaceVerdict.UNDER_PACE -> Color(0x3310B981)
-                        PaceVerdict.ON_PACE -> Color(0xFF1E293B)
-                    }
-                    val paceFg = when (pace.verdict) {
-                        PaceVerdict.OVER_PACE -> Color(0xFFFCD34D)
-                        PaceVerdict.UNDER_PACE -> Color(0xFF6EE7B7)
-                        PaceVerdict.ON_PACE -> Color(0xFF94A3B8)
-                    }
-                    Text(
+                    Pill(
                         text = pace.verdict.labelKo,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = paceFg,
-                        modifier = Modifier
-                            .background(paceBg, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                        backgroundColor = paceColors.badgeBg,
+                        textColor = paceColors.badgeFg,
+                        cornerRadius = 4.dp
                     )
                 }
 
@@ -157,7 +168,7 @@ fun QuotaGaugeRow(
             val radius = CornerRadius(barH / 2f, barH / 2f)
 
             drawRoundRect(
-                color = trackColor,
+                color = UsagePulseColors.Track,
                 topLeft = Offset(0f, yTop),
                 size = Size(size.width, barH),
                 cornerRadius = radius
@@ -176,13 +187,8 @@ fun QuotaGaugeRow(
             if (renderPace) {
                 val markerX =
                     (size.width * (pace.markerPositionPercent.toFloat() / 100f)).coerceIn(0f, size.width)
-                val tickColor = if (pace.verdict == PaceVerdict.OVER_PACE) {
-                    Color(0xFFFDE68A)
-                } else {
-                    Color.White
-                }
                 drawLine(
-                    color = tickColor,
+                    color = paceColors.tickColor,
                     start = Offset(markerX, 0f),
                     end = Offset(markerX, size.height),
                     strokeWidth = 2.5.dp.toPx()
@@ -211,7 +217,7 @@ fun QuotaGaugeRow(
                 text = resetText,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isStalePastReset) {
-                    Color(0xFFFCD34D)
+                    UsagePulseColors.WarningAmber
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }

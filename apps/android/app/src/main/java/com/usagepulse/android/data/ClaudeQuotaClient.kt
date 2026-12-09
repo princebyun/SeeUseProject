@@ -1,10 +1,10 @@
 package com.usagepulse.android.data
 
+import com.usagepulse.android.auth.ClaudeWeb
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
-import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.WindowKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,27 +33,18 @@ data class ClaudeFetchResult(
 class ClaudeQuotaClient(
     private val httpClient: OkHttpClient = OkHttpClient()
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     suspend fun fetchQuota(
         account: ProviderAccount,
         credential: StoredCredential.ClaudeWebCredential
     ): ClaudeFetchResult = withContext(Dispatchers.IO) {
-        val cookieHeader = "sessionKey=${credential.sessionKey.trim()}"
+        val cookieHeader = ClaudeWeb.cookieHeader(credential.sessionKey)
         var discoveredOrgId: String? = null
         var discoveredPlanLabel: String? = null
 
         val orgId = account.organizationId?.takeIf { it.isNotBlank() } ?: run {
-            val orgReq = Request.Builder()
-                .url("https://claude.ai/api/organizations")
-                .header("Cookie", cookieHeader)
-                .header("User-Agent", BROWSER_USER_AGENT)
-                .header("Accept", "application/json")
-                .build()
-
-            val orgBody = executeAndReadBody(orgReq)
+            val orgBody = executeAndReadBody(claudeGet(ClaudeWeb.ORGANIZATIONS_URL, cookieHeader))
             val orgs = try {
-                json.decodeFromString<List<ClaudeOrganizationDto>>(orgBody)
+                parserJson.decodeFromString<List<ClaudeOrganizationDto>>(orgBody)
             } catch (e: Exception) {
                 throw QuotaFetchException.ParseError(e.message ?: "조직 응답 파싱 실패")
             }
@@ -71,14 +62,7 @@ class ClaudeQuotaClient(
             best.uuid
         }
 
-        val usageReq = Request.Builder()
-            .url("https://claude.ai/api/organizations/$orgId/usage")
-            .header("Cookie", cookieHeader)
-            .header("User-Agent", BROWSER_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-
-        val usageBody = executeAndReadBody(usageReq)
+        val usageBody = executeAndReadBody(claudeGet(ClaudeWeb.usageUrl(orgId), cookieHeader))
         val snapshot = parseUsageResponse(
             accountId = account.accountId,
             rawJson = usageBody,
@@ -90,6 +74,14 @@ class ClaudeQuotaClient(
             discoveredPlanLabel = discoveredPlanLabel
         )
     }
+
+    private fun claudeGet(url: String, cookieHeader: String): Request =
+        Request.Builder()
+            .url(url)
+            .header("Cookie", cookieHeader)
+            .header("User-Agent", ClaudeWeb.BROWSER_USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
 
     private fun executeAndReadBody(request: Request): String {
         val resp: Response = try {
@@ -125,9 +117,6 @@ class ClaudeQuotaClient(
     }
 
     companion object {
-        private const val BROWSER_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
-
         private val parserJson = Json { ignoreUnknownKeys = true }
 
         fun parseRetryAfterSeconds(rawHeader: String?): Long? {
@@ -156,15 +145,12 @@ class ClaudeQuotaClient(
                 raw: ClaudeWindowDto?
             ) {
                 val util = raw?.utilization ?: return
-                val used = ThresholdEvaluator.clampPercent(util)
-                windows += QuotaWindow(
+                windows += QuotaWindow.fromUsed(
                     windowId = id,
                     label = label,
                     shortLabel = shortLabel,
                     windowKind = kind,
-                    cycleDurationSeconds = kind.defaultCycleSeconds,
-                    usedPercent = used,
-                    remainingPercent = ThresholdEvaluator.clampPercent(100.0 - used),
+                    usedPercent = util,
                     resetsAt = raw.resetsAt,
                     modelTag = modelTag
                 )
@@ -172,24 +158,8 @@ class ClaudeQuotaClient(
 
             addWindow("five_hour", "5h 세션 한도", "5h", WindowKind.ROLLING_5H, null, dto.fiveHour)
             addWindow("seven_day", "7d 주간 전체", "7d", WindowKind.WEEKLY_7D, null, dto.sevenDay)
-            addWindow(
-                "seven_day_opus",
-                "7d Opus",
-                "Opus",
-                WindowKind.WEEKLY_7D,
-                "Opus",
-                dto.sevenDayOpus
-            )
-            addWindow(
-                "seven_day_sonnet",
-                "7d Sonnet",
-                "Sonnet",
-                WindowKind.WEEKLY_7D,
-                "Sonnet",
-                dto.sevenDaySonnet
-            )
-
-            val peak = windows.maxOfOrNull { it.usedPercent } ?: 0.0
+            addWindow("seven_day_opus", "7d Opus", "Opus", WindowKind.WEEKLY_7D, "Opus", dto.sevenDayOpus)
+            addWindow("seven_day_sonnet", "7d Sonnet", "Sonnet", WindowKind.WEEKLY_7D, "Sonnet", dto.sevenDaySonnet)
 
             val extra = dto.extraUsage
             if (extra != null && extra.isEnabled) {
@@ -200,20 +170,21 @@ class ClaudeQuotaClient(
                 } else {
                     0.0
                 }
-                val used = ThresholdEvaluator.clampPercent(util)
-                windows += QuotaWindow(
+                windows += QuotaWindow.fromUsed(
                     windowId = "extra_usage",
                     label = "추가 사용량 (Extra)",
                     shortLabel = "Extra",
                     windowKind = WindowKind.MONTHLY_EXTRA,
-                    cycleDurationSeconds = WindowKind.MONTHLY_EXTRA.defaultCycleSeconds,
-                    usedPercent = used,
-                    remainingPercent = ThresholdEvaluator.clampPercent(100.0 - used),
+                    usedPercent = util,
                     resetsAt = null,
                     extraCreditsUsedUsd = (usedCents / 100.0).coerceAtLeast(0.0),
                     extraCreditsLimitUsd = if (limitCents > 0.0) limitCents / 100.0 else null
                 )
             }
+
+            val peak = windows
+                .filter { it.windowKind.countsTowardPeak }
+                .maxOfOrNull { it.usedPercent } ?: 0.0
 
             return AccountQuotaSnapshot(
                 accountId = accountId,

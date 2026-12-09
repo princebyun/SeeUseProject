@@ -10,8 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.usagepulse.android.data.QuotaRepository
-import com.usagepulse.android.widget.UsagePulseWidgetUpdater
+import com.usagepulse.android.sync.QuotaSyncCoordinator
 import java.util.concurrent.TimeUnit
 
 class QuotaSyncWorker(
@@ -20,10 +19,8 @@ class QuotaSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        QuotaAlertManager.installRepositoryPostRefreshHook(applicationContext)
         return try {
-            QuotaRepository.getInstance(applicationContext).refreshAll(isManual = false)
-            UsagePulseWidgetUpdater.updateAllWidgets(applicationContext)
+            QuotaSyncCoordinator.refreshAll(applicationContext, isManual = false)
             Result.success()
         } catch (_: Exception) {
             Result.retry()

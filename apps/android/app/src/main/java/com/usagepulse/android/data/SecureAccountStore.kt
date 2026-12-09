@@ -8,7 +8,6 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
-import com.usagepulse.android.core.StatusBarHeaderMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,10 +67,12 @@ class SecureAccountStore(
         encodeDefaults = true
     }
 
-    private val _accountsFlow = MutableStateFlow(loadAccountsFromDisk())
+    private val _accountsFlow = MutableStateFlow(readJson<List<ProviderAccount>>(KEY_ACCOUNTS, emptyList()))
     val accountsFlow: StateFlow<List<ProviderAccount>> = _accountsFlow.asStateFlow()
 
-    private val _snapshotsFlow = MutableStateFlow(loadSnapshotsFromDisk())
+    private val _snapshotsFlow = MutableStateFlow(
+        readJson<Map<String, AccountQuotaSnapshot>>(KEY_SNAPSHOTS, emptyMap())
+    )
     val snapshotsFlow: StateFlow<Map<String, AccountQuotaSnapshot>> = _snapshotsFlow.asStateFlow()
 
     private val _settingsFlow = MutableStateFlow(loadSettingsFromDisk())
@@ -103,20 +104,40 @@ class SecureAccountStore(
         }
 
         if (geminiAccountIds.isNotEmpty()) {
-            val remainingAccounts = accounts.filterNot { it.provider == ProviderType.GEMINI }
-            metadataStore.putString(KEY_ACCOUNTS, json.encodeToString(remainingAccounts))
-            _accountsFlow.value = remainingAccounts
+            persistAccounts(accounts.filterNot { it.provider == ProviderType.GEMINI })
         }
 
         if (geminiSnapshotIds.isNotEmpty()) {
-            val remainingSnapshots = snapshots.filterKeys { it !in geminiSnapshotIds }
-            metadataStore.putString(KEY_SNAPSHOTS, json.encodeToString(remainingSnapshots))
-            _snapshotsFlow.value = remainingSnapshots
+            persistSnapshots(snapshots.filterKeys { it !in geminiSnapshotIds })
         }
     }
 
     private fun vaultKey(provider: ProviderType, accountId: String): String =
         "usagepulse:${provider.name.lowercase()}:$accountId"
+
+    private fun persistAccounts(accounts: List<ProviderAccount>) {
+        metadataStore.putString(KEY_ACCOUNTS, json.encodeToString(accounts))
+        _accountsFlow.value = accounts
+    }
+
+    private fun persistSnapshots(snapshots: Map<String, AccountQuotaSnapshot>) {
+        metadataStore.putString(KEY_SNAPSHOTS, json.encodeToString(snapshots))
+        _snapshotsFlow.value = snapshots
+    }
+
+    private fun persistSettings(settings: AndroidAppSettings) {
+        metadataStore.putString(KEY_SETTINGS, json.encodeToString(settings))
+        _settingsFlow.value = settings
+    }
+
+    private inline fun <reified T> readJson(key: String, default: T): T {
+        val raw = metadataStore.getString(key) ?: return default
+        return try {
+            json.decodeFromString<T>(raw)
+        } catch (_: Exception) {
+            default
+        }
+    }
 
     @Synchronized
     fun upsertAccountWithCredential(
@@ -153,8 +174,7 @@ class SecureAccountStore(
         } else {
             current.add(account)
         }
-        metadataStore.putString(KEY_ACCOUNTS, json.encodeToString(current))
-        _accountsFlow.value = current
+        persistAccounts(current)
         return account
     }
 
@@ -164,13 +184,11 @@ class SecureAccountStore(
         val target = current.find { it.accountId == accountId } ?: return false
         secretVault.remove(vaultKey(target.provider, accountId))
         current.removeAll { it.accountId == accountId }
-        metadataStore.putString(KEY_ACCOUNTS, json.encodeToString(current))
-        _accountsFlow.value = current
+        persistAccounts(current)
 
         val nextSnaps = _snapshotsFlow.value.toMutableMap()
         if (nextSnaps.remove(accountId) != null) {
-            metadataStore.putString(KEY_SNAPSHOTS, json.encodeToString(nextSnaps))
-            _snapshotsFlow.value = nextSnaps
+            persistSnapshots(nextSnaps)
         }
         return true
     }
@@ -179,18 +197,13 @@ class SecureAccountStore(
     fun saveSnapshot(snapshot: AccountQuotaSnapshot) {
         val next = _snapshotsFlow.value.toMutableMap()
         next[snapshot.accountId] = snapshot
-        metadataStore.putString(KEY_SNAPSHOTS, json.encodeToString(next))
-        _snapshotsFlow.value = next
+        persistSnapshots(next)
     }
 
     @Synchronized
     fun updateSettings(settings: AndroidAppSettings): AndroidAppSettings {
-        val safe = settings.copy(
-            pollingIntervalSeconds = settings.pollingIntervalSeconds.coerceAtLeast(60L),
-            statusBarMode = StatusBarHeaderMode.SINGLE_PEAK
-        )
-        metadataStore.putString(KEY_SETTINGS, json.encodeToString(safe))
-        _settingsFlow.value = safe
+        val safe = settings.normalized()
+        persistSettings(safe)
         return safe
     }
 
@@ -201,37 +214,21 @@ class SecureAccountStore(
         metadataStore.putString("alert:$dedupKey", "1")
     }
 
-    private fun loadAccountsFromDisk(): List<ProviderAccount> {
-        val raw = metadataStore.getString(KEY_ACCOUNTS) ?: return emptyList()
-        return try {
-            json.decodeFromString<List<ProviderAccount>>(raw)
-        } catch (_: Exception) {
-            emptyList()
-        }
+    /**
+     * Atomically marks [dedupKey] as fired and returns `true` only if it had not fired before.
+     */
+    @Synchronized
+    fun markAlertFiredIfNew(dedupKey: String): Boolean {
+        if (hasAlertFired(dedupKey)) return false
+        markAlertFired(dedupKey)
+        return true
     }
 
-    private fun loadSnapshotsFromDisk(): Map<String, AccountQuotaSnapshot> {
-        val raw = metadataStore.getString(KEY_SNAPSHOTS) ?: return emptyMap()
-        return try {
-            json.decodeFromString<Map<String, AccountQuotaSnapshot>>(raw)
-        } catch (_: Exception) {
-            emptyMap()
-        }
-    }
-
-    @Suppress("DEPRECATION")
     private fun loadSettingsFromDisk(): AndroidAppSettings {
         val raw = metadataStore.getString(KEY_SETTINGS) ?: return AndroidAppSettings()
         return try {
             val decoded = json.decodeFromString<AndroidAppSettings>(raw)
-            val normalized = decoded.copy(
-                pollingIntervalSeconds = decoded.pollingIntervalSeconds.coerceAtLeast(60L),
-                statusBarMode = if (decoded.statusBarMode == StatusBarHeaderMode.DUAL_CLAUDE_GEMINI) {
-                    StatusBarHeaderMode.SINGLE_PEAK
-                } else {
-                    decoded.statusBarMode
-                }
-            )
+            val normalized = decoded.normalized()
             if (normalized.statusBarMode != decoded.statusBarMode) {
                 metadataStore.putString(KEY_SETTINGS, json.encodeToString(normalized))
             }

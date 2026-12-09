@@ -2,16 +2,13 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **T13.5 (READY)** — Release `v0.2.6` (Android `versionCode = 8`)
-- **Last Completed**: **T13.4** — Android `core/RefreshStatusFormatter.kt` (`formatLastRefreshed` = §7.1 parity with Windows, `latestFetchedAtMs` over enabled accounts); `MobileAccountCard` bottom-right `마지막 갱신 HH:MM`; `QuotaForegroundService` notification `setWhen(latest fetchedAt)` + `setShowWhen(true)` and a `마지막 갱신` line in the expanded body. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` (18 tests, 0 failures; new `RefreshStatusFormatterTest` 2/2).
-- **Earlier (T13.3)**: Floating widget: compact row hover tooltip (`마지막 갱신` / `다음 확인` / `N초 주기`), `RefreshAgoBadge` (live `● 12초 전 갱신` + ping) in expanded account headers, shared `buildRefreshTooltip`; tray tooltip second line `마지막 갱신 HH:MM` (`quota_display::format_short_local_time`, `format_tray_tooltip_with_refresh`, `tray::latest_fetched_at`). Verified `cargo test --offline` 55 passed / 2 ignored, `pnpm typecheck`, `pnpm test` 36/36.
-- **Earlier (T13.2)**: `shared/UI_DATA_SPEC.md` §7 (refresh status display rules), TS core `core/refreshStatus.ts` (`formatLastRefreshed`, `formatRefreshedAgo`, `formatNextCheck`, `formatIntervalLabel`, `formatEffectiveInterval`, `indexPollStatuses`), `fetchPollStatus` bridge, `useUsagePulseState.pollStatuses` (initial `get_poll_status` + `POLL_STATUS_UPDATED` event), new `RefreshStatusLine` (1s `useSecondTicker`, `usePulseOnChange` ping dot) at the bottom of `AccountQuotaCard`, Dashboard `갱신` selector hint `Claude 최소 30초`. Verified `pnpm typecheck`, `pnpm test` 34/34.
-- **Earlier (T13.1)**: Windows Rust runtime poll status: `models.rs` `PollState` (`scheduled`/`backoff`/`paused`) + `AccountPollStatus` (configured/effective interval, `intervalFloorApplied`, `lastAttemptAt`, `nextPollAt`); `scheduler.rs` `compute_poll_status` + `QuotaScheduler::poll_statuses`; `events.rs` `EVT_POLL_STATUS_UPDATED` (`usagepulse://poll-status-updated`) emitted from `broadcast_state`, `save_app_settings`, `update_account_metadata`; `get_poll_status` command; IPC types regenerated (`AccountPollStatus`, `PollState`, `TAURI_EVENTS.POLL_STATUS_UPDATED`, `get_poll_status`). Verified `cargo test --offline` 53 passed / 2 ignored, `pnpm typecheck`, `pnpm test` 24/24.
-- **Previous Release**: **T12.17** — Released `v0.2.5` (Android `versionCode = 7`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml`, and `apps/android/app/build.gradle.kts`, updated `README.md`, verified full monorepo (`pnpm typecheck`, `pnpm test` 24/24, `cargo test --offline` 50 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`), packaged the 3 Release-only `v0.2.5` artifacts into `releases/`, and deleted all 3 old `v0.2.4` files (`UsagePulse_Android_Release_v0.2.4.apk`, `UsagePulse_Windows_Portable_v0.2.4.exe`, `UsagePulse_Windows_Setup_v0.2.4_x64.exe`) per the Release Cleanup Rule.
-- **Working Tree State**: clean after `T13.4` commit & push.
-- **Releases**: `releases/` holds **only** the 3 `v0.2.5` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files (`v0.2.4` and earlier) were deleted per the Release Cleanup Rule (`AGENTS.md` §5).
+- **Current Task**: **IDLE (`v0.2.6` released — Phase 13 `T13.1`–`T13.5` complete)**
+- **Last Completed**: **T13.5** — Released `v0.2.6` (Android `versionCode = 8`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`, updated `README.md` (refresh status features), verified `pnpm typecheck`, `pnpm test` 36/36, `cargo test --offline` 55 passed / 2 ignored, `pnpm tauri build --bundles nsis`, `.\gradlew.bat --offline testDebugUnitTest assembleRelease`, packaged the 3 Release-only `v0.2.6` artifacts, and deleted `UsagePulse_Android_Release_v0.2.5.apk` + `UsagePulse_Windows_Setup_v0.2.5_x64.exe`.
+- **Pending Cleanup**: `releases/UsagePulse_Windows_Portable_v0.2.5.exe` could **not** be deleted because the user was running it (PID 34704, file locked). Delete it once the user closes that app: `Remove-Item releases/UsagePulse_Windows_Portable_v0.2.5.exe`.
+- **Working Tree State**: clean after `T13.5` commit & push.
+- **Releases**: `releases/` holds the 3 `v0.2.6` Release-only artifacts built on 2026-12-09 (not tracked in git) plus the locked `UsagePulse_Windows_Portable_v0.2.5.exe` pending deletion.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `Select-String -Path apps/windows/package.json, apps/windows/src-tauri/Cargo.toml, apps/android/app/build.gradle.kts -Pattern '0\.2\.5|versionCode'` — start `T13.5` (bump to `0.2.6` / `versionCode = 8`, README, full verification, Release-only packaging, delete `v0.2.5` files).
+- **Next Command**: `git status -sb; Get-ChildItem releases` — delete the leftover v0.2.5 Portable exe if unlocked, then await the next user request.
 
 ## Phase 13 Work (2026-12-09, Claude Opus 5.5) — Visible Refresh Status
 - **Goal (user request)**: the Dashboard `갱신` selector gave no visible feedback; show last refreshed time, next check countdown, and the effective interval (incl. the 30s remote Claude floor) on Windows, plus last refreshed time on Android.
@@ -19,6 +16,8 @@
 - **`T13.2`**: Spec §7 + Windows dashboard card status line (`● 12초 전 갱신 · 다음 확인 18초 후 · 30초 주기(최소)`) with ping on each poll attempt, and the `Claude 최소 30초` selector hint. "갱신" uses `fetchedAt` (last success), so stale local sources honestly show old ages while the countdown/pulse proves polling continues.
 - **`T13.3`**: Widget compact-row tooltip + expanded-card live badge, tray tooltip `마지막 갱신 HH:MM` (absolute, since the tray tooltip only updates on broadcast).
 - **`T13.4`**: Android parity for §7.1 only (no countdown/interval line — Android polls via the foreground service loop and has no runtime poll status IPC).
+- **`T13.5`**: `v0.2.6` release (`versionCode = 8`).
+- **Commits**: `7360a84` (T13.1), `ba2dc69` (T13.2), `4672c55` (T13.3), `9c11e4a` (T13.4), T13.5 release commit.
 
 ## Recent Completed Work (2026-12-09, Gemini 4 Neon)
 
@@ -93,6 +92,7 @@
 - **Phase 10 (`T10.1` ~ `T10.3`, `v0.2.3`)**: Floating widget 8-direction mouse resize + persisted dimensions, `위치 잠금` lock (click-through + drag + resize lock), and unified `30s` default auto-polling (`15초/30초/60초/3분` Dashboard selector synced with local token scan).
 - **Phase 11 (`T11.1` ~ `T11.2`, `v0.2.4`)**: Current-device-only token notice, calendar-based token aggregation (Today / Calendar Week Mon–Sun / Calendar Month `YYYY-MM`, 400-day retention + v2 index auto-backfill), Dashboard month selector, and Floating Widget pinned to current calendar month.
 - **Phase 12 (`T12.1` ~ `T12.17`, `v0.2.5`)**: Field issue fixes (Antigravity `agy.exe.old.*` updater liveness, read-only Claude CLI polling, 30s remote floor, 429 `Retry-After` manual-refresh protection, `리셋 지남` staleness UI), B1–B11 bug fixes, offline Rust→TS IPC type generation, cross-stack Rust/TS/Android refactor (`QuotaSyncCoordinator`, shared widget row model, `<Modal>`/`PROVIDER_META`/`PeriodCostCard`/StrictMode-safe `useTauriEvent`), shared test fixtures, and Android `libs.versions.toml`.
+- **Phase 13 (`T13.1` ~ `T13.5`, `v0.2.6`)**: Visible refresh status — Windows per-account runtime poll status IPC (`get_poll_status` / `poll-status-updated`), dashboard card line `N초 전 갱신 · 다음 확인 N초 후 · N초 주기(최소)` with poll ping, `Claude 최소 30초` selector hint, widget badge/tooltip, tray `마지막 갱신 HH:MM`, Android card + notification `마지막 갱신` (`UI_DATA_SPEC.md` §7).
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
@@ -104,6 +104,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.5.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.5_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.5.apk` (Signed installable Android Release `.apk`, `versionCode 7`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.6.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.6_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.6.apk` (Signed installable Android Release `.apk`, `versionCode 8`)

@@ -1,5 +1,8 @@
 use crate::events::poll_and_broadcast;
 use crate::models::{PersistedState, QuotaDisplayMode};
+use crate::quota_display::{
+    evaluate_threshold, format_tray_tooltip, resolve_display_percent,
+};
 use crate::widget::{
     show_and_focus_dashboard, toggle_click_through_state, toggle_widget_visibility,
 };
@@ -52,13 +55,7 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
 }
 
 pub fn threshold_rgba(used_percent: f64) -> [u8; 4] {
-    if used_percent >= 85.0 {
-        [239, 68, 68, 255] // Critical Red (#EF4444)
-    } else if used_percent >= 70.0 {
-        [245, 158, 11, 255] // Warning Amber (#F59E0B)
-    } else {
-        [16, 185, 129, 255] // Normal Emerald (#10B981)
-    }
+    evaluate_threshold(used_percent).rgba()
 }
 
 fn set_px(buf: &mut [u8], x: usize, y: usize, color: [u8; 4]) {
@@ -88,24 +85,17 @@ pub fn render_tray_badge_rgba(used_percent: Option<f64>, display_mode: QuotaDisp
         }
     }
 
-    let (accent, text_str, bar_ratio) = match used_percent {
+    let (accent, text_str, bar_ratio, is_elevated) = match used_percent {
         Some(used) => {
-            let clamped_used = used.clamp(0.0, 100.0);
-            let display_num = match display_mode {
-                QuotaDisplayMode::Used => clamped_used.round() as u32,
-                QuotaDisplayMode::Remaining => (100.0 - clamped_used).clamp(0.0, 100.0).round() as u32,
-            };
-            let fill_ratio = match display_mode {
-                QuotaDisplayMode::Used => clamped_used / 100.0,
-                QuotaDisplayMode::Remaining => (100.0 - clamped_used).clamp(0.0, 100.0) / 100.0,
-            };
+            let dp = resolve_display_percent(used, display_mode);
             (
-                threshold_rgba(clamped_used),
-                display_num.to_string(),
-                fill_ratio,
+                dp.threshold.rgba(),
+                dp.rounded.to_string(),
+                dp.fill_ratio,
+                dp.threshold.is_elevated(),
             )
         }
-        None => ([148, 163, 184, 255], "--".to_string(), 0.0),
+        None => ([148, 163, 184, 255], "--".to_string(), 0.0, false),
     };
 
     // Draw bottom progress bar (rows 26..=29)
@@ -131,7 +121,7 @@ pub fn render_tray_badge_rgba(used_percent: Option<f64>, display_mode: QuotaDisp
     let start_x = ICON_SIZE.saturating_sub(total_w) / 2;
     let start_y = (25usize.saturating_sub(glyph_h)) / 2 + 1;
 
-    let fg = if used_percent.unwrap_or(0.0) >= 70.0 {
+    let fg = if is_elevated {
         accent
     } else {
         [248, 250, 252, 255]
@@ -174,24 +164,21 @@ pub fn compute_peak_used_across_accounts(state: &PersistedState) -> Option<f64> 
     }
 }
 
+fn build_tray_icon_and_tooltip(state: &PersistedState) -> (Image<'static>, String) {
+    let peak = compute_peak_used_across_accounts(state);
+    let mode = state.settings.quota_display_mode;
+    let rgba = render_tray_badge_rgba(peak, mode);
+    let icon = Image::new_owned(rgba, ICON_SIZE as u32, ICON_SIZE as u32);
+    let tooltip = format_tray_tooltip(peak, mode);
+    (icon, tooltip)
+}
+
 pub fn refresh_tray_from_state(app: &AppHandle, state: &PersistedState) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    let peak = compute_peak_used_across_accounts(state);
-    let rgba = render_tray_badge_rgba(peak, state.settings.quota_display_mode);
-    let icon = Image::new_owned(rgba, ICON_SIZE as u32, ICON_SIZE as u32);
+    let (icon, tooltip) = build_tray_icon_and_tooltip(state);
     let _ = tray.set_icon(Some(icon));
-
-    let tooltip = match peak {
-        Some(p) => match state.settings.quota_display_mode {
-            QuotaDisplayMode::Used => format!("UsagePulse — 최고 사용률 {:.0}%", p),
-            QuotaDisplayMode::Remaining => {
-                format!("UsagePulse — 최소 잔여율 {:.0}%", (100.0 - p).max(0.0))
-            }
-        },
-        None => "UsagePulse — AI Quota & Token Monitor".to_string(),
-    };
     let _ = tray.set_tooltip(Some(tooltip));
 }
 
@@ -228,14 +215,11 @@ pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     let initial_state = app.state::<AppServices>().storage.get_state_snapshot();
-    let initial_peak = compute_peak_used_across_accounts(&initial_state);
-    let initial_rgba =
-        render_tray_badge_rgba(initial_peak, initial_state.settings.quota_display_mode);
-    let initial_icon = Image::new_owned(initial_rgba, ICON_SIZE as u32, ICON_SIZE as u32);
+    let (initial_icon, initial_tooltip) = build_tray_icon_and_tooltip(&initial_state);
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(initial_icon)
-        .tooltip("UsagePulse — AI Quota & Token Monitor")
+        .tooltip(initial_tooltip)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {

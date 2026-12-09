@@ -3,6 +3,7 @@ pub mod events;
 pub mod models;
 pub mod net_diag;
 pub mod providers;
+pub mod quota_display;
 pub mod storage;
 pub mod tokens;
 pub mod tray;

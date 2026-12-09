@@ -20,7 +20,7 @@
 - **`T14.3` (`960afb5`)**: `describeIntervalFloors` hint (`Claude Code 최소 5분`), `formatIntervalFloorReason` tooltip, `formatManualRefreshHint` (`1분 쿨다운`), `CLAUDE_CODE_RATE_LIMIT_TIP` under the `429` banner of `cli_oauth` cards; UI_DATA_SPEC §7.2 items 3/5 updated, 6/7 added.
 - **`T14.4` (`2979183`)**: Android `computeBackoffSeconds` = `max(retryAfter ?: 0, min(1800, 60·2^attempt)) + jitter(0..15)` (Android is `claude.ai` web-session only, base 60s).
 - **`T14.5`**: `v0.2.7` release (`versionCode = 9`).
-- **Known limits**: `consecutiveFailures` is runtime-only, so after an app restart the Claude Code backoff starts again at 5 min, and the startup poll runs once the persisted `backoffUntil` has passed. The rate-limit behavior of `/api/oauth/usage` comes from unofficial field reports; Anthropic does not document it.
+- **Known limits**: (Superseded by Phase 15/16: the 5-min floor, the escalating backoff and the runtime `consecutiveFailures` counter no longer exist; every backoff is a fixed `max(Retry-After, 60s) + jitter`.) The startup poll runs once the persisted `backoffUntil` has passed. The rate-limit behavior of `/api/oauth/usage` comes from unofficial field reports; Anthropic does not document it.
 
 ## Phase 13 Work (2026-12-09, Claude Opus 5.5) — Visible Refresh Status
 - **Goal (user request)**: the Dashboard `갱신` selector gave no visible feedback; show last refreshed time, next check countdown, and the effective interval (incl. the 30s remote Claude floor) on Windows, plus last refreshed time on Android.

@@ -233,7 +233,9 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
    - **Tier Grouping & Friendly Labels**:
      - Map `modelId` to friendly tier labels (`gemini-4-carbon*` -> `Carbon`, `gemini-*pro*` -> `Pro`, `gemini-*flash*` -> `Flash`, etc.). If multiple buckets share the exact same tier family and `resetTime` + `remainingFraction`, deduplicate cleanly into one tier bar (while keeping distinct models separate when their quotas differ).
    - **Window Cycle Inference**:
-     - If `resetTime - now <= 6 hours`: `rolling_5h` (`18000s`) or `daily_24h` (`86400s` default for Gemini daily reset buckets; if `resetTime - now > 24 hours`, use `weekly_7d` `604800s`). Specifically: default Gemini bucket cycle is `daily_24h` (`86400s`) unless `diff > 86400s` (`weekly_7d`) or bucket metadata explicitly indicates a 5h window.
+     - If `resetTime - now > 24 hours` (`> 86400s`): `weekly_7d` (`604800s`).
+     - Else if `0 < resetTime - now <= 5 hours` (`<= 18000s`) and `modelId` contains `"carbon"` (case-insensitive): `rolling_5h` (`18000s`).
+     - Otherwise: `daily_24h` (`86400s`).
 
 ---
 
@@ -241,17 +243,17 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
 
 | Event | Action | Next Poll Delay |
 | :--- | :--- | :--- |
-| `200 OK` | Reset `consecutiveFailures = 0`, update snapshot | Windows: Claude Code (`cli_oauth`, `/api/oauth/usage`) `max(userIntervalSec, 60)`; every other source & token scan `max(userIntervalSec, 30)` (default `30s`, options `30s`/`60s`/`180s`; `15s` removed in T14.1); Android: `max(userIntervalSec, 60)` (default `180s`) |
-| `429 Too Many Requests` (with or without `Retry-After`) | Keep last snapshot, set status `rate_limited`; **manual refresh also honors active `backoffUntil`** | Fixed `max(retryAfterSec ?? 0, 60) + jitter(0..15s)` — no growth on consecutive `429`s (T15.1). A short or zero `Retry-After` falls back to `60s`; a longer one is honored as-is |
-| `5xx` / network / parse error (remote sources) | Keep last snapshot, set status `error` | Fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)`; does **not** grow with consecutive failures (user decision, T16.1) |
+| `200 OK` | Clear `backoffUntil`, set status `active`, update snapshot | Windows: Claude Code (`cli_oauth`, `/api/oauth/usage`) `max(userIntervalSec, 60)`; every other source & token scan `max(userIntervalSec, 30)` (default `30s`, options `30s`/`60s`/`180s`; `15s` removed in T14.1); Android: `max(userIntervalSec, 60)` (default `180s`) |
+| `429 Too Many Requests` (with or without `Retry-After`) | Keep last snapshot, set status `rate_limited`; **manual refresh also honors active `backoffUntil`** | Fixed `max(retryAfterSec ?? 0, 60, source floor) + jitter(0..15s)` — no growth on consecutive `429`s (T15.1). A short or zero `Retry-After` falls back to `60s`; a longer one is honored as-is |
+| `5xx` / network / parse error (remote sources) | Keep last snapshot, set status `error` | Fixed `max(60s, source floor) + jitter(0..15s)` — does not use `Retry-After` and does **not** grow with consecutive failures (user decisions, T16.1 & T17.9) |
 | Manual refresh (`refresh_account_quota` / `refresh_all_quotas`) | Per-account cooldown | Windows `5s`, Claude Code (`cli_oauth`) `60s`; Android `15s` |
 | `401` / `403` (Claude `web_session`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
-| Claude CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Claude Code를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
-| Antigravity not running / loopback refused (`antigravity_local`) | Keep last snapshot (`isStale = true`), `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
+| Claude CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Claude Code를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no backoff) |
+| Antigravity not running / loopback refused (`antigravity_local`) | Keep last snapshot (`isStale = true`), `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no backoff) |
 | Antigravity `401` (`antigravity_local`, rotated CSRF token) | Keep last snapshot (`isStale = true`), keep status `active` | Re-read hub file on next normal poll |
-| Gemini CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Gemini CLI를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no exponential backoff) |
+| Gemini CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Gemini CLI를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no backoff) |
 | Legacy Windows `oauth_pkce` Gemini account | Keep last snapshot (`isStale = true`), `errorMessage = "더 이상 지원하지 않는 연결 방식입니다. 계정을 삭제해 주세요."`, set status `auth_expired` | Pause auto-poll (no refresh) |
-| Network Offline / DNS Error | Keep last snapshot (`isStale = true`) | Retry on connectivity restore or `120s` |
+| Network Offline / DNS Error | Keep last snapshot (`isStale = true`), set status `error` | Same fixed `max(60s, source floor) + jitter(0..15s)` network-error backoff |
 
 ---
 

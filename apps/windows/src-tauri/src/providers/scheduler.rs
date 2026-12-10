@@ -88,11 +88,11 @@ fn is_claude_cli(account: &ProviderAccount) -> bool {
     account.provider == ProviderType::Claude && account.auth_method == AuthMethod::CliOauth
 }
 
-/// Computes the effective polling interval for a given account (D7, T14.1, T14.2):
+/// Computes the effective polling interval for a given account (D7, T14.1, T14.2, T15.1):
 /// - No source polls more often than `MIN_POLLING_INTERVAL_SECONDS` (30s), even for a legacy
 ///   saved value below it.
 /// - Claude Code (`cli_oauth`) polls at most every `MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS`
-///   (5 min): `/api/oauth/usage` answers faster polling with long-lasting `429`s.
+///   (1 min): `/api/oauth/usage` answers faster polling with long-lasting `429`s.
 pub fn effective_polling_interval_seconds(
     account: &ProviderAccount,
     configured_interval_secs: u64,
@@ -170,9 +170,10 @@ pub fn compute_poll_status(
     }
 }
 
-/// Applies a failed poll onto `account` in place (status + `backoffUntil`). Every backoff error
-/// (`429`, `5xx`, network, parse) waits a fixed `max(Retry-After, 60s, source floor)` that does
-/// not grow with consecutive failures (T15.1 / T16.1, user decision).
+/// Applies a failed poll onto `account` in place (status + `backoffUntil`).
+/// - `429`: fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (T15.1).
+/// - `5xx` / network / parse: fixed `max(60s, source floor) + jitter(0..15s)` without `Retry-After`
+///   (T16.1 / T17.9, user decisions). Neither grows with consecutive failures.
 fn apply_failure_to_account(
     account: &mut ProviderAccount,
     err: &ProviderFetchError,

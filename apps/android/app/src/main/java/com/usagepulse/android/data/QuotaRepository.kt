@@ -203,10 +203,10 @@ class QuotaRepository(
         private const val MIN_BACKOFF_SECONDS = 60L
 
         /**
-         * Retry delay for every backoff error (`429`, `5xx`, network, parse), PROVIDER_SPECS.md §3
-         * (T15.2 / T16.2, Windows parity): fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` that
-         * does not grow with consecutive failures (user decision); a longer `Retry-After` is
-         * honored as-is.
+         * Retry delay after a remote poll failure (`PROVIDER_SPECS.md` §3, T15.2 / T16.2 / T17.9,
+         * Windows parity): fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` with no growth on
+         * consecutive failures. `429` passes `Retry-After` (honoring values > 60s); `5xx`, network,
+         * and parse errors pass `null` (fixed 60s + jitter, RP-1 Option A).
          */
         fun computeBackoffSeconds(retryAfterSeconds: Long?): Long =
             max(retryAfterSeconds ?: 0L, MIN_BACKOFF_SECONDS) + Random.nextLong(0L, 16L)

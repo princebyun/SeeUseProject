@@ -103,11 +103,11 @@ pub fn parse_retry_after_header(headers: &HeaderMap, now: DateTime<Utc>) -> Opti
 /// Shortest retry delay after a failed remote poll, in seconds.
 pub const MIN_BACKOFF_SECONDS: u64 = 60;
 
-/// Retry delay after a `429` / `5xx` / network / parse error (AGENTS.md §4, PROVIDER_SPECS.md §3):
+/// Retry delay after a remote poll failure (`AGENTS.md` §4, `PROVIDER_SPECS.md` §3):
 /// `max(retryAfter ?? 0, max(60, base_seconds)) + jitter(0..=15)`. Fixed by user decision — it
-/// does **not** grow with consecutive failures (T15.1 for `429`, T16.1 for the other errors).
-/// `retry-after: 0` (Anthropic `/api/oauth/usage`) falls back to the floor; a longer `Retry-After`
-/// is honored as-is.
+/// does **not** grow with consecutive failures (T15.1 for `429`, T16.1 for `5xx`/network/parse).
+/// `429` forwards `Retry-After` (`retry-after: 0` falls back to the floor; longer values are honored
+/// as-is), whereas `5xx`/network/parse pass `None` (fixed `60s` floor + jitter, RP-1 Option A).
 pub fn compute_backoff_delay_seconds(retry_after_seconds: Option<u64>, base_seconds: u64) -> u64 {
     let floor = base_seconds.max(MIN_BACKOFF_SECONDS);
     let jitter: u64 = rand::thread_rng().gen_range(0..=15);

@@ -242,8 +242,14 @@ export function importGeminiCliAccount(
   return invokeTyped("import_gemini_cli_account", { alias });
 }
 
-export function openClaudeWebviewLogin(alias: string): Promise<void> {
-  return invokeTyped("open_claude_webview_login", { alias });
+export function openClaudeWebviewLogin(
+  alias: string,
+  planPresetId?: string | null,
+): Promise<void> {
+  return invokeTyped("open_claude_webview_login", {
+    alias,
+    planPresetId: planPresetId ?? null,
+  });
 }
 
 export function addClaudeSessionAccount(

@@ -348,7 +348,7 @@ pub fn generate_ipc_typescript() -> String {
     out.push_str("  connect_antigravity_account: { args: { alias: string | null }; result: ProviderAccount };\n");
     out.push_str("  import_claude_cli_account: { args: { alias: string }; result: ProviderAccount };\n");
     out.push_str("  import_gemini_cli_account: { args: { alias: string }; result: ProviderAccount };\n");
-    out.push_str("  open_claude_webview_login: { args: { alias: string }; result: void };\n");
+    out.push_str("  open_claude_webview_login: { args: { alias: string; planPresetId?: string | null }; result: void };\n");
     out.push_str("  refresh_all_quotas: { args: undefined; result: PersistedState };\n");
     out.push_str("  refresh_account_quota: { args: { accountId: string }; result: AccountQuotaSnapshot | null };\n");
     out.push_str("  add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };\n");

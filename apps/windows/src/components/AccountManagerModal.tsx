@@ -58,8 +58,11 @@ function AccountManagerModalContent({
   );
 
   const presets = (catalog?.subscriptionPresets ?? []).filter(
-    (p) => !p.isPlaceholder,
+    (p) => p.provider === "claude" && !p.isPlaceholder,
   );
+  const effectivePlanPreset = presets.some((p) => p.id === planPreset)
+    ? planPreset
+    : (presets[0]?.id ?? planPreset);
 
   const runWithReload = (fn: () => Promise<string | void>) =>
     run(async () => {
@@ -70,7 +73,7 @@ function AccountManagerModalContent({
 
   const handleAddSessionKey = async (e: FormEvent) => {
     e.preventDefault();
-    const chosen = presets.find((p) => p.id === planPreset);
+    const chosen = presets.find((p) => p.id === effectivePlanPreset);
     await runWithReload(async () => {
       await addClaudeSessionAccount({
         alias,
@@ -200,10 +203,11 @@ function AccountManagerModalContent({
 
             <label className="space-y-1">
               <span className="text-[11px] text-slate-400">
-                구독 요금제 (ROI 계산용)
+                Claude 구독 요금제 (ROI 계산용)
               </span>
               <select
-                value={planPreset}
+                data-testid="claude-plan-preset-select"
+                value={effectivePlanPreset}
                 onChange={(e) => setPlanPreset(e.target.value)}
                 className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
               >
@@ -219,10 +223,11 @@ function AccountManagerModalContent({
           <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
+              data-testid="claude-webview-login-btn"
               disabled={busy}
               onClick={() =>
                 void runWithReload(async () => {
-                  await openClaudeWebviewLogin(alias);
+                  await openClaudeWebviewLogin(alias, effectivePlanPreset);
                   return "독립 Claude 로그인 창이 열렸습니다. 로그인 완료 시 자동으로 연결됩니다.";
                 })
               }

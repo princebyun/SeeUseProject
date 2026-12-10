@@ -1,5 +1,6 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import {
   DEFAULT_SETTINGS,
   EMPTY_ANTIGRAVITY_DETECTION,
@@ -10,6 +11,10 @@ import type { AppSettings, ProviderAccount } from "../../types/models";
 import { AccountManagerModal } from "../AccountManagerModal";
 import { PricingSettingsModal } from "../PricingSettingsModal";
 import { mount } from "./testHelpers";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn().mockResolvedValue(undefined),
+}));
 
 const MOCK_CATALOG: PricingCatalogPayload = {
   schemaVersion: 1,
@@ -28,8 +33,12 @@ const MOCK_CATALOG: PricingCatalogPayload = {
     },
   ],
   subscriptionPresets: [
+    { id: "claude_pending", provider: "claude", label: "Claude Pro / Max", monthlyUsd: 20, isPlaceholder: true },
     { id: "claude_pro", provider: "claude", label: "Claude Pro", monthlyUsd: 20 },
+    { id: "claude_team", provider: "claude", label: "Claude Team", monthlyUsd: 30 },
     { id: "claude_max_5x", provider: "claude", label: "Claude Max (5x)", monthlyUsd: 100 },
+    { id: "gemini_ai_pro", provider: "gemini", label: "Google AI Pro", monthlyUsd: 19.99 },
+    { id: "gemini_ai_ultra", provider: "gemini", label: "Google AI Ultra", monthlyUsd: 249.99 },
   ],
   fallbackPricing: {
     claude: {
@@ -211,6 +220,57 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     expect(
       (view.container.querySelector('[data-testid="edit-account-alias"]') as HTMLInputElement).value,
     ).toBe("Personal");
+
+    view.unmount();
+  });
+
+  it("AccountManagerModal lists only non-placeholder Claude presets and forwards selected preset to WebView login (WC-2)", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+
+    const view = mount(
+      <AccountManagerModal
+        open
+        accounts={[]}
+        detectedCli={{ ...EMPTY_DETECTED_CLI }}
+        antigravityDetection={{ ...EMPTY_ANTIGRAVITY_DETECTION }}
+        catalog={MOCK_CATALOG}
+        initialEditingAccount={null}
+        onChanged={async () => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const select = view.container.querySelector(
+      '[data-testid="claude-plan-preset-select"]',
+    ) as HTMLSelectElement;
+    const optionValues = Array.from(select.options).map((o) => o.value);
+    expect(optionValues).toEqual(["claude_pro", "claude_team", "claude_max_5x"]);
+    expect(optionValues).not.toContain("gemini_ai_pro");
+    expect(optionValues).not.toContain("claude_pending");
+
+    // Pick `claude_team` and click WebView login -> forwards `{ alias, planPresetId: "claude_team" }`
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLSelectElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(select, "claude_team");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(select.value).toBe("claude_team");
+
+    const loginBtn = view.container.querySelector(
+      '[data-testid="claude-webview-login-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      loginBtn.click();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("open_claude_webview_login", {
+      alias: "Personal",
+      planPresetId: "claude_team",
+    });
 
     view.unmount();
   });

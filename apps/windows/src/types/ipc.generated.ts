@@ -247,7 +247,7 @@ export interface TauriCommandMap {
   connect_antigravity_account: { args: { alias: string | null }; result: ProviderAccount };
   import_claude_cli_account: { args: { alias: string }; result: ProviderAccount };
   import_gemini_cli_account: { args: { alias: string }; result: ProviderAccount };
-  open_claude_webview_login: { args: { alias: string }; result: void };
+  open_claude_webview_login: { args: { alias: string; planPresetId?: string | null }; result: void };
   refresh_all_quotas: { args: undefined; result: PersistedState };
   refresh_account_quota: { args: { accountId: string }; result: AccountQuotaSnapshot | null };
   add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };

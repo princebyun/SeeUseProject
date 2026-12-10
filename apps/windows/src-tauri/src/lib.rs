@@ -320,10 +320,12 @@ fn open_claude_webview_login(
     app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,
+    plan_preset_id: Option<String>,
 ) -> Result<(), CommandError> {
     launch_claude_webview_login(
         app,
         alias,
+        plan_preset_id,
         Arc::clone(&services.storage),
         Arc::clone(&services.vault),
     )?;

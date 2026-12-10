@@ -229,18 +229,37 @@ pub fn register_claude_web_session(
     }
 }
 
+/// Resolves an optional user-selected Claude subscription preset id into `(plan_label, monthly_usd)`
+/// for WebView login registration (WC-2). Ignores non-Claude, placeholder, or unknown preset ids so
+/// `PRESET_CLAUDE_PENDING` still kicks in for auto-discovery.
+pub fn resolve_claude_preset_selection(preset_id: Option<&str>) -> (Option<String>, Option<f64>) {
+    let Some(id) = preset_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, None);
+    };
+    let catalog = embedded_pricing_catalog();
+    match catalog.preset(id) {
+        Some(p) if p.provider == ProviderType::Claude && !p.is_placeholder => {
+            (Some(p.label.clone()), Some(p.monthly_usd))
+        }
+        _ => (None, None),
+    }
+}
+
 /// Spawns an isolated Tauri WebView window pointed at `https://claude.ai/login`,
 /// watches cookies for `sessionKey`, encrypts it into the OS Credential Manager,
 /// and emits `usagepulse://accounts-updated`.
 pub fn launch_claude_webview_login(
     app: AppHandle,
     alias: String,
+    plan_preset_id: Option<String>,
     storage: std::sync::Arc<AppStorage>,
     vault: std::sync::Arc<dyn CredentialVault>,
 ) -> Result<(), AuthError> {
     let session_uuid = Uuid::new_v4();
     let label = format!("claude-login-{}", &session_uuid.to_string()[..8]);
     let isolated_data_dir = std::env::temp_dir().join(format!("usagepulse-claude-{session_uuid}"));
+    let (selected_plan_label, selected_monthly_usd) =
+        resolve_claude_preset_selection(plan_preset_id.as_deref());
 
     let target_url: Url = "https://claude.ai/login"
         .parse()
@@ -273,8 +292,8 @@ pub fn launch_claude_webview_login(
                     session_cookie.value(),
                     Some("claude.ai Web Session".to_string()),
                     None,
-                    None,
-                    None,
+                    selected_plan_label.clone(),
+                    selected_monthly_usd,
                     PRESET_CLAUDE_PENDING,
                     storage.as_ref(),
                     vault.as_ref(),
@@ -347,5 +366,22 @@ mod tests {
         let accounts_raw = fs::read_to_string(appdata.path().join("accounts.json")).unwrap();
         assert!(!accounts_raw.contains("mock-claude-oat-token"));
         assert!(!accounts_raw.contains("mock-gemini-access"));
+    }
+
+    #[test]
+    fn resolves_only_non_placeholder_claude_presets_for_webview_login() {
+        assert_eq!(
+            resolve_claude_preset_selection(Some("claude_max_5x")),
+            (Some("Claude Max (5x)".to_string()), Some(100.0))
+        );
+        assert_eq!(
+            resolve_claude_preset_selection(Some("claude_team")),
+            (Some("Claude Team".to_string()), Some(30.0))
+        );
+        // Gemini presets, placeholders, and unknown ids fall back to auto-discovery.
+        assert_eq!(resolve_claude_preset_selection(Some("gemini_ai_pro")), (None, None));
+        assert_eq!(resolve_claude_preset_selection(Some("claude_pending")), (None, None));
+        assert_eq!(resolve_claude_preset_selection(Some("unknown")), (None, None));
+        assert_eq!(resolve_claude_preset_selection(None), (None, None));
     }
 }

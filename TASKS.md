@@ -180,7 +180,7 @@ Legend:
 - [x] **T18.4**: Windows UI file split (`WC-8`): split `FloatingWidgetView.tsx` into focused sub-components + `QuotaPercentChip` + Vitest tests.
 - [x] **T18.5**: Android UI file split (`AU-8`): split `UsagePulseDashboardScreen.kt` into focused composables and extract `AccountStatusFormatter` + JUnit tests.
 - [x] **T18.6**: Windows Rust provider split (`RP-7`): split `providers/antigravity.rs` into `providers/antigravity/{mod,hub,parse,rpc}.rs` + Rust tests.
-- [ ] **T18.7**: Release `v0.2.11` (Android `versionCode = 13`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.10` files per Release Cleanup Rule, and report them.
+- [x] **T18.7**: Release `v0.2.11` (Android `versionCode = 13`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.10` files per Release Cleanup Rule, and report them.
 
 ---
 

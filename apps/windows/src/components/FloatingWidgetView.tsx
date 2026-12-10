@@ -4,24 +4,16 @@ import {
   ExternalLink,
   GripVertical,
   Lock,
-  RefreshCw,
   Unlock,
 } from "lucide-react";
 import { useEffect } from "react";
 import {
   DEFAULT_WIDGET_OPACITY,
   formatKoreanMonthOnly,
-  formatKrw,
-  formatRoi,
   formatTokenCount,
   formatUsd,
-  isResetPast,
   MAX_WIDGET_OPACITY,
   MIN_WIDGET_OPACITY,
-  resolveAccountStatus,
-  resolveDisplayPercentage,
-  resolveEffectiveFetchedAt,
-  SLIDER_MIN_WIDGET_OPACITY,
   WIDGET_RESIZE_GUARD_MIN_HEIGHT,
   WIDGET_RESIZE_GUARD_MIN_WIDTH,
 } from "../core";
@@ -31,29 +23,12 @@ import {
   saveWidgetSize,
   setWidgetClickThrough,
   setWidgetExpanded,
-  startWidgetResizeDragging,
-  type WidgetResizeDirection,
 } from "../services/tauriBridge";
-import { QuotaBarWithPace } from "./QuotaBarWithPace";
-import { buildRefreshTooltip, RefreshAgoBadge } from "./RefreshStatusLine";
-import { ResetTimeDisplay } from "./ResetTimeDisplay";
 import { IconButton } from "./ui/IconButton";
-import { NoticeBanner } from "./ui/NoticeBanner";
-import { ProviderDot } from "./ui/ProviderMeta";
-
-const RESIZE_HANDLES: ReadonlyArray<{
-  dir: WidgetResizeDirection;
-  className: string;
-}> = [
-  { dir: "North", className: "top-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize" },
-  { dir: "South", className: "bottom-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize" },
-  { dir: "West", className: "left-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize" },
-  { dir: "East", className: "right-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize" },
-  { dir: "NorthWest", className: "top-0 left-0 h-2.5 w-2.5 cursor-nwse-resize" },
-  { dir: "NorthEast", className: "top-0 right-0 h-2.5 w-2.5 cursor-nesw-resize" },
-  { dir: "SouthWest", className: "bottom-0 left-0 h-2.5 w-2.5 cursor-nesw-resize" },
-  { dir: "SouthEast", className: "bottom-0 right-0 h-3 w-3 cursor-nwse-resize" },
-];
+import { WidgetCompactRow } from "./widget/WidgetCompactRow";
+import { WidgetExpandedCard } from "./widget/WidgetExpandedCard";
+import { WidgetExpandedFooter } from "./widget/WidgetExpandedFooter";
+import { WidgetResizeHandles } from "./widget/WidgetResizeHandles";
 
 interface FloatingWidgetViewProps {
   pulse: UsagePulseState;
@@ -135,20 +110,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
       className="relative h-screen w-screen overflow-hidden p-1.5 select-none"
     >
       {/* 8-direction frameless resize handles (hidden and disabled when position lock is active) */}
-      {!isLocked &&
-        RESIZE_HANDLES.map((handle) => (
-          <div
-            key={handle.dir}
-            data-testid={`widget-resize-${handle.dir}`}
-            onMouseDown={(e) => {
-              if (e.button !== 0) return;
-              e.preventDefault();
-              e.stopPropagation();
-              void startWidgetResizeDragging(handle.dir);
-            }}
-            className={`fixed z-50 ${handle.className}`}
-          />
-        ))}
+      {!isLocked && <WidgetResizeHandles />}
 
       <div className="relative flex h-full w-full flex-col justify-between rounded-2xl border border-slate-700/80 bg-slate-950/92 px-3 py-2 text-slate-100 shadow-2xl backdrop-blur-md">
         {/* Top Bar (Draggable when unlocked + Controls) */}
@@ -224,224 +186,52 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                 대시보드에서 Claude · Gemini 계정을 연결하세요
               </span>
             ) : (
-              enabledAccounts.map((acct) => {
-                const snap = snapshots[acct.accountId];
-                const acctStatus = resolveAccountStatus(acct, snap, nowMs);
-                const banner = acctStatus.banner;
-                const staleCtx = acctStatus.isNonFresh
-                  ? acctStatus.staleContext
-                  : undefined;
-                const win5h = snap?.windows[0];
-                const win7d = snap?.windows[1];
-                const p1 = win5h
-                  ? resolveDisplayPercentage(
-                      win5h.usedPercent,
-                      settings.quotaDisplayMode,
-                    )
-                  : null;
-                const p2 = win7d
-                  ? resolveDisplayPercentage(
-                      win7d.usedPercent,
-                      settings.quotaDisplayMode,
-                    )
-                  : null;
-                const win5hStalePast = Boolean(
-                  acctStatus.isNonFresh && win5h && isResetPast(win5h.resetsAt, nowMs),
-                );
-                const win7dStalePast = Boolean(
-                  acctStatus.isNonFresh && win7d && isResetPast(win7d.resetsAt, nowMs),
-                );
-
-                // T13.3: hover shows last refreshed / next check / interval (UI_DATA_SPEC.md §7).
-                const rowTitle = [
-                  banner?.widgetBannerText,
-                  ...buildRefreshTooltip(
-                    resolveEffectiveFetchedAt(snap),
-                    pollStatuses[acct.accountId],
-                    Date.now(), // `nowMs` only ticks every 15s; keep the countdown accurate at render.
-                  ),
-                ]
-                  .filter(Boolean)
-                  .join("\n");
-
-                return (
-                  <div
-                    key={acct.accountId}
-                    data-testid={`widget-compact-row-${acct.accountId}`}
-                    title={rowTitle || undefined}
-                    className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] shrink-0"
-                  >
-                    <ProviderDot provider={acct.provider} size="sm" />
-                    <span className="max-w-[68px] truncate font-medium text-slate-200">
-                      {acct.alias}
-                    </span>
-                    {banner && (
-                      <span
-                        data-testid={`widget-stale-badge-${acct.accountId}`}
-                        className={`rounded border px-1 py-0.2 text-[9px] font-semibold ${banner.widgetBadgeClass}`}
-                      >
-                        {banner.widgetBadgeText}
-                      </span>
-                    )}
-                    {p1 && win5h ? (
-                      <>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            win5hStalePast ? "text-slate-400" : p1.threshold.textClass
-                          }`}
-                        >
-                          {win5h.shortLabel} {p1.formattedPercent}
-                        </span>
-                        {p2 && win7d && (
-                          <span
-                            className={`tabular-nums ${
-                              win7dStalePast ? "text-slate-400" : p2.threshold.textClass
-                            }`}
-                          >
-                            · {win7d.shortLabel} {p2.formattedPercent}
-                          </span>
-                        )}
-                        <ResetTimeDisplay
-                          resetsAt={win5h.resetsAt}
-                          windowKind={win5h.windowKind}
-                          nowMs={nowMs}
-                          variant="inline"
-                          compactMode={settings.compactResetMode}
-                          onToggleCompactMode={toggleCompactResetMode}
-                          staleContext={staleCtx}
-                        />
-                      </>
-                    ) : (
-                      <span className="text-slate-500">--%</span>
-                    )}
-                  </div>
-                );
-              })
+              enabledAccounts.map((acct) => (
+                <WidgetCompactRow
+                  key={acct.accountId}
+                  account={acct}
+                  snapshot={snapshots[acct.accountId]}
+                  pollStatus={pollStatuses[acct.accountId]}
+                  displayMode={settings.quotaDisplayMode}
+                  compactResetMode={settings.compactResetMode}
+                  onToggleCompactResetMode={toggleCompactResetMode}
+                  nowMs={nowMs}
+                />
+              ))
             )}
           </div>
         ) : (
           /* EXPANDED CARD VIEW */
           <div className="mt-2 flex flex-1 flex-col justify-between overflow-hidden">
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
-              {enabledAccounts.map((acct) => {
-                const snap = snapshots[acct.accountId];
-                const acctStatus = resolveAccountStatus(acct, snap, nowMs);
-                const banner = acctStatus.banner;
-                const staleCtx = acctStatus.isNonFresh
-                  ? acctStatus.staleContext
-                  : undefined;
-                return (
-                  <div
-                    key={acct.accountId}
-                    className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-900/80 p-2.5"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <ProviderDot provider={acct.provider} />
-                        <span className="font-semibold text-white">
-                          {acct.alias}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <RefreshAgoBadge
-                          accountId={acct.accountId}
-                          fetchedAt={resolveEffectiveFetchedAt(snap)}
-                          pollStatus={pollStatuses[acct.accountId]}
-                        />
-                        {acct.planLabel && (
-                          <span className="text-[10px] text-slate-400">
-                            {acct.planLabel}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {banner && (
-                      <NoticeBanner
-                        tone={banner.tone}
-                        size="sm"
-                        testId={`widget-stale-banner-${acct.accountId}`}
-                      >
-                        {banner.widgetBannerText}
-                      </NoticeBanner>
-                    )}
-
-                    {snap?.windows.slice(0, 3).map((win) => (
-                      <QuotaBarWithPace
-                        key={win.windowId}
-                        window={win}
-                        displayMode={settings.quotaDisplayMode}
-                        nowMs={nowMs}
-                        compact
-                        compactResetMode={settings.compactResetMode}
-                        onToggleCompactResetMode={toggleCompactResetMode}
-                        showPaceMarker={settings.showPaceMarker}
-                        staleContext={staleCtx}
-                      />
-                    ))}
-                  </div>
-                );
-              })}
+              {enabledAccounts.map((acct) => (
+                <WidgetExpandedCard
+                  key={acct.accountId}
+                  account={acct}
+                  snapshot={snapshots[acct.accountId]}
+                  pollStatus={pollStatuses[acct.accountId]}
+                  displayMode={settings.quotaDisplayMode}
+                  compactResetMode={settings.compactResetMode}
+                  onToggleCompactResetMode={toggleCompactResetMode}
+                  showPaceMarker={settings.showPaceMarker}
+                  nowMs={nowMs}
+                />
+              ))}
             </div>
 
-            {/* Footer: Current-Month Fixed Token Cost + Opacity Slider + Quick Actions */}
-            <div className="mt-2 space-y-1.5 border-t border-slate-800/90 pt-2 text-[11px]">
-              <div className="flex items-center justify-between text-slate-300">
-                <span>
-                  {currentMonthLabel} 누적 API 환산:{" "}
-                  <strong className="text-white">
-                    {formatUsd(currentMonthSummary?.costUsd ?? 0)}
-                  </strong>{" "}
-                  ({formatKrw(currentMonthSummary?.costKrw ?? 0)})
-                </span>
-                {currentMonthRoi != null && (
-                  <span className="font-semibold text-emerald-400">
-                    ROI {formatRoi(currentMonthRoi)}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex flex-1 items-center gap-1.5 text-[10px] text-slate-400">
-                  <span>투명도</span>
-                  <input
-                    type="range"
-                    min={SLIDER_MIN_WIDGET_OPACITY}
-                    max={MAX_WIDGET_OPACITY}
-                    step="0.05"
-                    value={opacity}
-                    onChange={(e) =>
-                      void updateSettings({
-                        widgetOpacity: Number(e.target.value),
-                      })
-                    }
-                    className="h-1 flex-1 accent-emerald-400"
-                  />
-                  <span className="w-7 tabular-nums">
-                    {Math.round(opacity * 100)}%
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={toggleQuotaDisplayMode}
-                  className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
-                >
-                  {settings.quotaDisplayMode === "used" ? "사용%" : "남은%"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void triggerRefreshAll()}
-                  disabled={isRefreshing}
-                  className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800"
-                >
-                  <RefreshCw
-                    className={`h-3 w-3 ${isRefreshing ? "animate-spin" : ""}`}
-                  />
-                </button>
-              </div>
-            </div>
+            <WidgetExpandedFooter
+              currentMonthLabel={currentMonthLabel}
+              currentMonthSummary={currentMonthSummary}
+              currentMonthRoi={currentMonthRoi}
+              opacity={opacity}
+              quotaDisplayMode={settings.quotaDisplayMode}
+              isRefreshing={isRefreshing}
+              onChangeOpacity={(next) =>
+                void updateSettings({ widgetOpacity: next })
+              }
+              onToggleQuotaDisplayMode={toggleQuotaDisplayMode}
+              onRefreshAll={() => void triggerRefreshAll()}
+            />
           </div>
         )}
 

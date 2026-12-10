@@ -2,8 +2,8 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T17.10 (READY)** — CI Workflow (`XS-5`): add `.github/workflows/ci.yml` with Windows (`pnpm typecheck`, `pnpm test`, `cargo test`) and Ubuntu (`./gradlew testDebugUnitTest`) jobs.
-- **Last Completed**: **T17.9** — Docs & Comments Cleanup (`XS-1`, `RP-1` Option A): removed stale `consecutiveFailures` / `120s` offline / 5-min prose across `shared/PROVIDER_SPECS.md`, `AGENTS.md`, `scheduler.rs`, `providers/mod.rs`, and `QuotaRepository.kt`, aligned Gemini cycle prose to `gemini.rs`, and documented `5xx` / network / parse backoff as fixed `max(60s, source floor) + jitter(0..15s)` without `Retry-After`. Verified `cargo check --offline`.
+- **Current Task**: **T17.11 (READY)** — Release `v0.2.10` (Android `versionCode = 12`): bump versions, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.9` files per Release Cleanup Rule.
+- **Last Completed**: **T17.10** — CI Workflow (`XS-5`): added `.github/workflows/ci.yml` running Windows (`pnpm typecheck`, `pnpm test`, `cargo test`) and Ubuntu (`./gradlew testDebugUnitTest compileDebugKotlin`) jobs on push/PR to `main`.
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
 - **Working Tree State**: clean after the `T16.3` commit & push.

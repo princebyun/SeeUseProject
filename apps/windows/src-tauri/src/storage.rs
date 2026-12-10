@@ -640,7 +640,6 @@ mod tests {
         let snap = AccountQuotaSnapshot::stale_empty(
             "acct-race".to_string(),
             ProviderType::Claude,
-            "2026-12-10T00:00:00Z".to_string(),
             "err".to_string(),
         );
         assert!(store.save_snapshot_if_account_exists(snap.clone()).expect("save"));

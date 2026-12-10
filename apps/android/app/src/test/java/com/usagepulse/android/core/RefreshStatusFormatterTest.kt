@@ -57,5 +57,16 @@ class RefreshStatusFormatterTest {
             Instant.parse("2026-12-07T05:47:00Z").toEpochMilli(),
             RefreshStatusFormatter.latestFetchedAtMs(accounts, snapshots)
         )
+
+        // Never-succeeded staleEmpty snapshots (empty or legacy stamped) must be excluded (AD-13 / AU-6).
+        val staleEmpty = AccountQuotaSnapshot.staleEmpty("a", ProviderType.CLAUDE, "network error")
+        assertEquals("", staleEmpty.fetchedAt)
+        assertNull(RefreshStatusFormatter.effectiveFetchedAt(staleEmpty))
+        assertNull(RefreshStatusFormatter.formatLastRefreshed(staleEmpty.fetchedAt, nowMs, kst))
+        assertNull(RefreshStatusFormatter.latestFetchedAtMs(listOf(a), mapOf("a" to staleEmpty)))
+
+        val legacyStamped = staleEmpty.copy(fetchedAt = "2026-12-07T05:47:00Z")
+        assertNull(RefreshStatusFormatter.effectiveFetchedAt(legacyStamped))
+        assertNull(RefreshStatusFormatter.latestFetchedAtMs(listOf(a), mapOf("a" to legacyStamped)))
     }
 }

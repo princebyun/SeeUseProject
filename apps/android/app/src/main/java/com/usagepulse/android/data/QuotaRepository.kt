@@ -182,13 +182,9 @@ class QuotaRepository(
     ): AccountQuotaSnapshot? {
         val existing = store.snapshotsFlow.value[account.accountId]
         val stale = existing?.copy(isStale = true, errorMessage = errorMsg)
-            ?: AccountQuotaSnapshot(
+            ?: AccountQuotaSnapshot.staleEmpty(
                 accountId = account.accountId,
                 provider = account.provider,
-                fetchedAt = Instant.now().toString(),
-                windows = emptyList(),
-                peakUsedPercent = 0.0,
-                isStale = true,
                 errorMessage = errorMsg
             )
         return if (store.saveSnapshotIfAccountExists(stale)) {

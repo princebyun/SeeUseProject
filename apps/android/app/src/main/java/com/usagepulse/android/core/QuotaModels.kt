@@ -171,7 +171,30 @@ data class AccountQuotaSnapshot(
     val peakUsedPercent: Double,
     val isStale: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    /**
+     * `true` only when [fetchedAt] records a real successful fetch (excludes never-succeeded
+     * `staleEmpty` snapshots, including legacy ones persisted before T17.6; UI_DATA_SPEC.md §7.1).
+     */
+    fun hasSuccessfulFetch(): Boolean =
+        fetchedAt.isNotBlank() && !(isStale && windows.isEmpty())
+
+    companion object {
+        fun staleEmpty(
+            accountId: String,
+            provider: ProviderType,
+            errorMessage: String
+        ): AccountQuotaSnapshot = AccountQuotaSnapshot(
+            accountId = accountId,
+            provider = provider,
+            fetchedAt = "",
+            windows = emptyList(),
+            peakUsedPercent = 0.0,
+            isStale = true,
+            errorMessage = errorMessage
+        )
+    }
+}
 
 @Serializable
 data class AndroidAppSettings(

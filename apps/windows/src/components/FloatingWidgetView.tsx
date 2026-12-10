@@ -20,6 +20,7 @@ import {
   MAX_WIDGET_OPACITY,
   MIN_WIDGET_OPACITY,
   resolveDisplayPercentage,
+  resolveEffectiveFetchedAt,
   SLIDER_MIN_WIDGET_OPACITY,
   WIDGET_RESIZE_GUARD_MIN_HEIGHT,
   WIDGET_RESIZE_GUARD_MIN_WIDTH,
@@ -331,7 +332,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                 const rowTitle = [
                   staleInfo?.bannerText,
                   ...buildRefreshTooltip(
-                    snap?.fetchedAt,
+                    resolveEffectiveFetchedAt(snap),
                     pollStatuses[acct.accountId],
                     Date.now(), // `nowMs` only ticks every 15s; keep the countdown accurate at render.
                   ),
@@ -416,7 +417,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                       <div className="flex items-center gap-1.5">
                         <RefreshAgoBadge
                           accountId={acct.accountId}
-                          fetchedAt={snap?.fetchedAt}
+                          fetchedAt={resolveEffectiveFetchedAt(snap)}
                           pollStatus={pollStatuses[acct.accountId]}
                         />
                         {acct.planLabel && (

@@ -6,6 +6,7 @@ import {
   getThresholdStyle,
   isClaudeCodeConnection,
   MANUAL_REFRESH_COOLDOWN_SECONDS,
+  resolveEffectiveFetchedAt,
   type StaleContext,
 } from "../core";
 import type {
@@ -258,7 +259,7 @@ export function AccountQuotaCard({
       {/* Refresh status: last refreshed · next check · effective interval (UI_DATA_SPEC.md §7.2) */}
       <RefreshStatusLine
         accountId={account.accountId}
-        fetchedAt={snapshot?.fetchedAt}
+        fetchedAt={resolveEffectiveFetchedAt(snapshot)}
         pollStatus={pollStatus}
         timeZone={timeZone}
       />

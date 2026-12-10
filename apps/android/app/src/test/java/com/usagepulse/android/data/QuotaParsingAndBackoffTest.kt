@@ -143,6 +143,7 @@ class QuotaParsingAndBackoffTest {
         val snap = repo2.refreshAccountById("c-boom", isManual = true)
         assertNotNull(snap)
         assertTrue(snap!!.isStale)
+        assertEquals("", snap.fetchedAt)
         assertEquals(AuthStatus.ERROR, store.accountsFlow.value.first { it.accountId == "c-boom" }.authStatus)
         assertNull(repo2.refreshAccountById("missing-id", isManual = true))
     }

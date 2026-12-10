@@ -267,21 +267,29 @@ impl AccountQuotaSnapshot {
         }
     }
 
+    /// Creates an empty stale snapshot for an account that has never completed a successful fetch.
+    /// Leaves `fetched_at` empty per `UI_DATA_SPEC.md` §7.1 so the UI never displays a false
+    /// refresh timestamp before a real fetch succeeds (RS-2).
     pub fn stale_empty(
         account_id: impl Into<String>,
         provider: ProviderType,
-        fetched_at: impl Into<String>,
         error_message: String,
     ) -> Self {
         Self {
             account_id: account_id.into(),
             provider,
-            fetched_at: fetched_at.into(),
+            fetched_at: String::new(),
             windows: Vec::new(),
             peak_used_percent: 0.0,
             is_stale: true,
             error_message: Some(error_message),
         }
+    }
+
+    /// `true` only when `fetched_at` records a real successful fetch (excludes never-succeeded
+    /// `stale_empty` snapshots, including legacy ones persisted before T17.6).
+    pub fn has_successful_fetch(&self) -> bool {
+        !self.fetched_at.is_empty() && !(self.is_stale && self.windows.is_empty())
     }
 }
 

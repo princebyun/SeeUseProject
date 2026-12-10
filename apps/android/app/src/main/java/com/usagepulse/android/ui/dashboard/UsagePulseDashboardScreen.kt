@@ -474,7 +474,10 @@ private fun MobileAccountCard(
             }
 
             // UI_DATA_SPEC.md §7.1: last successful refresh time ("마지막 갱신 14:32").
-            RefreshStatusFormatter.formatLastRefreshed(snapshot?.fetchedAt, nowEpochMs)?.let { label ->
+            RefreshStatusFormatter.formatLastRefreshed(
+                RefreshStatusFormatter.effectiveFetchedAt(snapshot),
+                nowEpochMs
+            )?.let { label ->
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,

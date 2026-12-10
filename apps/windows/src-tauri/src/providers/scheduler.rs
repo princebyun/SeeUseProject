@@ -538,7 +538,6 @@ impl QuotaScheduler {
             None => AccountQuotaSnapshot::stale_empty(
                 account.account_id.clone(),
                 account.provider,
-                Utc::now().to_rfc3339(),
                 error_message,
             ),
         };
@@ -779,6 +778,8 @@ mod tests {
             .into_snapshot()
             .unwrap();
         assert!(snap.is_stale);
+        assert!(snap.fetched_at.is_empty());
+        assert!(!snap.has_successful_fetch());
         assert_eq!(snap.error_message.as_deref(), Some(CLAUDE_CLI_REFRESH_HINT));
 
         let persisted = storage.get_state_snapshot();

@@ -9,6 +9,13 @@ import java.time.ZoneId
 object RefreshStatusFormatter {
 
     /**
+     * Returns [snapshot]'s `fetchedAt` only when a fetch actually succeeded (`UI_DATA_SPEC.md` §7.1,
+     * AD-13 / AU-6), suppressing never-succeeded `staleEmpty` snapshots.
+     */
+    fun effectiveFetchedAt(snapshot: AccountQuotaSnapshot?): String? =
+        snapshot?.takeIf { it.hasSuccessfulFetch() }?.fetchedAt
+
+    /**
      * `"마지막 갱신 14:32"` (same local day) / `"마지막 갱신 12/08 23:50"` (other day),
      * or `null` when [fetchedAt] is missing or unparseable.
      */
@@ -30,6 +37,7 @@ object RefreshStatusFormatter {
         .asSequence()
         .filter { it.enabled }
         .mapNotNull { snapshots[it.accountId] }
+        .filter { it.hasSuccessfulFetch() }
         .mapNotNull { ResetTimeFormatter.parseIsoInstant(it.fetchedAt)?.toEpochMilli() }
         .maxOrNull()
 }

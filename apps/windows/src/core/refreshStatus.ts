@@ -1,4 +1,8 @@
-import type { AccountPollStatus, ProviderAccount } from "../types/models";
+import type {
+  AccountPollStatus,
+  AccountQuotaSnapshot,
+  ProviderAccount,
+} from "../types/models";
 import { formatShortLocalTime } from "./resetFormatter";
 import { MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS } from "./settingsLimits";
 
@@ -13,6 +17,21 @@ function toMs(input: Date | number | string): number {
     : typeof input === "string"
       ? Date.parse(input)
       : input.getTime();
+}
+
+/**
+ * Returns a snapshot's `fetchedAt` only if a fetch actually succeeded (`UI_DATA_SPEC.md` §7.1, RS-2).
+ * Suppresses never-succeeded `stale_empty` snapshots (including legacy persisted ones with a timestamp).
+ */
+export function resolveEffectiveFetchedAt(
+  snapshot:
+    | Pick<AccountQuotaSnapshot, "fetchedAt" | "isStale" | "windows">
+    | null
+    | undefined,
+): string | null {
+  if (!snapshot || !snapshot.fetchedAt) return null;
+  if (snapshot.isStale && snapshot.windows.length === 0) return null;
+  return snapshot.fetchedAt;
 }
 
 /** §7.1: "마지막 갱신 14:32" / "마지막 갱신 12/08 23:50" (null when unknown). */

@@ -172,12 +172,14 @@ pub fn compute_peak_used_across_accounts(state: &PersistedState) -> Option<f64> 
 }
 
 /// Most recent successful `fetchedAt` across enabled accounts (T13.3, `UI_DATA_SPEC.md` §7.1).
+/// Skips never-succeeded `stale_empty` snapshots (RS-2).
 pub fn latest_fetched_at(state: &PersistedState) -> Option<DateTime<Utc>> {
     state
         .accounts
         .iter()
         .filter(|a| a.enabled)
         .filter_map(|a| state.snapshots.get(&a.account_id))
+        .filter(|snap| snap.has_successful_fetch())
         .filter_map(|snap| DateTime::parse_from_rfc3339(&snap.fetched_at).ok())
         .map(|dt| dt.with_timezone(&Utc))
         .max()
@@ -310,6 +312,17 @@ mod tests {
             latest_fetched_at(&state).map(|dt| dt.to_rfc3339()),
             Some("2026-12-07T05:47:00+00:00".to_string())
         );
+
+        // Stale-empty snapshots (both empty fetched_at and legacy stamped ones) must be ignored (RS-2).
+        let mut stale_only = PersistedState::default();
+        stale_only.accounts = vec![sample_account("s1", ProviderType::Claude, "S1", AuthMethod::WebSession)];
+        stale_only.snapshots.insert(
+            "s1".to_string(),
+            AccountQuotaSnapshot::stale_empty("s1", ProviderType::Claude, "err".to_string()),
+        );
+        assert_eq!(latest_fetched_at(&stale_only), None);
+        stale_only.snapshots.get_mut("s1").unwrap().fetched_at = "2026-12-10T05:00:00Z".to_string();
+        assert_eq!(latest_fetched_at(&stale_only), None);
     }
 
     #[test]

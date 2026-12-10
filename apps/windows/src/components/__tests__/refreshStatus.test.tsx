@@ -227,6 +227,51 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
     expect(text).not.toContain("다음 확인");
     view.unmount();
   });
+
+  it("omits '방금 갱신' / '마지막 갱신' for never-succeeded stale_empty snapshots (RS-2 / §7.1)", () => {
+    const staleEmpty: AccountQuotaSnapshot = {
+      accountId: "acct-1",
+      provider: "claude",
+      fetchedAt: "",
+      peakUsedPercent: 0,
+      isStale: true,
+      errorMessage: "Antigravity를 실행하면 갱신됩니다",
+      windows: [],
+    };
+    const view = mount(
+      <AccountQuotaCard
+        account={account}
+        snapshot={staleEmpty}
+        displayMode="used"
+        compactResetMode="datetime"
+        onToggleCompactResetMode={() => {}}
+        nowMs={Date.parse(NOW)}
+        timeZone="Asia/Seoul"
+        pollStatus={makeStatus()}
+      />,
+    );
+    const line = view.container.querySelector('[data-testid="refresh-status-acct-1"]');
+    expect(line?.textContent).not.toContain("갱신");
+    expect(line?.textContent).toContain("다음 확인 18초 후");
+    expect(line?.getAttribute("title")).toBeNull();
+
+    // Legacy on-disk stale_empty snapshots with a stamped timestamp are also suppressed.
+    view.rerender(
+      <AccountQuotaCard
+        account={account}
+        snapshot={{ ...staleEmpty, fetchedAt: NOW }}
+        displayMode="used"
+        compactResetMode="datetime"
+        onToggleCompactResetMode={() => {}}
+        nowMs={Date.parse(NOW)}
+        timeZone="Asia/Seoul"
+        pollStatus={makeStatus()}
+      />,
+    );
+    expect(line?.textContent).not.toContain("방금 갱신");
+    expect(line?.getAttribute("title")).toBeNull();
+    view.unmount();
+  });
 });
 
 describe("Dashboard polling selector floor hint (UI_DATA_SPEC.md §7.2.5)", () => {

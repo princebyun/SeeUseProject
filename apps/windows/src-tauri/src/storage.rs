@@ -20,7 +20,9 @@ use thiserror::Error;
 const APP_DIR_NAME: &str = APP_IDENTIFIER;
 const ACCOUNTS_FILE: &str = "accounts.json";
 const SNAPSHOTS_FILE: &str = "snapshots.json";
+const SNAPSHOTS_CORRUPT_FILE: &str = "snapshots.json.corrupt";
 const SETTINGS_FILE: &str = "settings.json";
+const SETTINGS_CORRUPT_FILE: &str = "settings.json.corrupt";
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -99,9 +101,17 @@ impl AppStorage {
 
         let accounts: Vec<ProviderAccount> =
             read_json_or_default(&base_dir.join(ACCOUNTS_FILE))?;
-        let snapshots: HashMap<String, AccountQuotaSnapshot> =
-            read_json_or_default(&base_dir.join(SNAPSHOTS_FILE))?;
-        let mut settings: AppSettings = read_json_or_default(&base_dir.join(SETTINGS_FILE))?;
+        let (snapshots, _): (HashMap<String, AccountQuotaSnapshot>, bool) =
+            read_json_or_quarantine(
+                &base_dir.join(SNAPSHOTS_FILE),
+                SNAPSHOTS_CORRUPT_FILE,
+                HashMap::new,
+            )?;
+        let (mut settings, _): (AppSettings, bool) = read_json_or_quarantine(
+            &base_dir.join(SETTINGS_FILE),
+            SETTINGS_CORRUPT_FILE,
+            AppSettings::default,
+        )?;
         // Upgrade legacy hardcoded 180s default (before the UI selector existed) to the new 30s default once.
         if !settings.polling_interval_customized
             && settings.polling_interval_seconds == LEGACY_DEFAULT_POLLING_INTERVAL_SECONDS
@@ -290,7 +300,8 @@ where
 
 /// Reads JSON from `path`; if parsing fails, quarantines the corrupt file to `corrupt_filename`
 /// using `rename_with_retry` (with copy+remove fallback) and returns `(default_fn(), true)`.
-/// Use ONLY for rebuildable caches (such as `token_index.json`), NEVER for `accounts.json`.
+/// Used for recoverable files (`snapshots.json`, `settings.json`, `token_index.json`),
+/// NEVER for `accounts.json`.
 pub fn read_json_or_quarantine<T>(
     path: &Path,
     corrupt_filename: &str,
@@ -657,5 +668,38 @@ mod tests {
         let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
         assert!(reloaded.list_accounts().is_empty());
         assert!(reloaded.get_state_snapshot().snapshots.is_empty());
+    }
+
+    #[test]
+    fn corrupt_snapshots_and_settings_are_quarantined_without_losing_accounts() {
+        let dir = tempdir().expect("tempdir");
+        let seed_store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("seed");
+        seed_store
+            .upsert_account(sample_account(
+                "acct-keep",
+                ProviderType::Claude,
+                "Personal",
+                AuthMethod::WebSession,
+            ))
+            .expect("upsert");
+
+        // Corrupt both snapshots.json and settings.json (e.g., partial write on power loss).
+        fs::write(dir.path().join(SNAPSHOTS_FILE), "{not valid json").expect("corrupt snapshots");
+        fs::write(dir.path().join(SETTINGS_FILE), "<<<corrupt>>>").expect("corrupt settings");
+
+        let recovered =
+            AppStorage::with_base_dir(dir.path().to_path_buf()).expect("startup must recover");
+        let state = recovered.get_state_snapshot();
+        assert_eq!(state.accounts.len(), 1);
+        assert_eq!(state.accounts[0].account_id, "acct-keep");
+        assert!(state.snapshots.is_empty());
+        assert_eq!(
+            state.settings.polling_interval_seconds,
+            DEFAULT_POLLING_INTERVAL_SECONDS
+        );
+        assert!(dir.path().join(SNAPSHOTS_CORRUPT_FILE).exists());
+        assert!(dir.path().join(SETTINGS_CORRUPT_FILE).exists());
+        assert!(!dir.path().join(SNAPSHOTS_FILE).exists());
+        assert!(!dir.path().join(SETTINGS_FILE).exists());
     }
 }

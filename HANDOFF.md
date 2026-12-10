@@ -2,14 +2,22 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **IDLE** — Phase 16 complete; waiting for the next user request.
+- **Current Task**: **IDLE** — Phase 16 complete. Post-`v0.2.9` audit recorded in [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md) (diagnosis only, no tasks registered); waiting for the user to choose which items become Phase 17+.
 - **Last Completed**: **T16.3** — Released `v0.2.9` (Android `versionCode = 11`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`; verified `pnpm typecheck`, `pnpm test` 39/39, `cargo test --offline` 60 passed / 2 ignored, `pnpm tauri build --bundles nsis` (exe `ProductVersion 0.2.9`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 11` / `0.2.9`); packaged the 3 Release-only `v0.2.9` artifacts (SHA-256 verified) and deleted all 3 `v0.2.8` files (`UsagePulse_Android_Release_v0.2.8.apk`, `UsagePulse_Windows_Portable_v0.2.8.exe`, `UsagePulse_Windows_Setup_v0.2.8_x64.exe`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
 - **Working Tree State**: clean after the `T16.3` commit & push.
 - **Releases**: `releases/` holds the 3 `v0.2.9` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline` — ready for the next user request.
+- **Next Command**: `git status -sb; git log -n 5 --oneline`, then read `docs/IMPROVEMENT_AUDIT_HANDOFF.md` §0 and ask the user which items to register in `TASKS.md`.
+
+## Post-`v0.2.9` Audit (2026-12-10, Claude Opus 5.5) — Diagnosis Only
+- **User request**: find refactoring/enhancement points, duplication/abstraction targets, and features worth adopting from reference apps. Full brief: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md) (line numbers at `8e523c5`).
+- **Method**: 26-agent code audit with adversarial verification (109 findings kept, 4 refuted) + 5-agent research over ~38 reference apps (29 ideas, feasibility-checked). Top items re-verified by hand; `shared/pricing.json` checked against the official Claude pricing page on 2026-12-10.
+- **P1 bugs**: `RS-1` Windows scheduler writes back a stale account clone (deleted/disabled/renamed accounts come back); `AD-2` same on Android (ghost `AUTH_EXPIRED` card); `AD-1` Android `body.string()` `IOException` escapes and crashes the FGS/ViewModel; `AU-1` Glance widgets read state before `provideContent`; `WC-2` Windows plan select ignored by WebView login; `RT-1` wrong `pricing.json` rates (Opus 5.5 / Sonnet 5.5 cache read 2× too high, Haiku 5.5 priced as Haiku 4.5 ≈10× too high, Fable 5.x missing → fallback 4–5× too low, Sonnet 4.x/3.x 33% too low).
+- **Spec drift**: `stale_empty` snapshots stamp `fetchedAt = now` on both platforms (§7.1); §3.4 stale past-reset rule missing in the Android FGS notification and Windows tray/badge; docs still describe pre-Phase-16 backoff (`PROVIDER_SPECS` §3, `AGENTS.md:135`, `scheduler.rs:94-95`).
+- **Open user decision**: `RP-1` — 5xx `Retry-After` is discarded (`ServerError(u16)` carries none) while the spec says `max(Retry-After, 60s, floor)`; fix the code or the docs.
+- **Proposed phases** (not registered): Phase 17 bugs & stability, Phase 18 refactoring (cross-stack single source, copy cleanup, file splits), Phase 19 features (alert noise reduction, Windows toasts, auth-expiry alert, tray tooltip breakdown, exhaustion forecast).
 
 ## Phase 14 Work (2026-12-09, Claude Opus 5.5) — Polling Cleanup & Claude Code 429 Protection
 - **User request**: remove the `15초` option; `429` keeps recurring on the Claude Code connection.

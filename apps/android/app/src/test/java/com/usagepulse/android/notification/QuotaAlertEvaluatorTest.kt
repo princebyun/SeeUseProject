@@ -2,10 +2,13 @@ package com.usagepulse.android.notification
 
 import com.usagepulse.android.TestFixtures
 import com.usagepulse.android.core.AccountQuotaSnapshot
+import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.WindowKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -63,5 +66,35 @@ class QuotaAlertEvaluatorTest {
             QuotaAlertEvaluator.evaluateAccountAlerts(acct, nextCycleSnap, nowMs) { it in fired }
         assertEquals(1, reArmedAlerts.size)
         assertEquals(70, reArmedAlerts[0].thresholdPercent)
+    }
+
+    @Test
+    fun resetReceiverSkipsDeletedOrDisabledAccountsAndParsesLegacyDedupKey() {
+        val enabledAcct = TestFixtures.sampleAccount(accountId = "acct-active", enabled = true)
+        val disabledAcct = TestFixtures.sampleAccount(accountId = "acct-off", enabled = false)
+        val accounts = listOf(enabledAcct, disabledAcct)
+        val settingsOn = AndroidAppSettings(resetCompletedAlertsEnabled = true)
+        val settingsOff = AndroidAppSettings(resetCompletedAlertsEnabled = false)
+
+        // Explicit accountId wins; legacy dedupKey falls back to segment 1.
+        assertEquals(
+            "acct-active",
+            QuotaResetReceiver.resolveAccountId("acct-active", "reset_done:other:five_hour:ts")
+        )
+        assertEquals(
+            "acct-active",
+            QuotaResetReceiver.resolveAccountId(
+                null,
+                QuotaAlertManager.buildResetDedupKey("acct-active", "five_hour", "2026-12-10T10:00:00Z")
+            )
+        )
+        assertNull(QuotaResetReceiver.resolveAccountId(null, "malformed"))
+
+        // Delivery guard: only active enabled accounts with alerts enabled pass (AD-11).
+        assertTrue(QuotaResetReceiver.shouldDeliverResetAlert("acct-active", accounts, settingsOn))
+        assertFalse(QuotaResetReceiver.shouldDeliverResetAlert("acct-active", accounts, settingsOff))
+        assertFalse(QuotaResetReceiver.shouldDeliverResetAlert("acct-off", accounts, settingsOn))
+        assertFalse(QuotaResetReceiver.shouldDeliverResetAlert("acct-deleted", accounts, settingsOn))
+        assertFalse(QuotaResetReceiver.shouldDeliverResetAlert(null, accounts, settingsOn))
     }
 }

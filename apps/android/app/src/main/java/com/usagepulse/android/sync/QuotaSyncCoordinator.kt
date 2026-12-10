@@ -35,10 +35,17 @@ object QuotaSyncCoordinator {
         QuotaSyncWorker.schedulePeriodicSync(appCtx)
     }
 
-    suspend fun refreshAll(context: Context, isManual: Boolean): List<AccountQuotaSnapshot> {
+    suspend fun refreshAll(
+        context: Context,
+        isManual: Boolean,
+        bypassIntervalGate: Boolean = false
+    ): List<AccountQuotaSnapshot> {
         val appCtx = context.applicationContext
         init(appCtx)
-        val updated = QuotaRepository.getInstance(appCtx).refreshAll(isManual = isManual)
+        val updated = QuotaRepository.getInstance(appCtx).refreshAll(
+            isManual = isManual,
+            bypassIntervalGate = bypassIntervalGate
+        )
         UsagePulseWidgetUpdater.updateAllWidgets(appCtx)
         return updated
     }

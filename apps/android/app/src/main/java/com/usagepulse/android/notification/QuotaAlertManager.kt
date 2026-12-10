@@ -125,10 +125,11 @@ object QuotaAlertManager {
             val triggerAtMs = resetInstant.toEpochMilli()
             if (triggerAtMs <= nowMs + 5_000L) continue
 
-            val resetDedupKey = "reset_done:${account.accountId}:${win.windowId}:${win.resetsAt}"
+            val resetDedupKey = buildResetDedupKey(account.accountId, win.windowId, win.resetsAt)
             val intent = Intent(context, QuotaResetReceiver::class.java).apply {
                 action = QuotaResetReceiver.ACTION_QUOTA_RESET_COMPLETED
                 putExtra(QuotaResetReceiver.EXTRA_DEDUP_KEY, resetDedupKey)
+                putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ID, account.accountId)
                 putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ALIAS, account.alias)
                 putExtra(QuotaResetReceiver.EXTRA_PROVIDER_TITLE, account.provider.displayTitle)
                 putExtra(QuotaResetReceiver.EXTRA_WINDOW_LABEL, win.label)
@@ -146,6 +147,39 @@ object QuotaAlertManager {
             )
         }
     }
+
+    /**
+     * Cancels any scheduled reset-completion alarms associated with [snapshot] when an account is
+     * deleted or disabled (AD-11).
+     */
+    fun cancelResetAlarmsForAccount(
+        context: Context,
+        accountId: String,
+        snapshot: AccountQuotaSnapshot?
+    ) {
+        val windows = snapshot?.windows ?: return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (win in windows) {
+            val resetsAt = win.resetsAt ?: continue
+            val resetDedupKey = buildResetDedupKey(accountId, win.windowId, resetsAt)
+            val intent = Intent(context, QuotaResetReceiver::class.java).apply {
+                action = QuotaResetReceiver.ACTION_QUOTA_RESET_COMPLETED
+            }
+            val existing = PendingIntent.getBroadcast(
+                context,
+                resetDedupKey.hashCode(),
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (existing != null) {
+                alarmManager.cancel(existing)
+                existing.cancel()
+            }
+        }
+    }
+
+    fun buildResetDedupKey(accountId: String, windowId: String, resetsAt: String?): String =
+        "reset_done:$accountId:$windowId:$resetsAt"
 
     fun postPushNotification(
         context: Context,

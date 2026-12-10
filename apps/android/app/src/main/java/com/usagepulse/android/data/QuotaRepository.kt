@@ -31,7 +31,10 @@ class QuotaRepository(
         runtimeMap.remove(accountId)
     }
 
-    suspend fun refreshAll(isManual: Boolean): List<AccountQuotaSnapshot> {
+    suspend fun refreshAll(
+        isManual: Boolean,
+        bypassIntervalGate: Boolean = false
+    ): List<AccountQuotaSnapshot> {
         val accounts = store.accountsFlow.value
         val intervalMs = store.settingsFlow.value.pollingIntervalMs
         val nowMs = System.currentTimeMillis()
@@ -39,7 +42,7 @@ class QuotaRepository(
 
         for (account in accounts) {
             if (!account.enabled) continue
-            if (!isManual) {
+            if (!isManual && !bypassIntervalGate) {
                 val meta = runtimeMap[account.accountId]
                 if (meta != null && (nowMs - meta.lastAttemptEpochMs) < intervalMs) {
                     continue

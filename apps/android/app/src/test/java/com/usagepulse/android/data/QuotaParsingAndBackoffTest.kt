@@ -147,4 +147,38 @@ class QuotaParsingAndBackoffTest {
         assertEquals(AuthStatus.ERROR, store.accountsFlow.value.first { it.accountId == "c-boom" }.authStatus)
         assertNull(repo2.refreshAccountById("missing-id", isManual = true))
     }
+
+    @Test
+    fun postResetImmediateSyncBypassesPollingIntervalGate() = runBlocking {
+        val (_, _, store) = TestFixtures.createStore()
+        val acct = TestFixtures.sampleAccount(accountId = "c-reset", organizationId = "org-1")
+        store.upsertAccountWithCredential(acct, StoredCredential.ClaudeWebCredential("sk-ant-sid"))
+
+        var calls = 0
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                calls += 1
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"five_hour":{"utilization":0.0,"resets_at":"2026-12-10T15:00:00Z"}}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val repo = QuotaRepository(store, ClaudeQuotaClient(http))
+
+        // First periodic poll hits network.
+        assertEquals(1, repo.refreshAll(isManual = false).size)
+        assertEquals(1, calls)
+
+        // Immediate second periodic poll without bypass is skipped by interval gate.
+        assertEquals(0, repo.refreshAll(isManual = false, bypassIntervalGate = false).size)
+        assertEquals(1, calls)
+
+        // Post-reset immediate sync with bypassIntervalGate=true refreshes immediately (XC-2).
+        assertEquals(1, repo.refreshAll(isManual = false, bypassIntervalGate = true).size)
+        assertEquals(2, calls)
+    }
 }

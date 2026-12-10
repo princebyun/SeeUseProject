@@ -14,6 +14,7 @@ import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
+import com.usagepulse.android.notification.QuotaAlertManager
 import com.usagepulse.android.sync.QuotaSyncCoordinator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,6 +116,8 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun deleteAccount(accountId: String) {
+        val existingSnapshot = store.snapshotsFlow.value[accountId]
+        QuotaAlertManager.cancelResetAlarmsForAccount(appContext, accountId, existingSnapshot)
         store.deleteAccount(accountId)
         QuotaRepository.getInstance(appContext).removeAccountRuntime(accountId)
         viewModelScope.launch {

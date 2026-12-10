@@ -12,8 +12,16 @@ use crate::models::{
     AccountPollStatus, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus,
     CompactResetMode, ModelPricingOverride, PersistedState, PollState, ProviderAccount,
     ProviderType, QuotaDisplayMode, QuotaWindow, TokenBucket, WindowKind,
+    DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
+    DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_OPACITY, DEFAULT_WIDGET_WIDTH,
+    MAX_WIDGET_OPACITY, MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS, MIN_POLLING_INTERVAL_SECONDS,
+    MIN_WIDGET_OPACITY, WIDGET_COMPACT_MAX_HEIGHT, WIDGET_COMPACT_MIN_HEIGHT,
+    WIDGET_EXPANDED_MAX_HEIGHT, WIDGET_EXPANDED_MIN_HEIGHT, WIDGET_MAX_WIDTH, WIDGET_MIN_WIDTH,
 };
 use crate::providers::antigravity::AntigravityDetection;
+use crate::providers::scheduler::{
+    CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS, MANUAL_REFRESH_COOLDOWN_SECS,
+};
 use crate::tokens::pricing::{
     CurrencyDefaults, DailyTokenBar, FallbackPricingMap, LocalTokenAnalytics, ModelPricingEntry,
     ModelTokenCostSummary, PeriodCostSummary, PricingCatalog, RateCard, SubscriptionPreset,
@@ -336,32 +344,123 @@ pub fn generate_ipc_typescript() -> String {
     out.push_str("} as const;\n\n");
     out.push_str("export type TauriEventName = (typeof TAURI_EVENTS)[keyof typeof TAURI_EVENTS];\n\n");
 
+    // Shared timing & widget bounds generated straight from Rust constants (WK-3 / X2).
+    out.push_str("export const IPC_LIMITS = {\n");
+    out.push_str(&format!(
+        "  MANUAL_REFRESH_COOLDOWN_SECONDS: {MANUAL_REFRESH_COOLDOWN_SECS},\n"
+    ));
+    out.push_str(&format!(
+        "  CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECONDS: {CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS},\n"
+    ));
+    out.push_str(&format!(
+        "  DEFAULT_POLLING_INTERVAL_SECONDS: {DEFAULT_POLLING_INTERVAL_SECONDS},\n"
+    ));
+    out.push_str(&format!(
+        "  MIN_POLLING_INTERVAL_SECONDS: {MIN_POLLING_INTERVAL_SECONDS},\n"
+    ));
+    out.push_str(&format!(
+        "  MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS: {MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS},\n"
+    ));
+    out.push_str(&format!("  DEFAULT_WIDGET_OPACITY: {DEFAULT_WIDGET_OPACITY},\n"));
+    out.push_str(&format!("  MIN_WIDGET_OPACITY: {MIN_WIDGET_OPACITY},\n"));
+    out.push_str(&format!("  MAX_WIDGET_OPACITY: {MAX_WIDGET_OPACITY},\n"));
+    out.push_str(&format!("  DEFAULT_WIDGET_WIDTH: {DEFAULT_WIDGET_WIDTH},\n"));
+    out.push_str(&format!(
+        "  DEFAULT_WIDGET_COMPACT_HEIGHT: {DEFAULT_WIDGET_COMPACT_HEIGHT},\n"
+    ));
+    out.push_str(&format!(
+        "  DEFAULT_WIDGET_EXPANDED_HEIGHT: {DEFAULT_WIDGET_EXPANDED_HEIGHT},\n"
+    ));
+    out.push_str(&format!("  WIDGET_MIN_WIDTH: {WIDGET_MIN_WIDTH},\n"));
+    out.push_str(&format!("  WIDGET_MAX_WIDTH: {WIDGET_MAX_WIDTH},\n"));
+    out.push_str(&format!(
+        "  WIDGET_COMPACT_MIN_HEIGHT: {WIDGET_COMPACT_MIN_HEIGHT},\n"
+    ));
+    out.push_str(&format!(
+        "  WIDGET_COMPACT_MAX_HEIGHT: {WIDGET_COMPACT_MAX_HEIGHT},\n"
+    ));
+    out.push_str(&format!(
+        "  WIDGET_EXPANDED_MIN_HEIGHT: {WIDGET_EXPANDED_MIN_HEIGHT},\n"
+    ));
+    out.push_str(&format!(
+        "  WIDGET_EXPANDED_MAX_HEIGHT: {WIDGET_EXPANDED_MAX_HEIGHT},\n"
+    ));
+    out.push_str("} as const;\n\n");
+
     // Typed Tauri command map matching `tauri::generate_handler![...]` in `lib.rs`.
     out.push_str("export interface TauriCommandMap {\n");
-    out.push_str("  get_persisted_state: { args: undefined; result: PersistedState };\n");
-    out.push_str("  get_poll_status: { args: undefined; result: AccountPollStatus[] };\n");
-    out.push_str("  get_pricing_catalog: { args: undefined; result: PricingCatalog };\n");
-    out.push_str("  get_local_token_analytics: { args: { monthKey: string | null }; result: LocalTokenAnalytics };\n");
-    out.push_str("  list_accounts: { args: undefined; result: ProviderAccount[] };\n");
-    out.push_str("  detect_local_cli_credentials: { args: undefined; result: DetectedCliCredentials };\n");
-    out.push_str("  detect_antigravity: { args: undefined; result: AntigravityDetection };\n");
-    out.push_str("  connect_antigravity_account: { args: { alias: string | null }; result: ProviderAccount };\n");
-    out.push_str("  import_claude_cli_account: { args: { alias: string }; result: ProviderAccount };\n");
-    out.push_str("  import_gemini_cli_account: { args: { alias: string }; result: ProviderAccount };\n");
-    out.push_str("  open_claude_webview_login: { args: { alias: string; planPresetId?: string | null }; result: void };\n");
-    out.push_str("  refresh_all_quotas: { args: undefined; result: PersistedState };\n");
-    out.push_str("  refresh_account_quota: { args: { accountId: string }; result: AccountQuotaSnapshot | null };\n");
-    out.push_str("  add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };\n");
-    out.push_str("  update_account_metadata: { args: { input: UpdateAccountMetadataInput }; result: ProviderAccount };\n");
-    out.push_str("  delete_account: { args: { accountId: string }; result: boolean };\n");
-    out.push_str("  save_app_settings: { args: { settings: AppSettings }; result: AppSettings };\n");
-    out.push_str("  set_widget_click_through: { args: { enabled: boolean }; result: AppSettings };\n");
-    out.push_str("  set_widget_expanded: { args: { expanded: boolean }; result: AppSettings };\n");
-    out.push_str("  save_widget_size: { args: { width: number; height: number }; result: AppSettings };\n");
-    out.push_str("  open_dashboard_window: { args: undefined; result: void };\n");
+    for &(name, sig) in TAURI_COMMAND_SPECS {
+        out.push_str(&format!("  {name}: {sig};\n"));
+    }
     out.push_str("}\n");
 
     out
+}
+
+/// Single declaration list of Tauri commands mirrored into `TauriCommandMap` and verified against
+/// `tauri::generate_handler![...]` in `src/lib.rs` (RS-13).
+const TAURI_COMMAND_SPECS: &[(&str, &str)] = &[
+    ("get_persisted_state", "{ args: undefined; result: PersistedState }"),
+    ("get_poll_status", "{ args: undefined; result: AccountPollStatus[] }"),
+    ("get_pricing_catalog", "{ args: undefined; result: PricingCatalog }"),
+    ("get_local_token_analytics", "{ args: { monthKey: string | null }; result: LocalTokenAnalytics }"),
+    ("list_accounts", "{ args: undefined; result: ProviderAccount[] }"),
+    ("detect_local_cli_credentials", "{ args: undefined; result: DetectedCliCredentials }"),
+    ("detect_antigravity", "{ args: undefined; result: AntigravityDetection }"),
+    ("connect_antigravity_account", "{ args: { alias: string | null }; result: ProviderAccount }"),
+    ("import_claude_cli_account", "{ args: { alias: string }; result: ProviderAccount }"),
+    ("import_gemini_cli_account", "{ args: { alias: string }; result: ProviderAccount }"),
+    ("open_claude_webview_login", "{ args: { alias: string; planPresetId?: string | null }; result: void }"),
+    ("refresh_all_quotas", "{ args: undefined; result: PersistedState }"),
+    ("refresh_account_quota", "{ args: { accountId: string }; result: AccountQuotaSnapshot | null }"),
+    ("add_claude_session_account", "{ args: { input: AddClaudeSessionInput }; result: ProviderAccount }"),
+    ("update_account_metadata", "{ args: { input: UpdateAccountMetadataInput }; result: ProviderAccount }"),
+    ("delete_account", "{ args: { accountId: string }; result: boolean }"),
+    ("save_app_settings", "{ args: { settings: AppSettings }; result: AppSettings }"),
+    ("set_widget_click_through", "{ args: { enabled: boolean }; result: AppSettings }"),
+    ("set_widget_expanded", "{ args: { expanded: boolean }; result: AppSettings }"),
+    ("save_widget_size", "{ args: { width: number; height: number }; result: AppSettings }"),
+    ("open_dashboard_window", "{ args: undefined; result: void }"),
+];
+
+fn extract_generate_handler_commands(lib_rs: &str) -> Vec<String> {
+    let start = lib_rs
+        .find("tauri::generate_handler![")
+        .expect("tauri::generate_handler![ not found in src/lib.rs");
+    let after = &lib_rs[start + "tauri::generate_handler![".len()..];
+    let end = after
+        .find(']')
+        .expect("closing ] for tauri::generate_handler! not found");
+    after[..end]
+        .split(',')
+        .map(|raw| {
+            // Strip any inline `// ...` comments before trimming identifier.
+            raw.lines()
+                .map(|l| l.split("//").next().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim()
+                .to_string()
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+#[test]
+fn tauri_command_map_matches_generate_handler_exactly() {
+    let lib_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("lib.rs");
+    let lib_src = fs::read_to_string(&lib_path).expect("failed to read src/lib.rs");
+    let handler_cmds = extract_generate_handler_commands(&lib_src);
+    let spec_cmds: Vec<String> = TAURI_COMMAND_SPECS
+        .iter()
+        .map(|(name, _)| (*name).to_string())
+        .collect();
+    assert_eq!(
+        spec_cmds, handler_cmds,
+        "TAURI_COMMAND_SPECS in ipc_schema.rs drifted from tauri::generate_handler![...] in src/lib.rs"
+    );
 }
 
 #[test]

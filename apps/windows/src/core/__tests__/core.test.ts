@@ -12,6 +12,7 @@ import {
   formatNextCheck,
   formatRefreshedAgo,
   indexPollStatuses,
+  CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECONDS,
   CLAUDE_CODE_RATE_LIMIT_TIP,
   describeIntervalFloors,
   formatIntervalFloorReason,
@@ -380,6 +381,7 @@ describe("UI_DATA_SPEC.md §7 Refresh Status (Asia/Seoul KST)", () => {
 
   it("describes the Claude Code 1-minute floor, manual cooldown and 429 tip (T14.3 / T15.1)", () => {
     expect(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS).toBe(60);
+    expect(CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECONDS).toBe(60);
     expect(isClaudeCodeConnection({ provider: "claude", authMethod: "cli_oauth" })).toBe(true);
     expect(isClaudeCodeConnection({ provider: "claude", authMethod: "web_session" })).toBe(false);
     expect(isClaudeCodeConnection({ provider: "gemini", authMethod: "cli_oauth" })).toBe(false);

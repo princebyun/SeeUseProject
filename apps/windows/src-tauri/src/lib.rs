@@ -387,26 +387,20 @@ fn update_account_metadata(
     services: State<'_, AppServices>,
     input: UpdateAccountMetadataInput,
 ) -> Result<ProviderAccount, CommandError> {
-    let existing = services
-        .storage
-        .find_account(&input.account_id)
-        .ok_or_else(|| CommandError::from(format!("Account `{}` not found", input.account_id)))?;
-
     let next_usd = input.monthly_subscription_usd.max(0.0);
-    let plan_changed = input.plan_label != existing.plan_label
-        || (next_usd - existing.monthly_subscription_usd).abs() > f64::EPSILON;
-
-    let updated = ProviderAccount {
-        alias: normalize_alias(&input.alias, &existing.alias),
-        plan_label: input.plan_label,
-        monthly_subscription_usd: next_usd,
-        plan_customized: existing.plan_customized || plan_changed,
-        enabled: input.enabled,
-        organization_id: input.organization_id.or(existing.organization_id),
-        ..existing
-    };
-
-    let saved = services.storage.upsert_account(updated)?;
+    let saved = services
+        .storage
+        .update_account(&input.account_id, |existing| {
+            let plan_changed = input.plan_label != existing.plan_label
+                || (next_usd - existing.monthly_subscription_usd).abs() > f64::EPSILON;
+            existing.alias = normalize_alias(&input.alias, &existing.alias);
+            existing.plan_label = input.plan_label;
+            existing.monthly_subscription_usd = next_usd;
+            existing.plan_customized = existing.plan_customized || plan_changed;
+            existing.enabled = input.enabled;
+            existing.organization_id = input.organization_id.or(existing.organization_id.take());
+        })?
+        .ok_or_else(|| CommandError::from(format!("Account `{}` not found", input.account_id)))?;
     // B9: refresh tray immediately when account metadata/enabled state changes
     let next_state = services.storage.get_state_snapshot();
     refresh_tray_from_state(&app, &next_state);
@@ -428,6 +422,7 @@ fn delete_account(
             .delete_credentials(existing.provider, &account_id)?;
     }
     let removed = services.storage.remove_account(&account_id)?;
+    services.scheduler.remove_account_runtime(&account_id);
     let next_state = services.storage.get_state_snapshot();
     broadcast_state(&app, &next_state);
     Ok(removed)

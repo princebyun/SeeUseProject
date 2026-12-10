@@ -153,3 +153,42 @@ Legend:
 - [x] **T16.1**: Windows: every backoff error retries after a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (single `compute_backoff_delay_seconds`), remove the escalating error backoff and the now-unused runtime `consecutive_failures` counter, update Rust tests, `shared/PROVIDER_SPECS.md` §3, `AGENTS.md` §4.
 - [x] **T16.2**: Android parity: single fixed `computeBackoffSeconds(retryAfter)` for `429` and errors, remove `consecutiveFailures` escalation + JUnit tests.
 - [x] **T16.3**: Release `v0.2.9` (Android `versionCode = 11`): bump versions, full verification, Release-only `releases/` packaging, delete `v0.2.8` files per Release Cleanup Rule, and report them.
+
+---
+
+## Phase 17: Post-v0.2.9 Bugs, Spec Parity & Stability + v0.2.10
+> Audit brief (2026-12-10): [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md). User approved sequential execution from Phase 17 and RP-1 Option A (document 5xx as fixed 60s + jitter without `Retry-After`).
+- [x] **T17.1**: Windows Rust (`RS-1`): add `AppStorage::update_account` and `save_snapshot_if_account_exists` so in-flight scheduler polls never resurrect deleted accounts or overwrite disable/rename edits, and drop runtime poll state on `delete_account` + Rust unit tests.
+- [ ] **T17.2**: Android (`AD-2`, `AD-1`): add `updateAccountIfPresent` and `saveSnapshotIfAccountExists` in `SecureAccountStore` / `QuotaRepository` (prevent ghost `AUTH_EXPIRED` resurrection), map `r.body?.string()` `IOException` to `QuotaFetchException.NetworkError` in `ClaudeQuotaClient`, add catch-all in `refreshAccount` and `CoroutineExceptionHandler` on FGS scope + JUnit tests.
+- [ ] **T17.3**: Android Widgets (`AU-1`): collect `SecureAccountStore` `StateFlow`s via `collectAsState` inside `provideContent` in `CompactQuotaWidget` and `DetailedQuotaWidget` so updates during a Glance session render live + JUnit tests.
+- [ ] **T17.4**: Windows Token Pricing (`RT-1`): fix `shared/pricing.json` Claude model rates (Opus 5.5 / Sonnet 5.5 cache read, Haiku 5.5, Fable 5.x, Sonnet 4.x/3.x, Opus 4/4.1, narrow Haiku 4.5 prefix `claude-haiku-4`, bump `updatedAt`), refine longest-prefix matching in `pricing.rs`, split `ephemeral_1h_input_tokens` when present + per-model table Rust tests.
+- [ ] **T17.5**: Windows Account Modal (`WC-2`): filter plan presets to `provider === "claude"` on the Claude form in `AccountManagerModal`, and pass the selected plan preset through `open_claude_webview_login` so WebView login preserves the user's choice + Rust & Vitest tests.
+- [ ] **T17.6**: Cross-Platform Spec §7.1 (`RS-2`, `AU-6`, `AD-13`): stop stamping `fetchedAt = now` on `stale_empty` snapshots when no fetch ever succeeded on both Windows and Android so `방금 갱신` / `마지막 갱신` never shows before a real success + Rust, Vitest & JUnit tests.
+- [ ] **T17.7**: Windows Storage Recovery (`RS-3`): load `snapshots.json` and `settings.json` with `read_json_or_quarantine` so corrupt files are quarantined and reset instead of panicking at startup + Rust unit tests.
+- [ ] **T17.8**: Android Reset Alarms (`XC-2`, `AD-11`): ensure `QuotaResetReceiver` triggers an immediate sync that bypasses the polling interval gate, include `accountId` on reset alarm intents, and cancel/skip alarms for deleted or disabled accounts + JUnit tests.
+- [ ] **T17.9**: Docs & Comments Cleanup (`XS-1`, `RP-1` Option A): remove pre-Phase-16 backoff prose (`PROVIDER_SPECS.md` §3, `AGENTS.md` §4, `scheduler.rs` stale 5-min comment) and document `5xx` as fixed `max(60s, source floor) + jitter(0..15s)` without `Retry-After`.
+- [ ] **T17.10**: CI Workflow (`XS-5`): add `.github/workflows/ci.yml` with Windows (`pnpm typecheck`, `pnpm test`, `cargo test`) and Ubuntu (`./gradlew testDebugUnitTest`) jobs.
+- [ ] **T17.11**: Release `v0.2.10` (Android `versionCode = 12`): bump versions, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.9` files per Release Cleanup Rule, and report them.
+
+---
+
+## Phase 18: Cross-Stack Refactoring & File Splits + v0.2.11
+> Audit brief §3 & §6: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md).
+- [ ] **T18.1**: Cross-stack single source (`RS-13`, `WK-3`, `XS-6`): add Rust drift test verifying `TauriCommandMap` against `generate_handler!`, emit `IPC_LIMITS` (including Claude Code 60s manual cooldown) from `ipc_schema.rs` replacing duplicated constants in `settingsLimits.ts`, and add `scripts/bump-version.ps1` for the 4 version files + Rust & Vitest tests.
+- [ ] **T18.2**: Windows TS copy cleanup (`WK-4`, `XC-1`, `WC-1`, `XC-4`): deduplicate `toEpochMs` and `resetFormatter` parsing, resolve unused `computeDisplayNumberText`, extract core `resolveAccountStatus` shared across `AccountQuotaCard` and `FloatingWidgetView` + Vitest tests.
+- [ ] **T18.3**: Cross-platform §3.4 stale rule consolidation (`AD-3`, `XC-3`, `AU-7`): centralize `StaleContext.of` on Android and apply §3.4 stale past-reset handling across Android FGS notification, Glance widgets, and dashboard, plus Windows tray icon/tooltip and card threshold badge + Rust, Vitest & JUnit tests.
+- [ ] **T18.4**: Windows UI file split (`WC-8`): split `FloatingWidgetView.tsx` into focused sub-components + `QuotaPercentChip` + Vitest tests.
+- [ ] **T18.5**: Android UI file split (`AU-8`): split `UsagePulseDashboardScreen.kt` into focused composables and extract `AccountStatusFormatter` + JUnit tests.
+- [ ] **T18.6**: Windows Rust provider split (`RP-7`): split `providers/antigravity.rs` into `providers/antigravity/{mod,hub,parse,rpc}.rs` + Rust tests.
+- [ ] **T18.7**: Release `v0.2.11` (Android `versionCode = 13`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.10` files per Release Cleanup Rule, and report them.
+
+---
+
+## Phase 19: Reference-App Feature Additions + v0.2.12
+> Audit brief §4 & §6: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md).
+- [ ] **T19.1**: Alert noise reduction (Android + spec): schedule reset alarms only when a window reached `>= 70%` and suppress `5h` threshold/reset alerts while `7d` is at `100%` + JUnit tests.
+- [ ] **T19.2**: Windows desktop alerts (`UI_DATA_SPEC.md` §8 + Rust + TS): document §8 cross-platform alert rules, implement Windows 70%/85% and reset alerts (`alerts.rs`, dedup keys in persisted state, settings toggles, toast delivery) + UI settings + Rust & Vitest tests.
+- [ ] **T19.3**: Auth-expiry alert (Windows + Android): one-shot notification on transition to `auth_expired` (`web_session` only) with re-login action on Android and desktop alert on Windows + Rust & JUnit tests.
+- [ ] **T19.4**: Windows tray tooltip breakdown: per-account `5h`/`7d` breakdown lines within 127 UTF-16 code units in `quota_display.rs` + Rust tests.
+- [ ] **T19.5**: Exhaustion forecast (`UI_DATA_SPEC.md` §4.4 + Windows & Android parity): document §4.4 formula and canonical parity vectors (`이 속도면 HH:MM 소진 (리셋 Xh 전)` when `over_pace`, elapsed `>= 15%` and `>= 30 min`), implement in Windows TS core/cards/widget and Android Kotlin core/dashboard + Vitest & JUnit tests.
+- [ ] **T19.6**: Release `v0.2.12` (Android `versionCode = 14`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.11` files per Release Cleanup Rule, and report them.

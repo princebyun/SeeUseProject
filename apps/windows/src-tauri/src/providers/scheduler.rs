@@ -170,15 +170,14 @@ pub fn compute_poll_status(
     }
 }
 
-/// Applies a failed poll to `account` (status + `backoffUntil`). Every backoff error (`429`,
-/// `5xx`, network, parse) waits a fixed `max(Retry-After, 60s, source floor)` that does not grow
-/// with consecutive failures (T15.1 / T16.1, user decision).
-fn account_after_failure(
-    account: &ProviderAccount,
+/// Applies a failed poll onto `account` in place (status + `backoffUntil`). Every backoff error
+/// (`429`, `5xx`, network, parse) waits a fixed `max(Retry-After, 60s, source floor)` that does
+/// not grow with consecutive failures (T15.1 / T16.1, user decision).
+fn apply_failure_to_account(
+    account: &mut ProviderAccount,
     err: &ProviderFetchError,
     now: DateTime<Utc>,
-) -> (ProviderAccount, String) {
-    let mut updated = account.clone();
+) -> String {
     let (disposition, error_message) = err.disposition();
     match disposition {
         ErrorDisposition::Backoff {
@@ -188,19 +187,30 @@ fn account_after_failure(
             let delay =
                 compute_backoff_delay_seconds(retry_after_seconds, backoff_base_seconds(account));
             let until = now + ChronoDuration::seconds(delay as i64);
-            updated.auth_status = status;
-            updated.backoff_until = Some(until.to_rfc3339());
+            account.auth_status = status;
+            account.backoff_until = Some(until.to_rfc3339());
         }
         ErrorDisposition::AuthExpired => {
-            updated.auth_status = AuthStatus::AuthExpired;
-            updated.backoff_until = None;
+            account.auth_status = AuthStatus::AuthExpired;
+            account.backoff_until = None;
         }
         ErrorDisposition::LocalSourceHint => {
             // Local/CLI source unavailable or rotated: stay Active, keep normal poll interval.
-            updated.auth_status = AuthStatus::Active;
-            updated.backoff_until = None;
+            account.auth_status = AuthStatus::Active;
+            account.backoff_until = None;
         }
     }
+    error_message
+}
+
+#[cfg(test)]
+fn account_after_failure(
+    account: &ProviderAccount,
+    err: &ProviderFetchError,
+    now: DateTime<Utc>,
+) -> (ProviderAccount, String) {
+    let mut updated = account.clone();
+    let error_message = apply_failure_to_account(&mut updated, err, now);
     (updated, error_message)
 }
 
@@ -225,6 +235,12 @@ impl QuotaScheduler {
             http,
             runtime: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Drops in-memory polling timestamps for a deleted account (RS-1).
+    pub fn remove_account_runtime(&self, account_id: &str) {
+        let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
+        guard.remove(account_id);
     }
 
     /// Current polling schedule for every account in `state` (runtime only, never persisted).
@@ -360,14 +376,24 @@ impl QuotaScheduler {
                     let creds = match vault.get_credentials(account.provider, &account.account_id) {
                         Ok(c) => c,
                         Err(e) => {
-                            let mut updated = account.clone();
-                            updated.auth_status = AuthStatus::AuthExpired;
-                            let _ = storage.upsert_account(updated);
-                            return PollOutcome::Fetched(self.mark_stale_snapshot(
+                            let updated = storage
+                                .update_account(&account.account_id, |existing| {
+                                    existing.auth_status = AuthStatus::AuthExpired;
+                                })
+                                .ok()
+                                .flatten();
+                            if updated.is_none() {
+                                self.remove_account_runtime(&account.account_id);
+                                return PollOutcome::Skipped;
+                            }
+                            return match self.mark_stale_snapshot(
                                 storage,
                                 &account,
                                 format!("저장된 인증 정보가 없습니다: {e}"),
-                            ));
+                            ) {
+                                Some(stale) => PollOutcome::Fetched(stale),
+                                None => PollOutcome::Skipped,
+                            };
                         }
                     };
 
@@ -384,24 +410,55 @@ impl QuotaScheduler {
 
         match fetch_result {
             Ok(outcome) => {
-                let mut updated = account.clone();
-                updated.auth_status = AuthStatus::Active;
-                updated.backoff_until = None;
-                updated.last_success_at = Some(outcome.snapshot.fetched_at.clone());
-                apply_discovered_metadata(
-                    &mut updated,
-                    outcome.discovered_org_id,
-                    outcome.discovered_plan_label,
-                    outcome.discovered_email,
-                );
-                let _ = storage.upsert_account(updated);
-                let _ = storage.save_snapshot(outcome.snapshot.clone());
-                PollOutcome::Fetched(outcome.snapshot)
+                let fetched_at = outcome.snapshot.fetched_at.clone();
+                let discovered_org_id = outcome.discovered_org_id;
+                let discovered_plan_label = outcome.discovered_plan_label;
+                let discovered_email = outcome.discovered_email;
+                let updated = storage
+                    .update_account(&account.account_id, |existing| {
+                        existing.auth_status = AuthStatus::Active;
+                        existing.backoff_until = None;
+                        existing.last_success_at = Some(fetched_at);
+                        apply_discovered_metadata(
+                            existing,
+                            discovered_org_id,
+                            discovered_plan_label,
+                            discovered_email,
+                        );
+                    })
+                    .ok()
+                    .flatten();
+                if updated.is_none() {
+                    self.remove_account_runtime(&account.account_id);
+                    return PollOutcome::Skipped;
+                }
+                if storage
+                    .save_snapshot_if_account_exists(outcome.snapshot.clone())
+                    .unwrap_or(false)
+                {
+                    PollOutcome::Fetched(outcome.snapshot)
+                } else {
+                    self.remove_account_runtime(&account.account_id);
+                    PollOutcome::Skipped
+                }
             }
             Err(err) => {
-                let (updated, error_message) = account_after_failure(&account, &err, Utc::now());
-                let _ = storage.upsert_account(updated);
-                PollOutcome::Fetched(self.mark_stale_snapshot(storage, &account, error_message))
+                let now = Utc::now();
+                let mut error_message = String::new();
+                let updated = storage
+                    .update_account(&account.account_id, |existing| {
+                        error_message = apply_failure_to_account(existing, &err, now);
+                    })
+                    .ok()
+                    .flatten();
+                if updated.is_none() {
+                    self.remove_account_runtime(&account.account_id);
+                    return PollOutcome::Skipped;
+                }
+                match self.mark_stale_snapshot(storage, &account, error_message) {
+                    Some(stale) => PollOutcome::Fetched(stale),
+                    None => PollOutcome::Skipped,
+                }
             }
         }
     }
@@ -466,7 +523,7 @@ impl QuotaScheduler {
         storage: &AppStorage,
         account: &ProviderAccount,
         error_message: String,
-    ) -> AccountQuotaSnapshot {
+    ) -> Option<AccountQuotaSnapshot> {
         let existing = storage
             .get_state_snapshot()
             .snapshots
@@ -485,8 +542,15 @@ impl QuotaScheduler {
                 error_message,
             ),
         };
-        let _ = storage.save_snapshot(stale.clone());
-        stale
+        if storage
+            .save_snapshot_if_account_exists(stale.clone())
+            .unwrap_or(false)
+        {
+            Some(stale)
+        } else {
+            self.remove_account_runtime(&account.account_id);
+            None
+        }
     }
 }
 
@@ -1010,5 +1074,85 @@ mod tests {
         apply_discovered_metadata(&mut acct, None, Some("Claude Pro".to_string()), None);
         assert_eq!(acct.plan_label.as_deref(), Some("Company Custom"));
         assert_eq!(acct.monthly_subscription_usd, 45.0);
+    }
+
+    #[tokio::test]
+    async fn poll_does_not_resurrect_deleted_account_and_drops_runtime_entry() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        // Case 1: CLI/local failure path after the account was deleted.
+        let cli = sample_account("deleted-cli", ProviderType::Claude, "CLI", AuthMethod::CliOauth);
+        storage.upsert_account(cli.clone()).unwrap();
+        storage.remove_account("deleted-cli").unwrap();
+
+        let cli_outcome = scheduler
+            .poll_account_with_home(cli, true, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(matches!(cli_outcome, PollOutcome::Skipped));
+        assert!(storage.list_accounts().is_empty());
+        assert!(storage.get_state_snapshot().snapshots.is_empty());
+        assert!(!scheduler.runtime.lock().unwrap().contains_key("deleted-cli"));
+
+        // Case 2: WebSession missing-vault path after the account was deleted.
+        let web = sample_account("deleted-web", ProviderType::Claude, "Web", AuthMethod::WebSession);
+        storage.upsert_account(web.clone()).unwrap();
+        storage.remove_account("deleted-web").unwrap();
+
+        let web_outcome = scheduler
+            .poll_account_with_home(web, true, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(matches!(web_outcome, PollOutcome::Skipped));
+        assert!(storage.list_accounts().is_empty());
+        assert!(storage.get_state_snapshot().snapshots.is_empty());
+        assert!(!scheduler.runtime.lock().unwrap().contains_key("deleted-web"));
+    }
+
+    #[tokio::test]
+    async fn poll_preserves_concurrent_rename_disable_and_plan_edits() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+
+        let stale_clone = sample_account(
+            "edited-cli",
+            ProviderType::Claude,
+            "Before Rename",
+            AuthMethod::CliOauth,
+        );
+        storage.upsert_account(stale_clone.clone()).unwrap();
+
+        // Simulate user renaming, disabling, and customizing plan while a poll using `stale_clone` is running.
+        storage
+            .update_account("edited-cli", |a| {
+                a.alias = "After Rename".to_string();
+                a.enabled = false;
+                a.plan_label = Some("Team Custom".to_string());
+                a.monthly_subscription_usd = 30.0;
+                a.plan_customized = true;
+            })
+            .unwrap();
+
+        let outcome = scheduler
+            .poll_account_with_home(stale_clone, true, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(matches!(outcome, PollOutcome::Fetched(_)));
+
+        let saved = storage.find_account("edited-cli").expect("still exists");
+        assert_eq!(saved.alias, "After Rename");
+        assert!(!saved.enabled);
+        assert_eq!(saved.plan_label.as_deref(), Some("Team Custom"));
+        assert_eq!(saved.monthly_subscription_usd, 30.0);
+        assert!(saved.plan_customized);
+
+        // Explicit runtime cleanup clears scheduler history.
+        assert!(scheduler.runtime.lock().unwrap().contains_key("edited-cli"));
+        scheduler.remove_account_runtime("edited-cli");
+        assert!(!scheduler.runtime.lock().unwrap().contains_key("edited-cli"));
     }
 }

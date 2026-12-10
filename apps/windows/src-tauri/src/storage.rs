@@ -170,6 +170,29 @@ impl AppStorage {
         })
     }
 
+    /// Mutates an existing account in place and persists `accounts.json` (RS-1).
+    /// Returns `Ok(None)` without writing when `account_id` is absent (e.g., deleted concurrently),
+    /// preventing background polls or late updates from resurrecting removed accounts.
+    pub fn update_account(
+        &self,
+        account_id: &str,
+        f: impl FnOnce(&mut ProviderAccount),
+    ) -> Result<Option<ProviderAccount>, StorageError> {
+        self.mutate(|state, base| {
+            let Some(existing) = state
+                .accounts
+                .iter_mut()
+                .find(|a| a.account_id == account_id)
+            else {
+                return Ok(None);
+            };
+            f(existing);
+            let updated = existing.clone();
+            write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
+            Ok(Some(updated))
+        })
+    }
+
     pub fn remove_account(&self, account_id: &str) -> Result<bool, StorageError> {
         self.mutate(|state, base| {
             let before = state.accounts.len();
@@ -191,6 +214,28 @@ impl AppStorage {
                 .insert(snapshot.account_id.clone(), snapshot);
             write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
             Ok(())
+        })
+    }
+
+    /// Persists `snapshot` only if `snapshot.account_id` still exists in `accounts` (RS-1).
+    /// Returns `Ok(false)` without writing when the account has already been deleted.
+    pub fn save_snapshot_if_account_exists(
+        &self,
+        snapshot: AccountQuotaSnapshot,
+    ) -> Result<bool, StorageError> {
+        self.mutate(|state, base| {
+            if !state
+                .accounts
+                .iter()
+                .any(|a| a.account_id == snapshot.account_id)
+            {
+                return Ok(false);
+            }
+            state
+                .snapshots
+                .insert(snapshot.account_id.clone(), snapshot);
+            write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
+            Ok(true)
         })
     }
 
@@ -571,5 +616,47 @@ mod tests {
         assert_eq!(settings.polling_interval_seconds, MIN_POLLING_INTERVAL_SECONDS);
         assert_eq!(MIN_POLLING_INTERVAL_SECONDS, 30);
         assert!(settings.polling_interval_customized);
+    }
+
+    #[test]
+    fn update_account_and_save_snapshot_if_exists_never_resurrect_deleted_accounts() {
+        let dir = tempdir().expect("tempdir");
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init");
+        let acct = sample_account("acct-race", ProviderType::Claude, "Original", AuthMethod::WebSession);
+        store.upsert_account(acct).expect("upsert");
+
+        // Mutating an existing account updates it in place and persists to disk.
+        let updated = store
+            .update_account("acct-race", |a| {
+                a.alias = "Renamed".to_string();
+                a.enabled = false;
+            })
+            .expect("update")
+            .expect("account exists");
+        assert_eq!(updated.alias, "Renamed");
+        assert!(!updated.enabled);
+
+        // Saving a snapshot for an existing account succeeds.
+        let snap = AccountQuotaSnapshot::stale_empty(
+            "acct-race".to_string(),
+            ProviderType::Claude,
+            "2026-12-10T00:00:00Z".to_string(),
+            "err".to_string(),
+        );
+        assert!(store.save_snapshot_if_account_exists(snap.clone()).expect("save"));
+
+        // Delete the account; subsequent update_account / save_snapshot_if_account_exists must no-op.
+        assert!(store.remove_account("acct-race").expect("remove"));
+        assert!(store
+            .update_account("acct-race", |a| a.alias = "Ghost".to_string())
+            .expect("update missing")
+            .is_none());
+        assert!(!store
+            .save_snapshot_if_account_exists(snap)
+            .expect("save missing"));
+
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        assert!(reloaded.list_accounts().is_empty());
+        assert!(reloaded.get_state_snapshot().snapshots.is_empty());
     }
 }

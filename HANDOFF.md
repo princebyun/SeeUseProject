@@ -2,12 +2,12 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T17.11 (READY)** — Release `v0.2.10` (Android `versionCode = 12`): bump versions, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.9` files per Release Cleanup Rule.
-- **Last Completed**: **T17.10** — CI Workflow (`XS-5`): added `.github/workflows/ci.yml` running Windows (`pnpm typecheck`, `pnpm test`, `cargo test`) and Ubuntu (`./gradlew testDebugUnitTest compileDebugKotlin`) jobs on push/PR to `main`.
+- **Current Task**: **T18.1 (READY)** — Phase 18 (`RS-13`, `WK-3`, `XS-6`): cross-stack single source of truth (`TauriCommandMap` vs `generate_handler!` drift test, emit `IPC_LIMITS` from `ipc_schema.rs`, add `scripts/bump-version.ps1`).
+- **Last Completed**: **T17.11** — Released `v0.2.10` (Android `versionCode = 12`): bumped `apps/windows/package.json`, `apps/windows/src-tauri/Cargo.toml` (+ `Cargo.lock`), `apps/android/app/build.gradle.kts`, updated `README.md`; verified `pnpm typecheck`, `pnpm test` 41/41, `cargo test --offline` 67 passed / 2 ignored, `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.10`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (`versionCode 12` / `0.2.10`); packaged the 3 Release-only `v0.2.10` artifacts (SHA-256 verified) and deleted `UsagePulse_Android_Release_v0.2.9.apk` & `UsagePulse_Windows_Setup_v0.2.9_x64.exe` (`UsagePulse_Windows_Portable_v0.2.9.exe` was locked by a running process and left untouched).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
 - **Working Tree State**: clean after the `T16.3` commit & push.
-- **Releases**: `releases/` holds the 3 `v0.2.9` Release-only artifacts built on 2026-12-09 (not tracked in git); all older-version files were deleted per the Release Cleanup Rule.
+- **Releases**: `releases/` holds the 3 `v0.2.10` Release-only artifacts built on 2026-12-10 (not tracked in git); `v0.2.9` Setup & APK were deleted per the Release Cleanup Rule (`UsagePulse_Windows_Portable_v0.2.9.exe` remained locked by a live desktop process).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline`, then read `docs/IMPROVEMENT_AUDIT_HANDOFF.md` §0 and ask the user which items to register in `TASKS.md`.
 
@@ -116,6 +116,7 @@
 - **Phase 14 (`T14.1` ~ `T14.5`, `v0.2.7`)**: Removed the `15초` polling option (floor `30s`), stopped the Claude Code (`cli_oauth`) `429` loop (5-min `/api/oauth/usage` floor, backoff escalating `300→600→1200→1800s` even on `retry-after: 0`, 60s manual cooldown, honest `UsagePulse/<version>` User-Agent), UI hints (`Claude Code 최소 5분`, `1분 쿨다운`, `claude.ai` login tip), and Android backoff parity.
 - **Phase 15 (`T15.1` ~ `T15.3`, `v0.2.8`)**: Per user decision, `429` retries at a fixed `max(Retry-After, 60s)` without escalation (Windows & Android) and the Claude Code (`cli_oauth`) minimum interval is lowered to `1 minute` (`Claude Code 최소 1분` hint when `30초` is selected).
 - **Phase 16 (`T16.1` ~ `T16.3`, `v0.2.9`)**: Per user request, `5xx` / network / parse errors also retry at a fixed `max(Retry-After, 60s)` without escalation (Windows & Android); the runtime consecutive-failure counters were removed.
+- **Phase 17 (`T17.1` ~ `T17.11`, `v0.2.10`)**: Post-`v0.2.9` bugs & stability — prevented concurrent scheduler account resurrection/clobbering (`RS-1`, `AD-2`), caught Android `body.string()` `IOException` & added FGS `CoroutineExceptionHandler` (`AD-1`), switched Glance widgets to `collectAsState` inside `provideContent` (`AU-1`), fixed Claude rates in `shared/pricing.json` + boundary prefix matching + 1h cache writes (`RT-1`), filtered Claude plan presets & forwarded WebView plan preset (`WC-2`), stopped stamping `fetchedAt = now` on never-succeeded `stale_empty` snapshots (`RS-2`, `AU-6`, `AD-13`), quarantined corrupt `snapshots.json`/`settings.json` (`RS-3`), fixed Android post-reset sync interval-gate bypass & deleted/disabled account alarm guard (`XC-2`, `AD-11`), cleaned pre-Phase-16 docs + RP-1 Option A (`XS-1`), and added GitHub Actions CI (`XS-5`).
 
 ## Build & Verification Commands
 - **Windows (`apps/windows`)**:
@@ -127,6 +128,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.9.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.9_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.9.apk` (Signed installable Android Release `.apk`, `versionCode 11`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.10.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.10_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.10.apk` (Signed installable Android Release `.apk`, `versionCode 12`)

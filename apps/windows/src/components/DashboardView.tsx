@@ -1,5 +1,7 @@
 import {
   Activity,
+  Bell,
+  BellOff,
   Clock,
   Lock,
   PlusCircle,
@@ -17,6 +19,7 @@ import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import type { ProviderAccount } from "../types/models";
 import { AccountManagerModal } from "./AccountManagerModal";
 import { AccountQuotaCard } from "./AccountQuotaCard";
+import { AlertSettingsModal } from "./AlertSettingsModal";
 import { DisplayModeToggle } from "./DisplayModeToggle";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
@@ -31,6 +34,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     null,
   );
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
+  const [alertModalOpen, setAlertModalOpen] = useState(false);
 
   const {
     accounts,
@@ -146,6 +150,29 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 </span>
               )}
             </label>
+
+            <button
+              type="button"
+              data-testid="alert-settings-button"
+              onClick={() => setAlertModalOpen(true)}
+              title="Windows 데스크톱 알림 설정 (70%·85% 도달 및 리셋 완료)"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:border-emerald-500/50"
+                  : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700"
+              }`}
+            >
+              {settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled ? (
+                <Bell className="h-3.5 w-3.5" />
+              ) : (
+                <BellOff className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled
+                  ? "알림"
+                  : "알림 꺼짐"}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -265,6 +292,13 @@ export function DashboardView({ pulse }: DashboardViewProps) {
         catalog={pricingCatalog}
         onSave={updateSettings}
         onClose={() => setPricingModalOpen(false)}
+      />
+
+      <AlertSettingsModal
+        open={alertModalOpen}
+        settings={settings}
+        onUpdate={updateSettings}
+        onClose={() => setAlertModalOpen(false)}
       />
     </div>
   );

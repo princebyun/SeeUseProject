@@ -1,3 +1,4 @@
+use crate::alerts::AlertState;
 use crate::models::{
     AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount, APP_IDENTIFIER,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
@@ -6,6 +7,7 @@ use crate::models::{
     MIN_WIDGET_OPACITY, WIDGET_COMPACT_MAX_HEIGHT, WIDGET_COMPACT_MIN_HEIGHT,
     WIDGET_EXPANDED_MAX_HEIGHT, WIDGET_EXPANDED_MIN_HEIGHT, WIDGET_MAX_WIDTH, WIDGET_MIN_WIDTH,
 };
+use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -23,6 +25,8 @@ const SNAPSHOTS_FILE: &str = "snapshots.json";
 const SNAPSHOTS_CORRUPT_FILE: &str = "snapshots.json.corrupt";
 const SETTINGS_FILE: &str = "settings.json";
 const SETTINGS_CORRUPT_FILE: &str = "settings.json.corrupt";
+const ALERTS_FILE: &str = "alerts.json";
+const ALERTS_CORRUPT_FILE: &str = "alerts.json.corrupt";
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -37,6 +41,7 @@ pub enum StorageError {
 pub struct AppStorage {
     base_dir: PathBuf,
     state: Mutex<PersistedState>,
+    alert_state: Mutex<AlertState>,
 }
 
 fn clamp_dimension(val: f64, fallback: f64, min: f64, max: f64) -> f64 {
@@ -119,6 +124,11 @@ impl AppStorage {
             settings.polling_interval_seconds = DEFAULT_POLLING_INTERVAL_SECONDS;
         }
         sanitize_settings(&mut settings);
+        let (alert_state, _): (AlertState, bool) = read_json_or_quarantine(
+            &base_dir.join(ALERTS_FILE),
+            ALERTS_CORRUPT_FILE,
+            AlertState::default,
+        )?;
 
         Ok(Self {
             base_dir,
@@ -127,6 +137,7 @@ impl AppStorage {
                 snapshots,
                 settings,
             }),
+            alert_state: Mutex::new(alert_state),
         })
     }
 
@@ -204,7 +215,7 @@ impl AppStorage {
     }
 
     pub fn remove_account(&self, account_id: &str) -> Result<bool, StorageError> {
-        self.mutate(|state, base| {
+        let removed = self.mutate(|state, base| {
             let before = state.accounts.len();
             state.accounts.retain(|a| a.account_id != account_id);
             let removed = state.accounts.len() != before;
@@ -214,7 +225,37 @@ impl AppStorage {
                 write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
             }
             Ok(removed)
-        })
+        })?;
+        if removed {
+            let _ = self.mutate_alert_state(|alerts| {
+                let changed = alerts.remove_account(account_id);
+                ((), changed)
+            });
+        }
+        Ok(removed)
+    }
+
+    /// Reads, mutates, and persists `alerts.json` only when `f` reports `dirty == true` (T19.2).
+    pub fn mutate_alert_state<R>(
+        &self,
+        f: impl FnOnce(&mut AlertState) -> (R, bool),
+    ) -> Result<R, StorageError> {
+        let mut guard = self
+            .alert_state
+            .lock()
+            .expect("alert_state mutex poisoned");
+        let (result, dirty) = f(&mut guard);
+        if dirty {
+            write_json_atomic(&self.base_dir.join(ALERTS_FILE), &*guard)?;
+        }
+        Ok(result)
+    }
+
+    pub fn has_due_armed_reset(&self, now: DateTime<Utc>) -> bool {
+        self.alert_state
+            .lock()
+            .expect("alert_state mutex poisoned")
+            .has_due_armed_reset(now)
     }
 
     pub fn save_snapshot(&self, snapshot: AccountQuotaSnapshot) -> Result<(), StorageError> {
@@ -701,5 +742,47 @@ mod tests {
         assert!(dir.path().join(SETTINGS_CORRUPT_FILE).exists());
         assert!(!dir.path().join(SNAPSHOTS_FILE).exists());
         assert!(!dir.path().join(SETTINGS_FILE).exists());
+    }
+
+    #[test]
+    fn persists_alert_state_quarantines_corrupt_alerts_and_defaults_legacy_alert_settings() {
+        let dir = tempdir().expect("tempdir");
+        // Legacy settings without thresholdAlertsEnabled / resetCompletedAlertsEnabled load as true.
+        fs::write(
+            dir.path().join(SETTINGS_FILE),
+            r#"{
+              "quotaDisplayMode": "used",
+              "compactResetMode": "datetime",
+              "pollingIntervalSeconds": 30,
+              "pollingIntervalCustomized": true,
+              "usdToKrwRate": 1400.0,
+              "widgetAlwaysOnTop": true,
+              "widgetExpanded": false,
+              "widgetOpacity": 0.9,
+              "widgetClickThrough": false
+            }"#,
+        )
+        .expect("write legacy settings");
+        fs::write(dir.path().join(ALERTS_FILE), "{corrupt").expect("write corrupt alerts");
+
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("recover");
+        let settings = store.get_state_snapshot().settings;
+        assert!(settings.threshold_alerts_enabled);
+        assert!(settings.reset_completed_alerts_enabled);
+        assert!(dir.path().join(ALERTS_CORRUPT_FILE).exists());
+
+        store
+            .mutate_alert_state(|alerts| {
+                let inserted = alerts.mark_fired_if_new("acct:five_hour:ts:70".to_string());
+                ((), inserted)
+            })
+            .expect("save alerts");
+        assert!(dir.path().join(ALERTS_FILE).exists());
+
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        let fired = reloaded
+            .mutate_alert_state(|alerts| (alerts.has_fired("acct:five_hour:ts:70"), false))
+            .expect("read alerts");
+        assert!(fired);
     }
 }

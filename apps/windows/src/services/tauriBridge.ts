@@ -99,6 +99,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   widgetExpandedWidth: DEFAULT_WIDGET_WIDTH,
   widgetExpandedHeight: DEFAULT_WIDGET_EXPANDED_HEIGHT,
   showPaceMarker: true,
+  thresholdAlertsEnabled: true,
+  resetCompletedAlertsEnabled: true,
   customModelPricing: {},
 };
 
@@ -161,6 +163,8 @@ export function normalizeSettings(
     widgetExpandedHeight:
       settings?.widgetExpandedHeight ?? DEFAULT_SETTINGS.widgetExpandedHeight,
     showPaceMarker: settings?.showPaceMarker ?? true,
+    thresholdAlertsEnabled: settings?.thresholdAlertsEnabled ?? true,
+    resetCompletedAlertsEnabled: settings?.resetCompletedAlertsEnabled ?? true,
   };
 }
 

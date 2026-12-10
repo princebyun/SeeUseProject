@@ -78,7 +78,9 @@ export interface AppSettings {
   pollingIntervalCustomized: boolean;
   pollingIntervalSeconds: number;
   quotaDisplayMode: QuotaDisplayMode;
+  resetCompletedAlertsEnabled: boolean;
   showPaceMarker: boolean;
+  thresholdAlertsEnabled: boolean;
   usdToKrwRate: number;
   widgetAlwaysOnTop: boolean;
   widgetClickThrough: boolean;

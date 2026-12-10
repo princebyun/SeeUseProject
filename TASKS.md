@@ -187,7 +187,7 @@ Legend:
 ## Phase 19: Reference-App Feature Additions + v0.2.12
 > Audit brief §4 & §6: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md).
 - [x] **T19.1**: Alert noise reduction (Android + spec): schedule reset alarms only when a window reached `>= 70%` and suppress `5h` threshold/reset alerts while `7d` is at `100%` + JUnit tests.
-- [ ] **T19.2**: Windows desktop alerts (`UI_DATA_SPEC.md` §8 + Rust + TS): document §8 cross-platform alert rules, implement Windows 70%/85% and reset alerts (`alerts.rs`, dedup keys in persisted state, settings toggles, toast delivery) + UI settings + Rust & Vitest tests.
+- [x] **T19.2**: Windows desktop alerts (`UI_DATA_SPEC.md` §8 + Rust + TS): document §8 cross-platform alert rules, implement Windows 70%/85% and reset alerts (`alerts.rs`, dedup keys in persisted state, settings toggles, toast delivery) + UI settings + Rust & Vitest tests.
 - [ ] **T19.3**: Auth-expiry alert (Windows + Android): one-shot notification on transition to `auth_expired` (`web_session` only) with re-login action on Android and desktop alert on Windows + Rust & JUnit tests.
 - [ ] **T19.4**: Windows tray tooltip breakdown: per-account `5h`/`7d` breakdown lines within 127 UTF-16 code units in `quota_display.rs` + Rust tests.
 - [ ] **T19.5**: Exhaustion forecast (`UI_DATA_SPEC.md` §4.4 + Windows & Android parity): document §4.4 formula and canonical parity vectors (`이 속도면 HH:MM 소진 (리셋 Xh 전)` when `over_pace`, elapsed `>= 15%` and `>= 30 min`), implement in Windows TS core/cards/widget and Android Kotlin core/dashboard + Vitest & JUnit tests.

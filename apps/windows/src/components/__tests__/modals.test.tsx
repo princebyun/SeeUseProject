@@ -5,10 +5,12 @@ import {
   DEFAULT_SETTINGS,
   EMPTY_ANTIGRAVITY_DETECTION,
   EMPTY_DETECTED_CLI,
+  normalizeSettings,
   type PricingCatalogPayload,
 } from "../../services/tauriBridge";
 import type { AppSettings, ProviderAccount } from "../../types/models";
 import { AccountManagerModal } from "../AccountManagerModal";
+import { AlertSettingsModal } from "../AlertSettingsModal";
 import { PricingSettingsModal } from "../PricingSettingsModal";
 import { mount } from "./testHelpers";
 
@@ -271,6 +273,49 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
       alias: "Personal",
       planPresetId: "claude_team",
     });
+
+    view.unmount();
+  });
+
+  it("AlertSettingsModal toggles threshold & reset alerts and normalizeSettings defaults missing legacy flags to true (T19.2)", async () => {
+    const legacy = normalizeSettings({ pollingIntervalSeconds: 30 });
+    expect(legacy.thresholdAlertsEnabled).toBe(true);
+    expect(legacy.resetCompletedAlertsEnabled).toBe(true);
+
+    const patches: Array<Partial<AppSettings>> = [];
+    const onUpdate = async (patch: Partial<AppSettings>) => {
+      patches.push(patch);
+      return { ...DEFAULT_SETTINGS, ...patch };
+    };
+    const onClose = vi.fn();
+
+    const view = mount(
+      <AlertSettingsModal
+        open
+        settings={DEFAULT_SETTINGS}
+        onUpdate={onUpdate}
+        onClose={onClose}
+      />,
+    );
+
+    const thresholdSwitch = view.container.querySelector(
+      '[data-testid="toggle-threshold-alerts"]',
+    ) as HTMLButtonElement;
+    const resetSwitch = view.container.querySelector(
+      '[data-testid="toggle-reset-alerts"]',
+    ) as HTMLButtonElement;
+    expect(thresholdSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(resetSwitch.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      thresholdSwitch.click();
+      resetSwitch.click();
+    });
+
+    expect(patches).toEqual([
+      { thresholdAlertsEnabled: false },
+      { resetCompletedAlertsEnabled: false },
+    ]);
 
     view.unmount();
   });

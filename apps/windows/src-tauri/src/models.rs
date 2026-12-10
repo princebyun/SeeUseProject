@@ -20,6 +20,13 @@ impl ProviderType {
             ProviderType::Gemini => "gemini",
         }
     }
+
+    pub fn display_title(&self) -> &'static str {
+        match self {
+            ProviderType::Claude => "Claude",
+            ProviderType::Gemini => "Gemini",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -416,6 +423,12 @@ pub struct AppSettings {
     /// `state.json` files without this key load as `true`.
     #[serde(default = "default_true")]
     pub show_pace_marker: bool,
+    /// Desktop 70% Warning / 85% Critical threshold alerts toggle (`UI_DATA_SPEC.md` §8, T19.2).
+    #[serde(default = "default_true")]
+    pub threshold_alerts_enabled: bool,
+    /// Desktop quota reset-completed alerts toggle (`UI_DATA_SPEC.md` §8, T19.2).
+    #[serde(default = "default_true")]
+    pub reset_completed_alerts_enabled: bool,
     #[serde(default)]
     pub custom_model_pricing: HashMap<String, ModelPricingOverride>,
 }
@@ -479,6 +492,8 @@ impl Default for AppSettings {
             widget_expanded_width: DEFAULT_WIDGET_WIDTH,
             widget_expanded_height: DEFAULT_WIDGET_EXPANDED_HEIGHT,
             show_pace_marker: true,
+            threshold_alerts_enabled: true,
+            reset_completed_alerts_enabled: true,
             custom_model_pricing: HashMap::new(),
         }
     }

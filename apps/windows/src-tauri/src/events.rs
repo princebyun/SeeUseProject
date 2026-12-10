@@ -1,3 +1,4 @@
+use crate::alerts::process_alerts_for_state;
 use crate::models::{AccountPollStatus, AppSettings, PersistedState, ProviderAccount};
 use crate::tray::refresh_tray_from_state;
 use crate::AppServices;
@@ -9,9 +10,12 @@ pub const EVT_ACCOUNTS_UPDATED: &str = "usagepulse://accounts-updated";
 pub const EVT_SETTINGS_UPDATED: &str = "usagepulse://settings-updated";
 pub const EVT_POLL_STATUS_UPDATED: &str = "usagepulse://poll-status-updated";
 
-/// Refreshes the system tray badge/tooltip and emits `usagepulse://quotas-updated`
-/// followed by `usagepulse://poll-status-updated` to all open windows (dashboard + floating widget).
+/// Refreshes the system tray badge/tooltip, evaluates desktop alerts, and emits
+/// `usagepulse://quotas-updated` followed by `usagepulse://poll-status-updated` to all open windows.
 pub fn broadcast_state(app: &AppHandle, state: &PersistedState) {
+    if let Some(svc) = app.try_state::<AppServices>() {
+        process_alerts_for_state(svc.storage.as_ref(), state);
+    }
     refresh_tray_from_state(app, state);
     let _ = app.emit(EVT_QUOTAS_UPDATED, state);
     emit_poll_status(app, state);
@@ -39,7 +43,8 @@ pub fn emit_poll_status(app: &AppHandle, state: &PersistedState) {
 }
 
 /// Polls all due accounts using managed `AppServices` and broadcasts the resulting state
-/// (skipping tray redraw & event emission when `only_when_updated` is true and nothing fetched).
+/// (skipping tray redraw & event emission when `only_when_updated` is true and nothing fetched,
+/// while still firing any wall-clock reset alerts whose `resetsAt` has elapsed).
 pub async fn poll_and_broadcast(
     app: &AppHandle,
     is_manual: bool,
@@ -53,6 +58,8 @@ pub async fn poll_and_broadcast(
     let state = svc.storage.get_state_snapshot();
     if !only_when_updated || !updated.is_empty() {
         broadcast_state(app, &state);
+    } else if svc.storage.has_due_armed_reset(Utc::now()) {
+        process_alerts_for_state(svc.storage.as_ref(), &state);
     }
     state
 }

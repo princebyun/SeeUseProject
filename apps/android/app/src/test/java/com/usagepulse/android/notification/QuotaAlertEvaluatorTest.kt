@@ -97,4 +97,114 @@ class QuotaAlertEvaluatorTest {
         assertFalse(QuotaResetReceiver.shouldDeliverResetAlert("acct-deleted", accounts, settingsOn))
         assertFalse(QuotaResetReceiver.shouldDeliverResetAlert(null, accounts, settingsOn))
     }
+
+    @Test
+    fun schedulesResetAlarmOnlyAtOrAbove70PercentAndSkipsStaleSnapshots() {
+        val winBelow = QuotaWindow.fromUsed(
+            windowId = "five_hour",
+            label = "5h 세션 한도",
+            shortLabel = "5h",
+            windowKind = WindowKind.ROLLING_5H,
+            usedPercent = 69.9,
+            resetsAt = "2026-12-07T07:30:00Z"
+        )
+        val winAt70 = winBelow.copy(usedPercent = 70.0, remainingPercent = 30.0)
+        val snapBelow = TestFixtures.sampleSnapshot(windows = listOf(winBelow))
+        val snapAt70 = TestFixtures.sampleSnapshot(windows = listOf(winAt70))
+        val snapStale = snapAt70.copy(isStale = true)
+
+        assertFalse(QuotaAlertEvaluator.shouldScheduleResetAlarm(winBelow, snapBelow))
+        assertTrue(QuotaAlertEvaluator.shouldScheduleResetAlarm(winAt70, snapAt70))
+        assertFalse(QuotaAlertEvaluator.shouldScheduleResetAlarm(winAt70, snapStale))
+
+        val acct = TestFixtures.sampleAccount()
+        val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli()
+        assertTrue(
+            QuotaAlertEvaluator.evaluateAccountAlerts(acct, snapStale, nowMs) { false }.isEmpty()
+        )
+    }
+
+    @Test
+    fun suppresses5hThresholdAndResetAlertsWhenAccountWeeklyCapIs100Percent() {
+        val acct = TestFixtures.sampleAccount(accountId = "c-1", alias = "Personal")
+        val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli()
+        val win5h = QuotaWindow.fromUsed(
+            windowId = "five_hour",
+            label = "5h 세션 한도",
+            shortLabel = "5h",
+            windowKind = WindowKind.ROLLING_5H,
+            usedPercent = 88.0,
+            resetsAt = "2026-12-07T07:30:00Z"
+        )
+        val win7dFull = QuotaWindow.fromUsed(
+            windowId = "seven_day",
+            label = "7d 주간 전체",
+            shortLabel = "7d",
+            windowKind = WindowKind.WEEKLY_7D,
+            usedPercent = 100.0,
+            resetsAt = "2026-12-11T01:00:00Z"
+        )
+        val snapFull7d = TestFixtures.sampleSnapshot(
+            accountId = "c-1",
+            windows = listOf(win5h, win7dFull)
+        )
+
+        // 5h threshold alert suppressed while 7d is at 100%; 7d itself still fires 85% alert.
+        val alerts = QuotaAlertEvaluator.evaluateAccountAlerts(acct, snapFull7d, nowMs) { false }
+        assertEquals(1, alerts.size)
+        assertTrue(alerts[0].dedupKey.contains("seven_day"))
+        assertEquals(85, alerts[0].thresholdPercent)
+
+        // 5h reset alarm scheduling & delivery suppressed; 7d reset alarm still allowed.
+        assertFalse(QuotaAlertEvaluator.shouldScheduleResetAlarm(win5h, snapFull7d))
+        assertTrue(QuotaAlertEvaluator.shouldScheduleResetAlarm(win7dFull, snapFull7d))
+
+        val settingsOn = AndroidAppSettings(resetCompletedAlertsEnabled = true)
+        assertFalse(
+            QuotaResetReceiver.shouldDeliverResetAlert(
+                accountId = "c-1",
+                accounts = listOf(acct),
+                settings = settingsOn,
+                windowKind = WindowKind.ROLLING_5H,
+                snapshot = snapFull7d
+            )
+        )
+        assertTrue(
+            QuotaResetReceiver.shouldDeliverResetAlert(
+                accountId = "c-1",
+                accounts = listOf(acct),
+                settings = settingsOn,
+                windowKind = WindowKind.WEEKLY_7D,
+                snapshot = snapFull7d
+            )
+        )
+
+        // Legacy dedup key infers ROLLING_5H cleanly.
+        assertEquals(
+            WindowKind.ROLLING_5H,
+            QuotaResetReceiver.resolveWindowKind(
+                null,
+                QuotaAlertManager.buildResetDedupKey("c-1", "five_hour", "2026-12-07T07:30:00Z")
+            )
+        )
+
+        // Model-specific weekly sub-cap (Opus 100%) must NOT suppress 5h alerts.
+        val winOpusFull = QuotaWindow.fromUsed(
+            windowId = "seven_day_opus",
+            label = "7d Opus",
+            shortLabel = "Opus",
+            windowKind = WindowKind.WEEKLY_7D,
+            usedPercent = 100.0,
+            resetsAt = "2026-12-11T01:00:00Z",
+            modelTag = "Opus"
+        )
+        val snapOpusOnly = TestFixtures.sampleSnapshot(
+            accountId = "c-1",
+            windows = listOf(win5h, winOpusFull)
+        )
+        assertFalse(QuotaAlertEvaluator.isWeeklyCapExhausted(snapOpusOnly))
+        assertTrue(QuotaAlertEvaluator.shouldScheduleResetAlarm(win5h, snapOpusOnly))
+        val opusAlerts = QuotaAlertEvaluator.evaluateAccountAlerts(acct, snapOpusOnly, nowMs) { false }
+        assertEquals(2, opusAlerts.size)
+    }
 }

@@ -12,9 +12,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.ProviderAccount
+import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.ThresholdLevel
+import com.usagepulse.android.core.WindowKind
 import com.usagepulse.android.data.SecureAccountStore
 import kotlin.math.roundToInt
 
@@ -29,6 +31,42 @@ data class PendingThresholdAlert(
 object QuotaAlertEvaluator {
 
     /**
+     * Returns `true` when the account-wide weekly quota (`seven_day` / `antigravity_gemini_weekly`
+     * or any untagged `WEEKLY_7D` window) has reached `100%`. Model-specific weekly sub-caps
+     * (e.g. `seven_day_opus`) do not block the full `5h` session and therefore return `false`.
+     */
+    fun isWeeklyCapExhausted(snapshot: AccountQuotaSnapshot): Boolean =
+        snapshot.windows.any { w ->
+            w.windowKind == WindowKind.WEEKLY_7D &&
+                (w.modelTag == null || w.windowId == "seven_day" || w.windowId == "antigravity_gemini_weekly") &&
+                w.usedPercent >= 100.0
+        }
+
+    /**
+     * Suppresses `5h` alerts while the account-wide `7d` cap is exhausted (`>= 100%`) because the
+     * user remains blocked by `7d` until the weekly reset (`UI_DATA_SPEC.md` §8, T19.1).
+     */
+    fun isWindowSuppressedByWeeklyCap(
+        window: QuotaWindow,
+        snapshot: AccountQuotaSnapshot
+    ): Boolean = window.windowKind == WindowKind.ROLLING_5H && isWeeklyCapExhausted(snapshot)
+
+    /**
+     * Schedules a reset-completion alarm only when the snapshot is fresh, the window reached
+     * Caution (`>= 70%`), and it is not a `5h` window suppressed by an exhausted `7d` cap
+     * (`UI_DATA_SPEC.md` §8, T19.1).
+     */
+    fun shouldScheduleResetAlarm(
+        window: QuotaWindow,
+        snapshot: AccountQuotaSnapshot
+    ): Boolean {
+        if (snapshot.isStale) return false
+        if (ThresholdEvaluator.evaluate(window.usedPercent) == ThresholdLevel.NORMAL) return false
+        if (isWindowSuppressedByWeeklyCap(window, snapshot)) return false
+        return true
+    }
+
+    /**
      * Pure threshold alert evaluator (70% Warning & 85% Critical) deduplicated per `(accountId, windowId, resetsAt)`.
      */
     fun evaluateAccountAlerts(
@@ -37,8 +75,10 @@ object QuotaAlertEvaluator {
         nowEpochMs: Long,
         hasAlertFired: (String) -> Boolean
     ): List<PendingThresholdAlert> {
+        if (snapshot.isStale) return emptyList()
         val alerts = mutableListOf<PendingThresholdAlert>()
         for (win in snapshot.windows) {
+            if (isWindowSuppressedByWeeklyCap(win, snapshot)) continue
             val level = ThresholdEvaluator.evaluate(win.usedPercent)
             val alertPercent = level.alertPercent ?: continue
             val cycleKey = win.resetsAt ?: "static"
@@ -120,7 +160,11 @@ object QuotaAlertManager {
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (win in snapshot.windows) {
-            if (win.usedPercent <= 0.0) continue
+            if (QuotaAlertEvaluator.isWindowSuppressedByWeeklyCap(win, snapshot)) {
+                win.resetsAt?.let { cancelResetAlarm(context, alarmManager, account.accountId, win.windowId, it) }
+                continue
+            }
+            if (!QuotaAlertEvaluator.shouldScheduleResetAlarm(win, snapshot)) continue
             val resetInstant = ResetTimeFormatter.parseIsoInstant(win.resetsAt) ?: continue
             val triggerAtMs = resetInstant.toEpochMilli()
             if (triggerAtMs <= nowMs + 5_000L) continue
@@ -133,6 +177,7 @@ object QuotaAlertManager {
                 putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ALIAS, account.alias)
                 putExtra(QuotaResetReceiver.EXTRA_PROVIDER_TITLE, account.provider.displayTitle)
                 putExtra(QuotaResetReceiver.EXTRA_WINDOW_LABEL, win.label)
+                putExtra(QuotaResetReceiver.EXTRA_WINDOW_KIND, win.windowKind.name)
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -161,20 +206,30 @@ object QuotaAlertManager {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (win in windows) {
             val resetsAt = win.resetsAt ?: continue
-            val resetDedupKey = buildResetDedupKey(accountId, win.windowId, resetsAt)
-            val intent = Intent(context, QuotaResetReceiver::class.java).apply {
-                action = QuotaResetReceiver.ACTION_QUOTA_RESET_COMPLETED
-            }
-            val existing = PendingIntent.getBroadcast(
-                context,
-                resetDedupKey.hashCode(),
-                intent,
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            )
-            if (existing != null) {
-                alarmManager.cancel(existing)
-                existing.cancel()
-            }
+            cancelResetAlarm(context, alarmManager, accountId, win.windowId, resetsAt)
+        }
+    }
+
+    private fun cancelResetAlarm(
+        context: Context,
+        alarmManager: AlarmManager,
+        accountId: String,
+        windowId: String,
+        resetsAt: String
+    ) {
+        val resetDedupKey = buildResetDedupKey(accountId, windowId, resetsAt)
+        val intent = Intent(context, QuotaResetReceiver::class.java).apply {
+            action = QuotaResetReceiver.ACTION_QUOTA_RESET_COMPLETED
+        }
+        val existing = PendingIntent.getBroadcast(
+            context,
+            resetDedupKey.hashCode(),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (existing != null) {
+            alarmManager.cancel(existing)
+            existing.cancel()
         }
     }
 

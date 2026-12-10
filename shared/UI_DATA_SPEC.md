@@ -259,3 +259,23 @@ Each account card shows one live line (re-rendered every second), e.g. `● 12�
 5. **Interval selector hint**: for every non-paused account with `intervalFloorApplied == true`, show `${source} 최소 ${formatIntervalLabel(effectiveIntervalSeconds)}` next to the Dashboard `갱신` selector, deduplicated and joined with ` · ` (`source` = `Claude Code` for Claude `cli_oauth`, otherwise `Claude` / `Gemini`), e.g. `Claude Code 최소 1분`.
 6. **Manual refresh tooltip** (T14.3): the card refresh button title is `이 계정 즉시 새로고침 (${formatIntervalLabel(manualRefreshCooldownSeconds)} 쿨다운)` — `5초`, or `1분` for Claude Code (`cli_oauth`). During an active `429` backoff it stays `${shortTime(backoffUntil)} 이후 재시도 가능 (429 요청 제한)`.
 7. **Claude Code `429` tip** (T14.3): under the `429 요청 제한 — …` banner of a Claude `cli_oauth` card, add the line `Claude Code 연결은 요청 제한이 엄격해 최소 1분 간격으로 조회합니다. 더 자주 갱신하려면 계정 관리 → Claude 내장 WebView 로그인(claude.ai)으로 연결해 보세요.`
+
+---
+
+## 8. Cross-Platform Alert Rules (Phase 19)
+
+UsagePulse emits local notifications on both Android and Windows with identical noise-reduction and deduplication rules:
+
+1. **Threshold Alerts (`70%` Warning / `85%` Critical)**:
+   - Evaluated on fresh (`isStale == false`) snapshots only.
+   - Deduplicated per `(accountId, windowId, resetsAt, thresholdPercent)` where `thresholdPercent` is `70` or `85`.
+   - Firing `85%` on a cycle where `70%` did not previously fire also suppresses `70%` for that same cycle.
+   - Re-arms automatically when `resetsAt` advances to the next cycle.
+2. **Reset-Completed Alerts (`>= 70%` Gate)**:
+   - Armed / scheduled **only** when a window reached Caution (`usedPercent >= 70.0`) during its cycle (prevents low-usage reset spam).
+   - Deduplicated per `(accountId, windowId, resetsAt)`.
+   - Never delivered for deleted or disabled accounts.
+3. **`7d` Exhaustion Suppression of `5h` Alerts**:
+   - When the account-wide weekly quota (`windowKind == "weekly_7d"` and `modelTag == null` or `windowId` in `{"seven_day", "antigravity_gemini_weekly"}`) is at `>= 100.0%`, **suppress both `5h` (`rolling_5h`) threshold alerts and `5h` reset-completed alerts** because the user remains blocked by the weekly cap.
+   - Model-specific weekly sub-caps (e.g., `seven_day_opus`, `seven_day_sonnet`) do **not** suppress `5h` alerts.
+   - The `7d` window itself continues to receive its own threshold and reset-completed alerts.

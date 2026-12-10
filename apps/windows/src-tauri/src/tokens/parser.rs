@@ -183,10 +183,28 @@ fn parse_claude_jsonl_line(
     let message = val.get("message").unwrap_or(&val);
     let usage = message.get("usage").or_else(|| val.get("usage"))?;
 
-    let bucket = TokenBucket::new(
+    let total_cache_creation = u64_field(usage, &["cache_creation_input_tokens"]);
+    let (cache_write_5m, cache_write_1h) = match usage.get("cache_creation") {
+        Some(cc) if cc.is_object() => {
+            let eph_1h = u64_field(cc, &["ephemeral_1h_input_tokens"]);
+            if eph_1h > 0 {
+                let eph_5m = cc
+                    .get("ephemeral_5m_input_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_else(|| total_cache_creation.saturating_sub(eph_1h));
+                (eph_5m, eph_1h)
+            } else {
+                (total_cache_creation, 0)
+            }
+        }
+        _ => (total_cache_creation, 0),
+    };
+
+    let bucket = TokenBucket::new_with_1h_cache(
         u64_field(usage, &["input_tokens"]),
         u64_field(usage, &["output_tokens"]),
-        u64_field(usage, &["cache_creation_input_tokens"]),
+        cache_write_5m,
+        cache_write_1h,
         u64_field(usage, &["cache_read_input_tokens"]),
         u64_field(usage, &["thinking_tokens"]),
     );
@@ -983,6 +1001,26 @@ mod tests {
         assert_eq!(res.monthly_buckets["2026-10"].tokens.total_tokens, 2000);
         assert_eq!(res.monthly_buckets["2026-11"].tokens.total_tokens, 3000);
         assert_eq!(res.monthly_buckets["2026-12"].tokens.total_tokens, 15000);
+    }
+
+    #[test]
+    fn splits_claude_ephemeral_1h_cache_creation_tokens_without_double_counting() {
+        let fallback = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let line_with_1h = r#"{"type":"assistant","timestamp":"2026-12-10T02:00:00Z","message":{"id":"m1","model":"claude-opus-5-5-20261001","usage":{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":600},"cache_read_input_tokens":200}}}"#;
+        let (_, turn) = parse_claude_jsonl_line(line_with_1h, 0, fallback).expect("parsed");
+        assert_eq!(turn.tokens.input_tokens, 100);
+        assert_eq!(turn.tokens.output_tokens, 50);
+        assert_eq!(turn.tokens.cache_write_tokens, 400);
+        assert_eq!(turn.tokens.cache_write_1h_tokens, 600);
+        assert_eq!(turn.tokens.cache_read_tokens, 200);
+        assert_eq!(turn.tokens.total_tokens, 1350);
+
+        // When `ephemeral_5m_input_tokens` is omitted, derive 5m = total - 1h.
+        let line_derived = r#"{"type":"assistant","timestamp":"2026-12-10T02:00:00Z","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":300}}}}"#;
+        let (_, turn2) = parse_claude_jsonl_line(line_derived, 0, fallback).expect("parsed");
+        assert_eq!(turn2.tokens.cache_write_tokens, 200);
+        assert_eq!(turn2.tokens.cache_write_1h_tokens, 300);
+        assert_eq!(turn2.tokens.total_tokens, 530);
     }
 
     #[test]

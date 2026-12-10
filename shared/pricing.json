@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-07",
+  "updatedAt": "2026-12-10",
   "currencyDefaults": {
     "usdToKrw": 1420.0
   },
@@ -36,17 +36,68 @@
       "inputPerMillionUsd": 4.0,
       "outputPerMillionUsd": 20.0,
       "cacheWritePerMillionUsd": 5.0,
-      "cacheReadPerMillionUsd": 0.40
+      "cacheReadPerMillionUsd": 0.20
     },
     {
       "id": "claude-opus-5",
       "provider": "claude",
-      "displayName": "Claude Opus 5",
-      "matchPrefixes": ["claude-opus-5", "claude-5-opus", "claude-opus-4"],
+      "displayName": "Claude Opus 5 / 4.5–4.8",
+      "matchPrefixes": [
+        "claude-opus-5",
+        "claude-5-opus",
+        "claude-opus-4-8",
+        "claude-opus-4.8",
+        "claude-opus-4-7",
+        "claude-opus-4.7",
+        "claude-opus-4-6",
+        "claude-opus-4.6",
+        "claude-opus-4-5",
+        "claude-opus-4.5"
+      ],
       "inputPerMillionUsd": 5.0,
       "outputPerMillionUsd": 25.0,
       "cacheWritePerMillionUsd": 6.25,
       "cacheReadPerMillionUsd": 0.50
+    },
+    {
+      "id": "claude-opus-4",
+      "provider": "claude",
+      "displayName": "Claude Opus 4 / 4.1",
+      "matchPrefixes": ["claude-opus-4-1", "claude-opus-4.1", "claude-opus-4-0", "claude-opus-4"],
+      "inputPerMillionUsd": 15.0,
+      "outputPerMillionUsd": 75.0,
+      "cacheWritePerMillionUsd": 18.75,
+      "cacheReadPerMillionUsd": 1.50
+    },
+    {
+      "id": "claude-fable-5-2",
+      "provider": "claude",
+      "displayName": "Claude Fable 5.2",
+      "matchPrefixes": ["claude-fable-5-2", "claude-fable-5.2"],
+      "inputPerMillionUsd": 8.0,
+      "outputPerMillionUsd": 40.0,
+      "cacheWritePerMillionUsd": 10.0,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    {
+      "id": "claude-fable-5-1",
+      "provider": "claude",
+      "displayName": "Claude Fable 5.1",
+      "matchPrefixes": ["claude-fable-5-1", "claude-fable-5.1"],
+      "inputPerMillionUsd": 10.0,
+      "outputPerMillionUsd": 50.0,
+      "cacheWritePerMillionUsd": 12.50,
+      "cacheReadPerMillionUsd": 0.25
+    },
+    {
+      "id": "claude-fable-5",
+      "provider": "claude",
+      "displayName": "Claude Fable 5",
+      "matchPrefixes": ["claude-fable-5"],
+      "inputPerMillionUsd": 10.0,
+      "outputPerMillionUsd": 50.0,
+      "cacheWritePerMillionUsd": 12.50,
+      "cacheReadPerMillionUsd": 1.00
     },
     {
       "id": "claude-sonnet-5-5",
@@ -56,23 +107,56 @@
       "inputPerMillionUsd": 2.0,
       "outputPerMillionUsd": 10.0,
       "cacheWritePerMillionUsd": 2.50,
-      "cacheReadPerMillionUsd": 0.20
+      "cacheReadPerMillionUsd": 0.10
     },
     {
       "id": "claude-sonnet-5",
       "provider": "claude",
       "displayName": "Claude Sonnet 5",
-      "matchPrefixes": ["claude-sonnet-5", "claude-5-sonnet", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet"],
+      "matchPrefixes": ["claude-sonnet-5", "claude-5-sonnet"],
       "inputPerMillionUsd": 2.0,
       "outputPerMillionUsd": 10.0,
       "cacheWritePerMillionUsd": 2.50,
       "cacheReadPerMillionUsd": 0.20
     },
     {
+      "id": "claude-sonnet-4",
+      "provider": "claude",
+      "displayName": "Claude Sonnet 4 / 3.7 / 3.5",
+      "matchPrefixes": [
+        "claude-sonnet-4",
+        "claude-4-sonnet",
+        "claude-3-7-sonnet",
+        "claude-3.7-sonnet",
+        "claude-3-5-sonnet",
+        "claude-3.5-sonnet"
+      ],
+      "inputPerMillionUsd": 3.0,
+      "outputPerMillionUsd": 15.0,
+      "cacheWritePerMillionUsd": 3.75,
+      "cacheReadPerMillionUsd": 0.30
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "provider": "claude",
+      "displayName": "Claude Haiku 5.5",
+      "matchPrefixes": ["claude-haiku-5-5", "claude-haiku-5.5", "claude-5-5-haiku"],
+      "inputPerMillionUsd": 0.10,
+      "outputPerMillionUsd": 0.50,
+      "cacheWritePerMillionUsd": 0.125,
+      "cacheReadPerMillionUsd": 0.01
+    },
+    {
       "id": "claude-haiku-4-5",
       "provider": "claude",
       "displayName": "Claude Haiku 4.5",
-      "matchPrefixes": ["claude-haiku-4-5", "claude-haiku", "claude-3-5-haiku"],
+      "matchPrefixes": [
+        "claude-haiku-4-5",
+        "claude-haiku-4.5",
+        "claude-haiku-4",
+        "claude-3-5-haiku",
+        "claude-3.5-haiku"
+      ],
       "inputPerMillionUsd": 1.0,
       "outputPerMillionUsd": 5.0,
       "cacheWritePerMillionUsd": 1.25,

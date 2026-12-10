@@ -291,6 +291,8 @@ pub struct TokenBucket {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_write_tokens: u64,
+    #[serde(default)]
+    pub cache_write_1h_tokens: u64,
     pub cache_read_tokens: u64,
     pub thinking_tokens: u64,
     pub total_tokens: u64,
@@ -304,10 +306,29 @@ impl TokenBucket {
         cache_read_tokens: u64,
         thinking_tokens: u64,
     ) -> Self {
+        Self::new_with_1h_cache(
+            input_tokens,
+            output_tokens,
+            cache_write_tokens,
+            0,
+            cache_read_tokens,
+            thinking_tokens,
+        )
+    }
+
+    pub fn new_with_1h_cache(
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_write_tokens: u64,
+        cache_write_1h_tokens: u64,
+        cache_read_tokens: u64,
+        thinking_tokens: u64,
+    ) -> Self {
         let mut bucket = Self {
             input_tokens,
             output_tokens,
             cache_write_tokens,
+            cache_write_1h_tokens,
             cache_read_tokens,
             thinking_tokens,
             total_tokens: 0,
@@ -322,6 +343,9 @@ impl TokenBucket {
         self.cache_write_tokens = self
             .cache_write_tokens
             .saturating_add(other.cache_write_tokens);
+        self.cache_write_1h_tokens = self
+            .cache_write_1h_tokens
+            .saturating_add(other.cache_write_1h_tokens);
         self.cache_read_tokens = self
             .cache_read_tokens
             .saturating_add(other.cache_read_tokens);
@@ -333,6 +357,7 @@ impl TokenBucket {
         self.input_tokens = self.input_tokens.max(other.input_tokens);
         self.output_tokens = self.output_tokens.max(other.output_tokens);
         self.cache_write_tokens = self.cache_write_tokens.max(other.cache_write_tokens);
+        self.cache_write_1h_tokens = self.cache_write_1h_tokens.max(other.cache_write_1h_tokens);
         self.cache_read_tokens = self.cache_read_tokens.max(other.cache_read_tokens);
         self.thinking_tokens = self.thinking_tokens.max(other.thinking_tokens);
         self.recompute_total();
@@ -343,6 +368,7 @@ impl TokenBucket {
             .input_tokens
             .saturating_add(self.output_tokens)
             .saturating_add(self.cache_write_tokens)
+            .saturating_add(self.cache_write_1h_tokens)
             .saturating_add(self.cache_read_tokens)
             .saturating_add(self.thinking_tokens);
     }

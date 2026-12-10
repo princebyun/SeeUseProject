@@ -57,6 +57,7 @@ export interface AccountQuotaSnapshot {
 
 export interface TokenBucket {
   cacheReadTokens: number;
+  cacheWrite1hTokens?: number;
   cacheWriteTokens: number;
   inputTokens: number;
   outputTokens: number;

@@ -31,6 +31,7 @@ use std::path::PathBuf;
 const OPTIONAL_DEFAULT_FIELDS: &[(&str, &str)] = &[
     ("ProviderAccount", "planCustomized"),
     ("SubscriptionPreset", "isPlaceholder"),
+    ("TokenBucket", "cacheWrite1hTokens"),
 ];
 
 fn ref_name(reference: &str) -> &str {

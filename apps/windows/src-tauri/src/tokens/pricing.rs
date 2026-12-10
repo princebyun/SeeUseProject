@@ -198,6 +198,40 @@ pub struct EffectiveModelRates {
     pub rates: RateCard,
 }
 
+fn is_boundary_char(b: u8) -> bool {
+    !b.is_ascii_alphanumeric()
+}
+
+/// True when `model` begins with `prefix` followed by end-of-string or a non-alphanumeric delimiter
+/// (so `claude-opus-5` matches `claude-opus-5-20260601` but not `claude-opus-50`).
+fn starts_with_boundary(model: &str, prefix: &str) -> bool {
+    if !model.starts_with(prefix) {
+        return false;
+    }
+    match model.as_bytes().get(prefix.len()) {
+        None => true,
+        Some(&b) => is_boundary_char(b),
+    }
+}
+
+/// True when `model` contains `prefix` bounded on both sides by delimiters (handles vendor-prefixed
+/// model ids like `models/gemini-4-carbon` or `us.anthropic.claude-sonnet-4-20250514-v1:0`).
+fn contains_bounded(model: &str, prefix: &str) -> bool {
+    let bytes = model.as_bytes();
+    let mut search_from = 0;
+    while let Some(rel) = model[search_from..].find(prefix) {
+        let start = search_from + rel;
+        let end = start + prefix.len();
+        let left_ok = start == 0 || is_boundary_char(bytes[start - 1]);
+        let right_ok = end == bytes.len() || is_boundary_char(bytes[end]);
+        if left_ok && right_ok {
+            return true;
+        }
+        search_from = start + 1;
+    }
+    false
+}
+
 pub fn resolve_effective_rates(
     catalog: &PricingCatalog,
     overrides: &HashMap<String, ModelPricingOverride>,
@@ -206,17 +240,31 @@ pub fn resolve_effective_rates(
 ) -> EffectiveModelRates {
     let lower = raw_model_id.to_ascii_lowercase();
 
-    // Find the entry with the longest matching prefix so `claude-opus-5-5` beats `claude-opus-5`.
-    let mut best_match: Option<(&ModelPricingEntry, usize)> = None;
+    // Rank matches by (tier, prefix_len) within the same provider:
+    //   tier 3 = exact canonical id
+    //   tier 2 = boundary-checked prefix match (`starts_with_boundary`)
+    //   tier 1 = boundary-checked segment match (`contains_bounded`)
+    // Prevents unknown future models (e.g. `claude-haiku-6` or `claude-opus-50`) from landing on
+    // the wrong catalog entry while keeping `claude-opus-5-5` ahead of `claude-opus-5` (RT-1).
+    let mut best_match: Option<(&ModelPricingEntry, (u8, usize))> = None;
     for entry in &catalog.models {
+        if entry.provider != provider {
+            continue;
+        }
         if entry.id.eq_ignore_ascii_case(raw_model_id) {
-            best_match = Some((entry, usize::MAX));
+            best_match = Some((entry, (3, usize::MAX)));
             break;
         }
         for prefix in &entry.match_prefixes {
             let p_lower = prefix.to_ascii_lowercase();
-            if lower.starts_with(&p_lower) || lower.contains(&p_lower) {
-                let score = p_lower.len();
+            let candidate = if starts_with_boundary(&lower, &p_lower) {
+                Some((2u8, p_lower.len()))
+            } else if contains_bounded(&lower, &p_lower) {
+                Some((1u8, p_lower.len()))
+            } else {
+                None
+            };
+            if let Some(score) = candidate {
                 if best_match.map(|(_, s)| score > s).unwrap_or(true) {
                     best_match = Some((entry, score));
                 }
@@ -253,16 +301,18 @@ pub fn resolve_effective_rates(
 }
 
 /// Computes USD equivalent cost for a `TokenBucket`.
-/// `thinking_tokens` are strictly billed at `output_per_million_usd` per PROVIDER_SPECS.md Section 4.3.
+/// - `thinking_tokens` are strictly billed at `output_per_million_usd` per PROVIDER_SPECS.md Section 4.3.
+/// - `cache_write_1h_tokens` (ephemeral 1-hour cache writes) are billed at `2.0 × input_per_million_usd`.
 pub fn compute_bucket_cost_usd(bucket: &TokenBucket, effective: &EffectiveModelRates) -> f64 {
     let unit = 1_000_000.0;
     let r = &effective.rates;
     let in_cost = (bucket.input_tokens as f64 / unit) * r.input_per_million_usd;
     let out_and_think_tokens = bucket.output_tokens.saturating_add(bucket.thinking_tokens);
     let out_cost = (out_and_think_tokens as f64 / unit) * r.output_per_million_usd;
-    let cw_cost = (bucket.cache_write_tokens as f64 / unit) * r.cache_write_per_million_usd;
+    let cw_5m_cost = (bucket.cache_write_tokens as f64 / unit) * r.cache_write_per_million_usd;
+    let cw_1h_cost = (bucket.cache_write_1h_tokens as f64 / unit) * (r.input_per_million_usd * 2.0);
     let cr_cost = (bucket.cache_read_tokens as f64 / unit) * r.cache_read_per_million_usd;
-    in_cost + out_cost + cw_cost + cr_cost
+    in_cost + out_cost + cw_5m_cost + cw_1h_cost + cr_cost
 }
 
 struct Pricer<'a> {
@@ -494,14 +544,7 @@ mod tests {
         assert_eq!(opus5.rates.output_per_million_usd, 25.0);
 
         // 1M input ($4) + 0.5M output + 0.5M thinking (1M * $20 = $20) + 10M cache read (10 * $0.20 = $2) = $26.00
-        let mut bucket = TokenBucket {
-            input_tokens: 1_000_000,
-            output_tokens: 500_000,
-            cache_write_tokens: 0,
-            cache_read_tokens: 10_000_000,
-            thinking_tokens: 500_000,
-            total_tokens: 0,
-        };
+        let mut bucket = TokenBucket::new(1_000_000, 500_000, 0, 10_000_000, 500_000);
         bucket.recompute_total();
         let usd = compute_bucket_cost_usd(&bucket, &carbon_rates);
         assert!((usd - 26.0).abs() < 1e-6);
@@ -626,5 +669,58 @@ mod tests {
         assert!(catalog.is_placeholder_plan(Some("Claude Pro / Max")));
         assert!(!catalog.is_placeholder_plan(Some("Claude Pro")));
         assert!(!catalog.is_placeholder_plan(Some("Claude Team")));
+    }
+
+    #[test]
+    fn claude_pricing_table_matches_official_rates_and_boundary_matching() {
+        let catalog = load_embedded_pricing_catalog();
+        let overrides = HashMap::new();
+
+        // (raw_model_id, expected_canonical_id, input, output, cache_write_5m, cache_read)
+        let cases: &[(&str, &str, f64, f64, f64, f64)] = &[
+            ("claude-opus-5-5-20261001", "claude-opus-5-5", 4.0, 20.0, 5.0, 0.20),
+            ("claude-opus-5-20260601", "claude-opus-5", 5.0, 25.0, 6.25, 0.50),
+            ("claude-opus-4-5-20251101", "claude-opus-5", 5.0, 25.0, 6.25, 0.50),
+            ("claude-opus-4-8-20260201", "claude-opus-5", 5.0, 25.0, 6.25, 0.50),
+            ("claude-opus-4-1-20250805", "claude-opus-4", 15.0, 75.0, 18.75, 1.50),
+            ("claude-opus-4-20250514", "claude-opus-4", 15.0, 75.0, 18.75, 1.50),
+            ("claude-fable-5-2-20261001", "claude-fable-5-2", 8.0, 40.0, 10.0, 0.20),
+            ("claude-fable-5-1-20260901", "claude-fable-5-1", 10.0, 50.0, 12.50, 0.25),
+            ("claude-fable-5-20260801", "claude-fable-5", 10.0, 50.0, 12.50, 1.00),
+            ("claude-sonnet-5-5-20261001", "claude-sonnet-5-5", 2.0, 10.0, 2.50, 0.10),
+            ("claude-sonnet-5-20260601", "claude-sonnet-5", 2.0, 10.0, 2.50, 0.20),
+            ("claude-sonnet-4-20250514", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
+            ("claude-3-7-sonnet-20250219", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
+            ("claude-3-5-sonnet-20241022", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
+            ("claude-haiku-5-5-20261001", "claude-haiku-5-5", 0.10, 0.50, 0.125, 0.01),
+            ("claude-haiku-4-5-20251001", "claude-haiku-4-5", 1.0, 5.0, 1.25, 0.10),
+            ("us.anthropic.claude-sonnet-4-20250514-v1:0", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
+        ];
+
+        for &(raw_id, expected_id, exp_in, exp_out, exp_cw, exp_cr) in cases {
+            let resolved = resolve_effective_rates(&catalog, &overrides, raw_id, ProviderType::Claude);
+            assert_eq!(resolved.canonical_id, expected_id, "model={raw_id}");
+            assert_eq!(resolved.rates.input_per_million_usd, exp_in, "in model={raw_id}");
+            assert_eq!(resolved.rates.output_per_million_usd, exp_out, "out model={raw_id}");
+            assert_eq!(resolved.rates.cache_write_per_million_usd, exp_cw, "cw model={raw_id}");
+            assert_eq!(resolved.rates.cache_read_per_million_usd, exp_cr, "cr model={raw_id}");
+        }
+
+        // Unknown future models must NOT match truncated prefixes (`claude-haiku-6`, `claude-opus-50`).
+        for unknown in ["claude-haiku-6-0", "claude-opus-50-preview", "claude-mystery-1"] {
+            let fb = resolve_effective_rates(&catalog, &overrides, unknown, ProviderType::Claude);
+            assert_eq!(fb.canonical_id, unknown, "unknown model should fall back: {unknown}");
+            assert_eq!(
+                fb.rates.input_per_million_usd,
+                catalog.fallback_pricing.claude.input_per_million_usd
+            );
+        }
+
+        // 1-hour ephemeral cache writes are billed at 2× input ($8/MTok for Opus 5.5) vs 5-min ($5/MTok).
+        let opus55 = resolve_effective_rates(&catalog, &overrides, "claude-opus-5-5", ProviderType::Claude);
+        let bucket = TokenBucket::new_with_1h_cache(0, 0, 1_000_000, 1_000_000, 0, 0);
+        assert_eq!(bucket.total_tokens, 2_000_000);
+        let cost = compute_bucket_cost_usd(&bucket, &opus55);
+        assert!((cost - 13.0).abs() < 1e-6); // $5 (5m) + $8 (1h) = $13
     }
 }

@@ -11,6 +11,7 @@ import {
 import { AccountQuotaCard } from "../AccountQuotaCard";
 import { DashboardView } from "../DashboardView";
 import { FloatingWidgetView } from "../FloatingWidgetView";
+import { QuotaBarWithPace } from "../QuotaBarWithPace";
 import { TokenAnalyticsPanel } from "../TokenAnalyticsPanel";
 import { changeSelect, makePeriod, makePulse, mount } from "./testHelpers";
 
@@ -631,5 +632,69 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
 
     expect(unlistenSpy).toHaveBeenCalledTimes(1);
     expect(handlerSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders exhaustion forecast on over-pace QuotaBarWithPace (full & compact) and hides when showPaceMarker=false (T19.5)", () => {
+    const nowMs = Date.parse("2026-12-07T05:00:00Z"); // 14:00 KST
+    const overPaceWindow = {
+      windowId: "five_hour",
+      label: "5h 세션 한도",
+      shortLabel: "5h",
+      windowKind: "rolling_5h" as const,
+      cycleDurationSeconds: 18_000,
+      usedPercent: 75,
+      remainingPercent: 25,
+      resetsAt: "2026-12-07T07:30:00Z", // 16:30 KST
+      modelTag: null,
+    };
+
+    const view = mount(
+      <QuotaBarWithPace
+        window={overPaceWindow}
+        displayMode="used"
+        nowMs={nowMs}
+        timeZone="Asia/Seoul"
+        showPaceMarker
+      />,
+    );
+    const fullForecast = view.container.querySelector(
+      '[data-testid="exhaustion-forecast-five_hour"]',
+    );
+    expect(fullForecast?.textContent).toBe(
+      "이 속도면 14:50 소진 (리셋 1h 40m 전)",
+    );
+
+    // Compact mode (Floating Widget expanded card) shows concise forecast with full tooltip.
+    view.rerender(
+      <QuotaBarWithPace
+        window={overPaceWindow}
+        displayMode="used"
+        nowMs={nowMs}
+        compact
+        timeZone="Asia/Seoul"
+        showPaceMarker
+      />,
+    );
+    const compactForecast = view.container.querySelector(
+      '[data-testid="exhaustion-forecast-compact-five_hour"]',
+    ) as HTMLElement | null;
+    expect(compactForecast?.textContent).toBe("이 속도면 14:50 소진");
+    expect(compactForecast?.title).toBe("이 속도면 14:50 소진 (리셋 1h 40m 전)");
+
+    // Turning off showPaceMarker hides forecast together with pace marker (§4.3).
+    view.rerender(
+      <QuotaBarWithPace
+        window={overPaceWindow}
+        displayMode="used"
+        nowMs={nowMs}
+        timeZone="Asia/Seoul"
+        showPaceMarker={false}
+      />,
+    );
+    expect(
+      view.container.querySelector('[data-testid="exhaustion-forecast-five_hour"]'),
+    ).toBeNull();
+
+    view.unmount();
   });
 });

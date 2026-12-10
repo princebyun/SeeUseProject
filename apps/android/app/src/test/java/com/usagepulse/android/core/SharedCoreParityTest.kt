@@ -2,6 +2,7 @@ package com.usagepulse.android.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -180,5 +181,90 @@ class SharedCoreParityTest {
         for ((ctx, expected) in staleVectors) {
             assertEquals(expected, ResetTimeFormatter.formatStalePastResetLabel(ctx, nowMs, kst))
         }
+    }
+
+    @Test
+    fun vector5_exhaustionForecastMatchesWindowsAndUiDataSpecSection4_4() {
+        // Same-day 5h over-pace: 14:00 KST, reset 16:30 KST (150m elapsed = 50%), used 75% -> 14:50 (1h 40m before reset)
+        val sameDayNowMs = Instant.parse("2026-12-07T05:00:00Z").toEpochMilli()
+        val sameDay = PaceCalculator.calculateExhaustionForecast(
+            windowKind = WindowKind.ROLLING_5H,
+            cycleDurationSeconds = 18_000L,
+            usedPercent = 75.0,
+            resetsAtIso = "2026-12-07T07:30:00Z",
+            nowEpochMs = sameDayNowMs,
+            zoneId = kst
+        )
+        assertEquals("이 속도면 14:50 소진 (리셋 1h 40m 전)", sameDay?.labelKo)
+        assertEquals("이 속도면 14:50 소진", sameDay?.compactLabelKo)
+
+        // Multi-day 7d over-pace crossing midnight: 12/07 12:00 KST, reset 12/11 12:00 KST (72h elapsed), used 75%
+        val weeklyNowMs = Instant.parse("2026-12-07T03:00:00Z").toEpochMilli()
+        val weekly = PaceCalculator.calculateExhaustionForecast(
+            windowKind = WindowKind.WEEKLY_7D,
+            cycleDurationSeconds = 604_800L,
+            usedPercent = 75.0,
+            resetsAtIso = "2026-12-11T03:00:00Z",
+            nowEpochMs = weeklyNowMs,
+            zoneId = kst
+        )
+        assertEquals("이 속도면 12/08 12:00 소진 (리셋 3d 0h 전)", weekly?.labelKo)
+        assertEquals("이 속도면 12/08 12:00 소진", weekly?.compactLabelKo)
+
+        // Suppressed: < 15% elapsed (30m of 5h = 10%)
+        assertNull(
+            PaceCalculator.calculateExhaustionForecast(
+                windowKind = WindowKind.ROLLING_5H,
+                cycleDurationSeconds = 18_000L,
+                usedPercent = 40.0,
+                resetsAtIso = Instant.ofEpochMilli(sameDayNowMs + 270L * 60_000L).toString(),
+                nowEpochMs = sameDayNowMs,
+                zoneId = kst
+            )
+        )
+
+        // Suppressed: < 30m elapsed (25m of 2h = 20.8%)
+        assertNull(
+            PaceCalculator.calculateExhaustionForecast(
+                windowKind = WindowKind.ROLLING_5H,
+                cycleDurationSeconds = 7_200L,
+                usedPercent = 60.0,
+                resetsAtIso = Instant.ofEpochMilli(sameDayNowMs + 95L * 60_000L).toString(),
+                nowEpochMs = sameDayNowMs,
+                zoneId = kst
+            )
+        )
+
+        // Suppressed: on_pace, 100% used, and unknown cycle
+        assertNull(
+            PaceCalculator.calculateExhaustionForecast(
+                windowKind = WindowKind.ROLLING_5H,
+                cycleDurationSeconds = 18_000L,
+                usedPercent = 55.0,
+                resetsAtIso = "2026-12-07T07:30:00Z",
+                nowEpochMs = sameDayNowMs,
+                zoneId = kst
+            )
+        )
+        assertNull(
+            PaceCalculator.calculateExhaustionForecast(
+                windowKind = WindowKind.ROLLING_5H,
+                cycleDurationSeconds = 18_000L,
+                usedPercent = 100.0,
+                resetsAtIso = "2026-12-07T07:30:00Z",
+                nowEpochMs = sameDayNowMs,
+                zoneId = kst
+            )
+        )
+        assertNull(
+            PaceCalculator.calculateExhaustionForecast(
+                windowKind = WindowKind.UNKNOWN,
+                cycleDurationSeconds = null,
+                usedPercent = 75.0,
+                resetsAtIso = "2026-12-07T07:30:00Z",
+                nowEpochMs = sameDayNowMs,
+                zoneId = kst
+            )
+        )
     }
 }

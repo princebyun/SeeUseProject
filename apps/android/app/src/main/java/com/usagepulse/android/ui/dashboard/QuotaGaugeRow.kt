@@ -76,6 +76,17 @@ fun QuotaGaugeRow(
         displayMode = displayMode
     )
     val renderPace = !isStalePastReset && showPaceMarker && pace.showPaceMarker
+    val forecast = if (renderPace) {
+        PaceCalculator.calculateExhaustionForecast(
+            windowKind = window.windowKind,
+            cycleDurationSeconds = window.cycleDurationSeconds,
+            usedPercent = window.usedPercent,
+            resetsAtIso = window.resetsAt,
+            nowEpochMs = nowEpochMs
+        )
+    } else {
+        null
+    }
     val barColor = if (isStalePastReset) UsagePulseColors.StaleBar else pct.threshold.toComposeColor()
     val paceColors = pace.verdict.toColors()
 
@@ -229,6 +240,14 @@ fun QuotaGaugeRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        if (forecast != null) {
+            Text(
+                text = forecast.labelKo,
+                style = MaterialTheme.typography.labelSmall,
+                color = UsagePulseColors.WarningAmber
+            )
         }
     }
 }

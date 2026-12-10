@@ -3,7 +3,18 @@ import type {
   QuotaDisplayMode,
   QuotaWindow,
 } from "../types/models";
+import { formatCountdown, formatShortLocalTime, parseIsoEpochMs } from "./resetFormatter";
 import { clampPercent } from "./thresholds";
+
+export const MIN_FORECAST_ELAPSED_PERCENT = 15;
+export const MIN_FORECAST_ELAPSED_MS = 30 * 60 * 1000;
+
+export interface ExhaustionForecast {
+  exhaustAtMs: number;
+  leadBeforeResetMs: number;
+  labelKo: string;
+  compactLabelKo: string;
+}
 
 export interface PaceInfo {
   showPaceMarker: boolean;
@@ -78,8 +89,8 @@ export function calculatePace(
     return HIDDEN_PACE;
   }
 
-  const resetMs = Date.parse(window.resetsAt);
-  if (Number.isNaN(resetMs)) {
+  const resetMs = parseIsoEpochMs(window.resetsAt);
+  if (resetMs === null) {
     return HIDDEN_PACE;
   }
 
@@ -127,5 +138,77 @@ export function calculatePace(
     paceDelta,
     verdict,
     verdictLabelKo,
+  };
+}
+
+/**
+ * Projects linear quota exhaustion when burning faster than the cycle clock
+ * per UI_DATA_SPEC.md Section 4.4 (Windows & Android parity).
+ */
+export function calculateExhaustionForecast(
+  window: Pick<
+    QuotaWindow,
+    "windowKind" | "cycleDurationSeconds" | "usedPercent" | "resetsAt"
+  >,
+  nowEpochMs: number = Date.now(),
+  timeZone?: string,
+): ExhaustionForecast | null {
+  const pace = calculatePace(window, nowEpochMs, "used");
+  if (!pace.showPaceMarker || pace.verdict !== "over_pace") {
+    return null;
+  }
+  if (pace.elapsedPercent < MIN_FORECAST_ELAPSED_PERCENT) {
+    return null;
+  }
+
+  const resetMs = parseIsoEpochMs(window.resetsAt);
+  if (resetMs === null) {
+    return null;
+  }
+  const rawRemainingMs = resetMs - nowEpochMs;
+  if (rawRemainingMs <= 0) {
+    return null;
+  }
+
+  const cycleSec =
+    window.cycleDurationSeconds != null && window.cycleDurationSeconds > 0
+      ? window.cycleDurationSeconds
+      : getDefaultCycleSeconds(window.windowKind);
+  if (cycleSec == null || cycleSec <= 0) {
+    return null;
+  }
+  const cycleMs = cycleSec * 1000;
+  const remainingMs = Math.min(cycleMs, Math.max(0, rawRemainingMs));
+  const elapsedMs = cycleMs - remainingMs;
+  if (elapsedMs < MIN_FORECAST_ELAPSED_MS) {
+    return null;
+  }
+
+  const usedPercent = clampPercent(window.usedPercent);
+  if (usedPercent <= 0 || usedPercent >= 100) {
+    return null;
+  }
+
+  const msToExhaust = Math.round(((100 - usedPercent) / usedPercent) * elapsedMs);
+  const exhaustAtMs = nowEpochMs + msToExhaust;
+  const leadBeforeResetMs = resetMs - exhaustAtMs;
+  if (leadBeforeResetMs <= 0) {
+    return null;
+  }
+
+  const exhaustTime = formatShortLocalTime(
+    new Date(exhaustAtMs).toISOString(),
+    nowEpochMs,
+    timeZone,
+  );
+  if (!exhaustTime) {
+    return null;
+  }
+  const leadCompact = formatCountdown(leadBeforeResetMs).compact;
+  return {
+    exhaustAtMs,
+    leadBeforeResetMs,
+    labelKo: `이 속도면 ${exhaustTime} 소진 (리셋 ${leadCompact} 전)`,
+    compactLabelKo: `이 속도면 ${exhaustTime} 소진`,
   };
 }

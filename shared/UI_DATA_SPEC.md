@@ -190,11 +190,30 @@ Given:
 Both Windows and Android expose a global user setting `showPaceMarker` (boolean, **default `true`**) alongside `quotaDisplayMode`:
 - The setting is a **display-only** switch: it never changes the calculation above, thresholds, alerts, or `peakUsedPercent`.
 - Effective visibility per bar: `renderPace = settings.showPaceMarker && pace.showPaceMarker` (the second operand is the §4.1 omission rule).
-- When `renderPace == false`, hide **all three** pace visual elements together:
+- When `renderPace == false`, hide **all** pace visual elements together:
   1. The vertical Pace Marker tick on the progress track.
   2. The pace verdict badge (`안정적 여유` / `적정 속도` / `소진 빠름`).
   3. The elapsed cycle percentage text (`시간 경과 X%` on Windows, `경과 X%` on Android).
+  4. The §4.4 exhaustion forecast line (when present).
 - **Backward compatibility**: saved settings without a `showPaceMarker` key (Windows `state.json` `settings`, Android `settings_v1`) MUST load as `showPaceMarker = true`; existing settings are never reset.
+
+### 4.4 Exhaustion Forecast (Phase 19, Windows & Android Parity)
+When consumption is running significantly faster than the cycle clock, estimate when the quota will hit `100%` at the current average burn rate:
+- **Eligibility gates** (omit / return `null` if any condition fails):
+  1. `pace.showPaceMarker == true` and `pace.verdict == "over_pace"` (`paceDelta > +10.0`).
+  2. `elapsedPercent >= 15.0` **and** `elapsedMs >= 1,800,000` (30 minutes — avoids noisy early-cycle spikes).
+  3. `0.0 < usedPercent < 100.0` (already-exhausted windows need no forecast).
+  4. `rawRemainingMs = resetEpochMs - nowEpochMs > 0` (also hidden whenever the window is stale past reset per §3.4 or `settings.showPaceMarker == false`).
+- **Linear projection**:
+  - `msToExhaust = round(((100.0 - usedPercent) / usedPercent) * elapsedMs)`
+  - `exhaustAtMs = nowEpochMs + msToExhaust`
+  - `leadBeforeResetMs = resetEpochMs - exhaustAtMs`
+  - Omit if `leadBeforeResetMs <= 0` (projected exhaustion is at or after reset).
+- **Canonical formatting**:
+  - `exhaustTime = formatShortLocalTime(exhaustAtMs, nowEpochMs)` (`HH:MM` on the same local calendar day, otherwise `MM/DD HH:MM`).
+  - `leadCompact = formatCountdown(leadBeforeResetMs).compact` (e.g. `1h 40m`, `3d 0h`).
+  - **Full label** (Dashboard cards on Windows & Android): `이 속도면 ${exhaustTime} 소진 (리셋 ${leadCompact} 전)`
+  - **Compact label** (Windows Expanded Floating Widget): `이 속도면 ${exhaustTime} 소진` (with full label as hover tooltip).
 
 ---
 
@@ -227,6 +246,12 @@ Both Windows (`Vitest` / `cargo test`) and Android (`JUnit`) MUST pass these exa
    - Compact datetime: `"12/11(금) 10:00"` | Compact countdown: `"3d 22h"`
 4. **Thresholds**:
    - `69.9%` -> `"normal"`, `70.0%` -> `"warning"`, `84.9%` -> `"warning"`, `85.0%` -> `"critical"`, `100.0%` -> `"critical"`.
+5. **Exhaustion Forecast (§4.4, KST `Asia/Seoul`)**:
+   - **Same-day 5h over-pace**: `now = 2026-12-07T14:00:00+09:00`, `reset = 2026-12-07T16:30:00+09:00` (`5h` cycle, `50%` elapsed = `150m`), `used = 75.0%`
+     - Full: `"이 속도면 14:50 소진 (리셋 1h 40m 전)"` | Compact: `"이 속도면 14:50 소진"`
+   - **Multi-day 7d over-pace crossing midnight**: `now = 2026-12-07T12:00:00+09:00`, `reset = 2026-12-11T12:00:00+09:00` (`7d` cycle, `72h` elapsed = `42.86%`), `used = 75.0%`
+     - Full: `"이 속도면 12/08 12:00 소진 (리셋 3d 0h 전)"` | Compact: `"이 속도면 12/08 12:00 소진"`
+   - **Suppressed cases**: `< 15%` elapsed, `< 30m` elapsed, `on_pace`/`under_pace`, or `used >= 100.0%` -> `null`.
 
 ---
 

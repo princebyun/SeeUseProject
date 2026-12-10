@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  calculateExhaustionForecast,
   calculatePace,
   DEFAULT_POLLING_INTERVAL_SECONDS,
   DEFAULT_USD_TO_KRW_RATE,
@@ -490,5 +491,103 @@ describe("UI_DATA_SPEC.md §7 Refresh Status (Asia/Seoul KST)", () => {
     );
     expect(legacyExpired.banner?.widgetBadgeText).toBe("만료");
     expect(legacyExpired.banner?.widgetBannerText).toContain("지원 종료");
+  });
+
+  it("Vector 5: Exhaustion forecast (§4.4) matches canonical KST vectors and suppresses early/on-pace/exhausted windows", () => {
+    // Same-day 5h over-pace: 14:00 KST, reset 16:30 KST (150m elapsed = 50%), used 75% -> 14:50 (1h 40m before reset)
+    const sameDayNow = Date.parse("2026-12-07T05:00:00Z"); // 14:00 KST
+    const sameDay = calculateExhaustionForecast(
+      {
+        windowKind: "rolling_5h",
+        cycleDurationSeconds: 18_000,
+        usedPercent: 75.0,
+        resetsAt: "2026-12-07T07:30:00Z", // 16:30 KST
+      },
+      sameDayNow,
+      TZ,
+    );
+    expect(sameDay?.labelKo).toBe("이 속도면 14:50 소진 (리셋 1h 40m 전)");
+    expect(sameDay?.compactLabelKo).toBe("이 속도면 14:50 소진");
+
+    // Multi-day 7d over-pace crossing midnight: 12/07 12:00 KST, reset 12/11 12:00 KST (72h elapsed), used 75% -> 12/08 12:00 (3d 0h before reset)
+    const weeklyNow = Date.parse("2026-12-07T03:00:00Z"); // 12:00 KST
+    const weekly = calculateExhaustionForecast(
+      {
+        windowKind: "weekly_7d",
+        cycleDurationSeconds: 604_800,
+        usedPercent: 75.0,
+        resetsAt: "2026-12-11T03:00:00Z", // 12/11 12:00 KST
+      },
+      weeklyNow,
+      TZ,
+    );
+    expect(weekly?.labelKo).toBe("이 속도면 12/08 12:00 소진 (리셋 3d 0h 전)");
+    expect(weekly?.compactLabelKo).toBe("이 속도면 12/08 12:00 소진");
+
+    // Suppressed: < 15% elapsed (5h cycle, 30m elapsed = 10%, over_pace)
+    expect(
+      calculateExhaustionForecast(
+        {
+          windowKind: "rolling_5h",
+          cycleDurationSeconds: 18_000,
+          usedPercent: 40.0,
+          resetsAt: new Date(sameDayNow + 270 * 60 * 1000).toISOString(),
+        },
+        sameDayNow,
+        TZ,
+      ),
+    ).toBeNull();
+
+    // Suppressed: < 30m elapsed (custom 2h cycle, 25m elapsed = 20.8%, over_pace)
+    expect(
+      calculateExhaustionForecast(
+        {
+          windowKind: "rolling_5h",
+          cycleDurationSeconds: 7_200,
+          usedPercent: 60.0,
+          resetsAt: new Date(sameDayNow + 95 * 60 * 1000).toISOString(),
+        },
+        sameDayNow,
+        TZ,
+      ),
+    ).toBeNull();
+
+    // Suppressed: on_pace (55% at 50% elapsed) & already 100% used & unknown cycle
+    expect(
+      calculateExhaustionForecast(
+        {
+          windowKind: "rolling_5h",
+          cycleDurationSeconds: 18_000,
+          usedPercent: 55.0,
+          resetsAt: "2026-12-07T07:30:00Z",
+        },
+        sameDayNow,
+        TZ,
+      ),
+    ).toBeNull();
+    expect(
+      calculateExhaustionForecast(
+        {
+          windowKind: "rolling_5h",
+          cycleDurationSeconds: 18_000,
+          usedPercent: 100.0,
+          resetsAt: "2026-12-07T07:30:00Z",
+        },
+        sameDayNow,
+        TZ,
+      ),
+    ).toBeNull();
+    expect(
+      calculateExhaustionForecast(
+        {
+          windowKind: "unknown",
+          cycleDurationSeconds: null,
+          usedPercent: 75.0,
+          resetsAt: "2026-12-07T07:30:00Z",
+        },
+        sameDayNow,
+        TZ,
+      ),
+    ).toBeNull();
   });
 });

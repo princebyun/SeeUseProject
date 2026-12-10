@@ -1,4 +1,5 @@
 import {
+  calculateExhaustionForecast,
   calculatePace,
   isResetPast,
   PACE_VERDICT_STYLES,
@@ -46,6 +47,9 @@ export function QuotaBarWithPace({
   );
   const pace = calculatePace(window, nowMs, displayMode);
   const showPace = !isStalePastReset && showPaceMarker && pace.showPaceMarker;
+  const forecast = showPace
+    ? calculateExhaustionForecast(window, nowMs, timeZone)
+    : null;
 
   const extraCreditBadge =
     window.windowKind === "monthly_extra" &&
@@ -153,6 +157,24 @@ export function QuotaBarWithPace({
               시간 경과 {Math.round(pace.elapsedPercent)}%
             </span>
           )}
+        </div>
+      )}
+
+      {forecast && (
+        <div
+          data-testid={
+            compact
+              ? `exhaustion-forecast-compact-${window.windowId}`
+              : `exhaustion-forecast-${window.windowId}`
+          }
+          title={forecast.labelKo}
+          className={
+            compact
+              ? "truncate text-[10px] tabular-nums text-amber-300/90"
+              : "text-[11px] tabular-nums text-amber-300/90"
+          }
+        >
+          {compact ? forecast.compactLabelKo : forecast.labelKo}
         </div>
       )}
     </div>

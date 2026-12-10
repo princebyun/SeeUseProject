@@ -24,6 +24,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.usagepulse.android.MainActivity
+import com.usagepulse.android.data.SecureAccountStore
 
 /**
  * 2x1 Compact Home Widget showing each account's key % and clickable compact reset time/countdown.
@@ -31,9 +32,10 @@ import com.usagepulse.android.MainActivity
 class CompactQuotaWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val state = WidgetState.load(context)
+        val store = SecureAccountStore.getInstance(context)
 
         provideContent {
+            val state = WidgetState.collectFromStore(store)
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()

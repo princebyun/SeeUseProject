@@ -107,4 +107,35 @@ class WidgetComponentsTest {
         assertEquals(2, snap.windows.size)
         assertEquals(40.0, snap.peakUsedPercent, 0.001)
     }
+
+    @Test
+    fun `WidgetState fromValues filters disabled accounts and mirrors live store flows`() {
+        val (_, _, store) = TestFixtures.createStore()
+        val enabledAcct = TestFixtures.sampleAccount(accountId = "a-on", alias = "Personal", enabled = true)
+        val disabledAcct = TestFixtures.sampleAccount(accountId = "a-off", alias = "Work", enabled = false)
+        store.upsertAccountMetadata(enabledAcct)
+        store.upsertAccountMetadata(disabledAcct)
+        val snap = TestFixtures.sampleSnapshot(accountId = "a-on", peakUsedPercent = 55.0)
+        store.saveSnapshot(snap)
+
+        val state1 = WidgetState.fromValues(
+            accounts = store.accountsFlow.value,
+            snapshots = store.snapshotsFlow.value,
+            settings = store.settingsFlow.value,
+            nowMs = 1_700_000_000_000L
+        )
+        assertEquals(listOf("a-on"), state1.accounts.map { it.accountId })
+        assertEquals(55.0, state1.snapshots["a-on"]?.peakUsedPercent ?: 0.0, 0.001)
+        assertEquals(CompactResetMode.DATETIME, state1.settings.compactResetMode)
+
+        // Updating settings / snapshots updates the reactive StateFlows immediately.
+        store.updateSettings(store.settingsFlow.value.copy(compactResetMode = CompactResetMode.COUNTDOWN))
+        val state2 = WidgetState.fromValues(
+            accounts = store.accountsFlow.value,
+            snapshots = store.snapshotsFlow.value,
+            settings = store.settingsFlow.value,
+            nowMs = 1_700_000_010_000L
+        )
+        assertEquals(CompactResetMode.COUNTDOWN, state2.settings.compactResetMode)
+    }
 }

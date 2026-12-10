@@ -2,6 +2,8 @@ package com.usagepulse.android.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -52,13 +54,35 @@ data class WidgetState(
     val nowMs: Long
 ) {
     companion object {
-        fun load(context: Context): WidgetState {
-            val store = SecureAccountStore.getInstance(context)
-            return WidgetState(
-                accounts = store.accountsFlow.value.filter { it.enabled },
-                snapshots = store.snapshotsFlow.value,
-                settings = store.settingsFlow.value,
-                nowMs = System.currentTimeMillis()
+        fun fromValues(
+            accounts: List<ProviderAccount>,
+            snapshots: Map<String, AccountQuotaSnapshot>,
+            settings: AndroidAppSettings,
+            nowMs: Long = System.currentTimeMillis()
+        ): WidgetState = WidgetState(
+            accounts = accounts.filter { it.enabled },
+            snapshots = snapshots,
+            settings = settings,
+            nowMs = nowMs
+        )
+
+        /**
+         * Observes [store]'s reactive StateFlows inside a Glance composition so updates occurring
+         * during an active ~45s Glance session (refresh / mode toggle) immediately recompose (AU-1).
+         */
+        @Composable
+        fun collectFromStore(
+            store: SecureAccountStore,
+            nowProvider: () -> Long = System::currentTimeMillis
+        ): WidgetState {
+            val accounts by store.accountsFlow.collectAsState()
+            val snapshots by store.snapshotsFlow.collectAsState()
+            val settings by store.settingsFlow.collectAsState()
+            return fromValues(
+                accounts = accounts,
+                snapshots = snapshots,
+                settings = settings,
+                nowMs = nowProvider()
             )
         }
     }

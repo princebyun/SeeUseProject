@@ -28,6 +28,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.usagepulse.android.MainActivity
+import com.usagepulse.android.data.SecureAccountStore
 
 /**
  * 4x2 Detailed Multi-Account Home Widget showing 5h / 7d / tier gauge bars,
@@ -36,9 +37,10 @@ import com.usagepulse.android.MainActivity
 class DetailedQuotaWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val state = WidgetState.load(context)
+        val store = SecureAccountStore.getInstance(context)
 
         provideContent {
+            val state = WidgetState.collectFromStore(store)
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()

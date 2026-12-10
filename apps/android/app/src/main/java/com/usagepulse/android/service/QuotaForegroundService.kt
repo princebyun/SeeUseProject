@@ -16,8 +16,10 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
+import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.RefreshStatusFormatter
 import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.notification.NotificationChannels
@@ -135,18 +137,14 @@ class QuotaForegroundService : Service() {
         settings: AndroidAppSettings
     ): Notification {
         val enabledAccounts = accounts.filter { it.enabled }
-
-        val peakUsed: Double? = enabledAccounts
-            .mapNotNull { snapshots[it.accountId] }
-            .filter { it.windows.isNotEmpty() }
-            .maxOfOrNull { it.peakUsedPercent }
+        val nowMs = System.currentTimeMillis()
+        val peakUsed: Double? = computeEffectivePeakUsed(enabledAccounts, snapshots, nowMs)
 
         val smallIcon = StatusBarIconRenderer.createPercentageIcon(
             usedPercent = peakUsed,
             displayMode = settings.quotaDisplayMode
         )
 
-        val nowMs = System.currentTimeMillis()
         val lines = buildExpandedLines(enabledAccounts, snapshots, settings.quotaDisplayMode, nowMs)
         val summaryTitle = buildSummaryTitle(peakUsed, settings.quotaDisplayMode)
         // UI_DATA_SPEC.md §7.1: show when quota data was last refreshed (header time + body line).
@@ -219,13 +217,7 @@ class QuotaForegroundService : Service() {
                 continue
             }
             for (win in snap.windows.take(2)) {
-                val pct = ThresholdEvaluator.resolveDisplay(win.usedPercent, mode)
-                val resetStr = ResetTimeFormatter.formatResetFull(
-                    resetIso = win.resetsAt,
-                    windowKind = win.windowKind,
-                    nowEpochMs = nowMs
-                )
-                lines += "${acct.alias} ${win.shortLabel}: ${pct.formattedPercent} · $resetStr"
+                lines += formatExpandedWindowLine(acct, snap, win, mode, nowMs)
             }
         }
         return lines
@@ -254,6 +246,50 @@ class QuotaForegroundService : Service() {
 
         const val ACTION_REFRESH_NOW = "com.usagepulse.android.action.REFRESH_NOW"
         const val ACTION_STOP_SERVICE = "com.usagepulse.android.action.STOP_SERVICE"
+
+        /**
+         * Peak used% across enabled accounts excluding obsolete stale past-reset windows (§3.4 / AD-3).
+         */
+        fun computeEffectivePeakUsed(
+            enabledAccounts: List<ProviderAccount>,
+            snapshots: Map<String, AccountQuotaSnapshot>,
+            nowMs: Long
+        ): Double? = enabledAccounts
+            .mapNotNull { acct ->
+                StaleContext.effectivePeakUsedPercent(acct, snapshots[acct.accountId], nowMs)
+            }
+            .maxOrNull()
+
+        /**
+         * Formats one expanded notification line honoring §3.4 stale past-reset rules (AD-3).
+         */
+        fun formatExpandedWindowLine(
+            account: ProviderAccount,
+            snapshot: AccountQuotaSnapshot,
+            win: QuotaWindow,
+            mode: QuotaDisplayMode,
+            nowMs: Long,
+            zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault()
+        ): String {
+            val pct = ThresholdEvaluator.resolveDisplay(win.usedPercent, mode)
+            val staleCtx = StaleContext.of(account, snapshot)
+            return if (staleCtx.isPastReset(win.resetsAt, nowMs)) {
+                val staleLabel = ResetTimeFormatter.formatStalePastResetLabel(
+                    ctx = staleCtx,
+                    nowEpochMs = nowMs,
+                    zoneId = zoneId
+                )
+                "${account.alias} ${win.shortLabel}: 마지막 ${pct.formattedPercent} · $staleLabel"
+            } else {
+                val resetStr = ResetTimeFormatter.formatResetFull(
+                    resetIso = win.resetsAt,
+                    windowKind = win.windowKind,
+                    nowEpochMs = nowMs,
+                    zoneId = zoneId
+                )
+                "${account.alias} ${win.shortLabel}: ${pct.formattedPercent} · $resetStr"
+            }
+        }
 
         fun syncWithSettings(context: Context, settings: AndroidAppSettings) {
             val appCtx = context.applicationContext

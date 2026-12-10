@@ -1,5 +1,8 @@
 use crate::events::poll_and_broadcast;
-use crate::models::{PersistedState, QuotaDisplayMode};
+use crate::models::{
+    AccountQuotaSnapshot, AuthStatus, PersistedState, ProviderAccount, QuotaDisplayMode,
+    QuotaWindow,
+};
 use crate::quota_display::{
     evaluate_threshold, format_short_local_time, format_tray_tooltip_with_refresh,
     resolve_display_percent,
@@ -153,22 +156,61 @@ pub fn render_tray_badge_rgba(used_percent: Option<f64>, display_mode: QuotaDisp
     buf
 }
 
+/// True when `account`/`snapshot` is stale AND `window.resets_at` is strictly earlier than `now`
+/// (`UI_DATA_SPEC.md` §3.4 / XC-3).
+pub fn is_window_stale_past_reset(
+    account: &ProviderAccount,
+    snapshot: &AccountQuotaSnapshot,
+    window: &QuotaWindow,
+    now: DateTime<Utc>,
+) -> bool {
+    let is_stale = snapshot.is_stale || account.auth_status != AuthStatus::Active;
+    if !is_stale {
+        return false;
+    }
+    window
+        .resets_at
+        .as_deref()
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.with_timezone(&Utc) < now)
+        .unwrap_or(false)
+}
+
+/// Effective peak used% for one account excluding obsolete stale-past-reset windows (§3.4 / XC-3).
+pub fn effective_peak_used_for_account(
+    account: &ProviderAccount,
+    snapshot: &AccountQuotaSnapshot,
+    now: DateTime<Utc>,
+) -> Option<f64> {
+    if snapshot.windows.is_empty() {
+        return None;
+    }
+    snapshot
+        .windows
+        .iter()
+        .filter(|w| w.window_kind.counts_toward_peak())
+        .filter(|w| !is_window_stale_past_reset(account, snapshot, w, now))
+        .map(|w| w.used_percent)
+        .reduce(f64::max)
+}
+
+pub fn compute_peak_used_across_accounts_at(
+    state: &PersistedState,
+    now: DateTime<Utc>,
+) -> Option<f64> {
+    state
+        .accounts
+        .iter()
+        .filter(|a| a.enabled)
+        .filter_map(|acct| {
+            let snap = state.snapshots.get(&acct.account_id)?;
+            effective_peak_used_for_account(acct, snap, now)
+        })
+        .reduce(f64::max)
+}
+
 pub fn compute_peak_used_across_accounts(state: &PersistedState) -> Option<f64> {
-    let mut found = false;
-    let mut max_used = 0.0_f64;
-    for acct in state.accounts.iter().filter(|a| a.enabled) {
-        if let Some(snap) = state.snapshots.get(&acct.account_id) {
-            if !snap.windows.is_empty() {
-                found = true;
-                max_used = max_used.max(snap.peak_used_percent);
-            }
-        }
-    }
-    if found {
-        Some(max_used)
-    } else {
-        None
-    }
+    compute_peak_used_across_accounts_at(state, Utc::now())
 }
 
 /// Most recent successful `fetchedAt` across enabled accounts (T13.3, `UI_DATA_SPEC.md` §7.1).
@@ -342,5 +384,58 @@ mod tests {
         assert!(icon_crit_rem
             .chunks_exact(4)
             .any(|px| px == [239, 68, 68, 255]));
+    }
+
+    #[test]
+    fn tray_peak_excludes_stale_past_reset_windows_per_spec_3_4() {
+        use crate::models::WindowKind;
+
+        let now = DateTime::parse_from_rfc3339("2026-12-10T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut acct = sample_account("c1", ProviderType::Claude, "Personal", AuthMethod::WebSession);
+        acct.auth_status = AuthStatus::RateLimited;
+
+        let mut state = PersistedState::default();
+        state.accounts = vec![acct];
+        state.snapshots.insert(
+            "c1".to_string(),
+            AccountQuotaSnapshot {
+                account_id: "c1".to_string(),
+                provider: ProviderType::Claude,
+                fetched_at: "2026-12-10T04:00:00Z".to_string(),
+                windows: vec![
+                    QuotaWindow::from_used_percent(
+                        "five_hour",
+                        "5h 세션",
+                        "5h",
+                        WindowKind::Rolling5h,
+                        95.0,
+                        Some("2026-12-10T08:00:00Z".to_string()), // Past while stale!
+                        None,
+                    ),
+                    QuotaWindow::from_used_percent(
+                        "seven_day",
+                        "7d 전체",
+                        "7d",
+                        WindowKind::Weekly7d,
+                        35.0,
+                        Some("2026-12-14T08:00:00Z".to_string()), // Still active
+                        None,
+                    ),
+                ],
+                peak_used_percent: 95.0,
+                is_stale: true,
+                error_message: Some("rate limited".to_string()),
+            },
+        );
+
+        // Stale past-reset 95% 5h window is ignored -> effective tray peak is 35%.
+        assert_eq!(compute_peak_used_across_accounts_at(&state, now), Some(35.0));
+
+        // If ALL primary windows are stale past reset -> tray peak is None ("--").
+        state.snapshots.get_mut("c1").unwrap().windows[1].resets_at =
+            Some("2026-12-10T09:00:00Z".to_string());
+        assert_eq!(compute_peak_used_across_accounts_at(&state, now), None);
     }
 }

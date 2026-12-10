@@ -20,7 +20,45 @@ data class StaleContext(
     val provider: ProviderType,
     val backoffUntil: String? = null,
     val errorMessage: String? = null
-)
+) {
+    /** True when the account/snapshot is stale AND [resetsAt] is strictly in the past (§3.4). */
+    fun isPastReset(resetsAt: String?, nowEpochMs: Long): Boolean =
+        isStale && ResetTimeFormatter.isResetPast(resetsAt, nowEpochMs)
+
+    companion object {
+        /**
+         * Single factory for building [StaleContext] across dashboard cards, Glance widgets,
+         * and the foreground status-bar notification (AU-7).
+         */
+        fun of(account: ProviderAccount, snapshot: AccountQuotaSnapshot?): StaleContext =
+            StaleContext(
+                isStale = snapshot?.isStale == true || account.authStatus != AuthStatus.ACTIVE,
+                authStatus = account.authStatus,
+                authMethod = account.authMethod,
+                provider = account.provider,
+                backoffUntil = account.backoffUntil,
+                errorMessage = snapshot?.errorMessage
+            )
+
+        /**
+         * Maximum `usedPercent` across primary windows that are NOT stale-past-reset (§3.4 / AD-3).
+         * Returns `null` when [snapshot] has no windows or every primary window's reset already passed.
+         */
+        fun effectivePeakUsedPercent(
+            account: ProviderAccount,
+            snapshot: AccountQuotaSnapshot?,
+            nowEpochMs: Long
+        ): Double? {
+            if (snapshot == null || snapshot.windows.isEmpty()) return null
+            val ctx = of(account, snapshot)
+            return snapshot.windows
+                .asSequence()
+                .filter { it.windowKind.countsTowardPeak }
+                .filterNot { ctx.isPastReset(it.resetsAt, nowEpochMs) }
+                .maxOfOrNull { it.usedPercent }
+        }
+    }
+}
 
 object ResetTimeFormatter {
 

@@ -506,6 +506,10 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(cardText).not.toContain("곧 리셋");
     expect(cardText).toContain("마지막 값 50% 사용");
     expect(
+      view.container.querySelector('[data-testid="threshold-badge-claude-cli-1"]')
+        ?.textContent,
+    ).toBe("리셋 지남");
+    expect(
       view.container.querySelector('[data-testid="pace-marker-five_hour"]'),
     ).toBeNull();
     expect(

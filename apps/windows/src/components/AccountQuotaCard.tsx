@@ -1,6 +1,7 @@
 import { AlertTriangle, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
 import {
   CLAUDE_CODE_RATE_LIMIT_TIP,
+  computeEffectivePeakUsed,
   formatManualRefreshHint,
   getThresholdStyle,
   MANUAL_REFRESH_COOLDOWN_SECONDS,
@@ -49,20 +50,27 @@ export function AccountQuotaCard({
   showPaceMarker = true,
   pollStatus,
 }: AccountQuotaCardProps) {
-  const peak = snapshot?.peakUsedPercent ?? 0;
-  const threshold = getThresholdStyle(peak);
   const providerMeta = PROVIDER_META[account.provider];
   const accountStatus = resolveAccountStatus(account, snapshot, nowMs, timeZone);
   const {
+    isNonFresh,
     isRateLimitedBackoffActive,
     retryTimeText,
     staleContext,
     banner,
   } = accountStatus;
+  const effectivePeak = computeEffectivePeakUsed(snapshot, isNonFresh, nowMs);
+  const hasPrimaryWindow = Boolean(
+    snapshot?.windows.some((w) => w.windowKind !== "monthly_extra"),
+  );
+  const allStalePast = isNonFresh && hasPrimaryWindow && effectivePeak === null;
+  const threshold = getThresholdStyle(effectivePeak ?? 0);
 
   return (
     <section
-      className={`rounded-2xl border bg-slate-900/90 p-4 shadow-lg transition ${threshold.borderClass}`}
+      className={`rounded-2xl border bg-slate-900/90 p-4 shadow-lg transition ${
+        allStalePast ? "border-slate-800" : threshold.borderClass
+      }`}
     >
       <div className="mb-3.5 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -86,9 +94,14 @@ export function AccountQuotaCard({
               </span>
             )}
             <span
-              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${threshold.badgeClass}`}
+              data-testid={`threshold-badge-${account.accountId}`}
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                allStalePast
+                  ? "border-slate-700 bg-slate-800/80 text-slate-400"
+                  : threshold.badgeClass
+              }`}
             >
-              {threshold.labelKo}
+              {allStalePast ? "리셋 지남" : threshold.labelKo}
             </span>
           </div>
 

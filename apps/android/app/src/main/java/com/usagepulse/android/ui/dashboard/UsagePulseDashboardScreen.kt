@@ -325,8 +325,11 @@ private fun MobileAccountCard(
     onRefresh: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val peak = snapshot?.peakUsedPercent ?: 0.0
-    val threshold = ThresholdEvaluator.evaluate(peak)
+    val staleContext = StaleContext.of(account, snapshot)
+    val effectivePeak = StaleContext.effectivePeakUsedPercent(account, snapshot, nowEpochMs)
+    val hasPrimaryWindow = snapshot?.windows?.any { it.windowKind.countsTowardPeak } == true
+    val allStalePast = staleContext.isStale && hasPrimaryWindow && effectivePeak == null
+    val threshold = ThresholdEvaluator.evaluate(effectivePeak ?: 0.0)
     val accent = threshold.toComposeColor()
 
     val backoffUntilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)?.toEpochMilli()
@@ -336,21 +339,13 @@ private fun MobileAccountCard(
             nowEpochMs < backoffUntilMs
     val lastSuccessText = ResetTimeFormatter.formatShortLocalTime(account.lastSuccessAt, nowEpochMs)
     val retryTimeText = ResetTimeFormatter.formatShortLocalTime(account.backoffUntil, nowEpochMs)
-    val staleContext = StaleContext(
-        isStale = snapshot?.isStale == true || account.authStatus != AuthStatus.ACTIVE,
-        authStatus = account.authStatus,
-        authMethod = account.authMethod,
-        provider = account.provider,
-        backoffUntil = account.backoffUntil,
-        errorMessage = snapshot?.errorMessage
-    )
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = 1.dp,
-            color = if (threshold.isElevated) accent.copy(alpha = 0.5f) else UsagePulseColors.BorderSubtle
+            color = if (!allStalePast && threshold.isElevated) accent.copy(alpha = 0.5f) else UsagePulseColors.BorderSubtle
         ),
         shape = RoundedCornerShape(16.dp)
     ) {
@@ -385,9 +380,17 @@ private fun MobileAccountCard(
                         fontWeight = FontWeight.Bold
                     )
                     Pill(
-                        text = threshold.labelKo,
-                        backgroundColor = accent.copy(alpha = 0.16f),
-                        textColor = accent,
+                        text = if (allStalePast) "리셋 지남" else threshold.labelKo,
+                        backgroundColor = if (allStalePast) {
+                            UsagePulseColors.BorderSubtle
+                        } else {
+                            accent.copy(alpha = 0.16f)
+                        },
+                        textColor = if (allStalePast) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            accent
+                        },
                         cornerRadius = 999.dp,
                         horizontalPadding = 8.dp,
                         verticalPadding = 2.dp

@@ -29,6 +29,7 @@ import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.core.ThresholdLevel
 import com.usagepulse.android.data.SecureAccountStore
@@ -110,10 +111,10 @@ fun buildWidgetWindowRows(
 ): List<WidgetWindowRow> {
     val windows = snapshot?.windows?.take(maxRows).orEmpty()
     if (windows.isEmpty()) return emptyList()
-    val isAccountStale = snapshot?.isStale == true || account.authStatus != AuthStatus.ACTIVE
+    val staleContext = StaleContext.of(account, snapshot)
     return windows.map { win ->
         val pct = ThresholdEvaluator.resolveDisplay(win.usedPercent, settings.quotaDisplayMode)
-        val isStalePast = isAccountStale && ResetTimeFormatter.isResetPast(win.resetsAt, nowMs)
+        val isStalePast = staleContext.isPastReset(win.resetsAt, nowMs)
         val resetLabel = if (isStalePast) {
             "리셋 지남"
         } else {

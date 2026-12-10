@@ -6,6 +6,7 @@ import type {
 import { isClaudeCodeConnection } from "./refreshStatus";
 import {
   formatShortLocalTime,
+  isResetPast,
   parseIsoEpochMs,
   type StaleContext,
 } from "./resetFormatter";
@@ -38,6 +39,26 @@ export interface ResolvedAccountStatus {
 
 export function isDeprecatedAuthMethod(authMethod: AuthMethod): boolean {
   return authMethod === "oauth_pkce";
+}
+
+/**
+ * Maximum `usedPercent` across primary windows (`windowKind !== "monthly_extra"`) that are
+ * NOT stale past reset (`UI_DATA_SPEC.md` §3.4 / XC-3).
+ * Returns `null` when the snapshot has no windows or every primary window has passed reset while stale.
+ */
+export function computeEffectivePeakUsed(
+  snapshot: AccountQuotaSnapshot | undefined,
+  isNonFresh: boolean,
+  nowMs: number,
+): number | null {
+  if (!snapshot || snapshot.windows.length === 0) return null;
+  let peak: number | null = null;
+  for (const win of snapshot.windows) {
+    if (win.windowKind === "monthly_extra") continue;
+    if (isNonFresh && isResetPast(win.resetsAt, nowMs)) continue;
+    peak = peak === null ? win.usedPercent : Math.max(peak, win.usedPercent);
+  }
+  return peak;
 }
 
 /**

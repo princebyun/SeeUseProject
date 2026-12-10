@@ -66,8 +66,7 @@ fun QuotaGaugeRow(
     staleContext: StaleContext? = null
 ) {
     val pct = ThresholdEvaluator.resolveDisplay(window.usedPercent, displayMode, decimals = 1)
-    val isStalePastReset = staleContext?.isStale == true &&
-        ResetTimeFormatter.isResetPast(window.resetsAt, nowEpochMs)
+    val isStalePastReset = staleContext?.isPastReset(window.resetsAt, nowEpochMs) == true
     val pace = PaceCalculator.calculate(
         windowKind = window.windowKind,
         cycleDurationSeconds = window.cycleDurationSeconds,

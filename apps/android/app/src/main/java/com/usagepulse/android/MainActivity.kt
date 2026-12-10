@@ -1,12 +1,14 @@
 package com.usagepulse.android
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import com.usagepulse.android.notification.PendingIntents
 import com.usagepulse.android.service.QuotaForegroundService
 import com.usagepulse.android.sync.QuotaSyncCoordinator
 import com.usagepulse.android.ui.UsagePulseTheme
@@ -29,11 +31,25 @@ class MainActivity : ComponentActivity() {
         }
         QuotaSyncCoordinator.init(this)
         QuotaForegroundService.syncWithSettings(this, viewModel.settingsFlow.value)
+        handleReloginIntent(intent)
 
         setContent {
             UsagePulseTheme {
                 UsagePulseDashboardScreen(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReloginIntent(intent)
+    }
+
+    private fun handleReloginIntent(intent: Intent?) {
+        val accountId = intent?.getStringExtra(PendingIntents.EXTRA_RELOGIN_ACCOUNT_ID)
+        if (!accountId.isNullOrBlank()) {
+            viewModel.requestRelogin(accountId)
         }
     }
 }

@@ -209,6 +209,7 @@ class SecureAccountStore(
         if (nextSnaps.remove(accountId) != null) {
             persistSnapshots(nextSnaps)
         }
+        clearAlertFired("auth_expired:$accountId")
         return true
     }
 
@@ -246,6 +247,10 @@ class SecureAccountStore(
 
     fun markAlertFired(dedupKey: String) {
         metadataStore.putString("alert:$dedupKey", "1")
+    }
+
+    fun clearAlertFired(dedupKey: String) {
+        metadataStore.remove("alert:$dedupKey")
     }
 
     /**

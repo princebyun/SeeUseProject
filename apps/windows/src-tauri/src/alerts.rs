@@ -1,5 +1,6 @@
 use crate::models::{
-    AccountQuotaSnapshot, PersistedState, ProviderAccount, ProviderType, QuotaWindow, WindowKind,
+    AccountQuotaSnapshot, AuthMethod, AuthStatus, PersistedState, ProviderAccount, ProviderType,
+    QuotaWindow, WindowKind,
 };
 use crate::quota_display::{evaluate_threshold, format_short_local_time, ThresholdLevel};
 use crate::storage::AppStorage;
@@ -30,6 +31,9 @@ pub struct AlertState {
     pub fired_keys: Vec<String>,
     #[serde(default)]
     pub armed_resets: HashMap<String, ArmedResetWindow>,
+    /// One-shot auth-expiry dedup set per `accountId` (`UI_DATA_SPEC.md` §8.5, T19.3).
+    #[serde(default)]
+    pub auth_expired_notified_accounts: HashSet<String>,
 }
 
 impl AlertState {
@@ -53,7 +57,9 @@ impl AlertState {
         let before = self.armed_resets.len();
         self.armed_resets
             .retain(|_, armed| armed.account_id != account_id);
-        self.armed_resets.len() != before
+        let removed_armed = self.armed_resets.len() != before;
+        let removed_auth = self.auth_expired_notified_accounts.remove(account_id);
+        removed_armed || removed_auth
     }
 
     pub fn has_due_armed_reset(&self, now: DateTime<Utc>) -> bool {
@@ -107,6 +113,10 @@ pub fn build_reset_dedup_key(account_id: &str, window_id: &str, resets_at: &str)
     format!("reset_done:{account_id}:{window_id}:{resets_at}")
 }
 
+pub fn build_auth_expired_dedup_key(account_id: &str) -> String {
+    format!("auth_expired:{account_id}")
+}
+
 fn armed_window_key(account_id: &str, window_id: &str) -> String {
     format!("{account_id}:{window_id}")
 }
@@ -158,7 +168,21 @@ where
         .map(|a| (a.account_id.as_str(), a))
         .collect();
 
-    // 1. Prune armed resets for deleted or disabled accounts so they never fire later.
+    // 1. Prune armed resets for deleted or disabled accounts so they never fire later,
+    //    and prune auth-expiry dedup markers for deleted accounts.
+    let all_account_ids: HashSet<&str> = state
+        .accounts
+        .iter()
+        .map(|a| a.account_id.as_str())
+        .collect();
+    let before_auth_notified = alert_state.auth_expired_notified_accounts.len();
+    alert_state
+        .auth_expired_notified_accounts
+        .retain(|id| all_account_ids.contains(id.as_str()));
+    if alert_state.auth_expired_notified_accounts.len() != before_auth_notified {
+        dirty = true;
+    }
+
     let enabled_ids: HashSet<&str> = enabled_accounts.keys().copied().collect();
     let before_armed = alert_state.armed_resets.len();
     alert_state
@@ -166,6 +190,42 @@ where
         .retain(|_, armed| enabled_ids.contains(armed.account_id.as_str()));
     if alert_state.armed_resets.len() != before_armed {
         dirty = true;
+    }
+
+    // 1b. One-shot auth-expiry alert for enabled `web_session` accounts (`UI_DATA_SPEC.md` §8.5, T19.3).
+    for acct in state.accounts.iter().filter(|a| a.enabled) {
+        if acct.auth_method != AuthMethod::WebSession {
+            continue;
+        }
+        match acct.auth_status {
+            AuthStatus::AuthExpired => {
+                if alert_state
+                    .auth_expired_notified_accounts
+                    .insert(acct.account_id.clone())
+                {
+                    dirty = true;
+                    alerts.push(PendingDesktopAlert {
+                        dedup_key: build_auth_expired_dedup_key(&acct.account_id),
+                        title: format!(
+                            "[인증 만료] {} ({})",
+                            acct.alias,
+                            acct.provider.display_title()
+                        ),
+                        body: "세션이 만료되어 자동 갱신이 중지되었습니다. 계정 관리에서 다시 로그인해 주세요."
+                            .to_string(),
+                    });
+                }
+            }
+            AuthStatus::Active => {
+                if alert_state
+                    .auth_expired_notified_accounts
+                    .remove(&acct.account_id)
+                {
+                    dirty = true;
+                }
+            }
+            AuthStatus::RateLimited | AuthStatus::Error => {}
+        }
     }
 
     // Track per-account weekly cap exhaustion for Part B wall-clock checks.
@@ -762,5 +822,52 @@ mod tests {
         let xml = build_toast_xml("A & <B>", "\"Quote\" 'Single' >");
         assert!(xml.contains("<text>A &amp; &lt;B&gt;</text>"));
         assert!(xml.contains("<text>&quot;Quote&quot; &apos;Single&apos; &gt;</text>"));
+    }
+
+    #[test]
+    fn auth_expiry_alert_fires_once_for_web_session_rearms_on_active_and_ignores_other_methods() {
+        let now = kst("2026-12-07T14:48:00+09:00");
+        let mut alert_state = AlertState::default();
+
+        let mut web = sample_account("c-web", ProviderType::Claude, "Personal", AuthMethod::WebSession);
+        web.auth_status = AuthStatus::AuthExpired;
+        let mut cli = sample_account("c-cli", ProviderType::Claude, "CLI", AuthMethod::CliOauth);
+        cli.auth_status = AuthStatus::AuthExpired;
+        let mut agy = sample_account("g-agy", ProviderType::Gemini, "Agy", AuthMethod::AntigravityLocal);
+        agy.auth_status = AuthStatus::AuthExpired;
+        let mut legacy = sample_account("g-pkce", ProviderType::Gemini, "Old", AuthMethod::OauthPkce);
+        legacy.auth_status = AuthStatus::AuthExpired;
+        let mut disabled_web =
+            sample_account("c-off", ProviderType::Claude, "Off", AuthMethod::WebSession);
+        disabled_web.auth_status = AuthStatus::AuthExpired;
+        disabled_web.enabled = false;
+
+        let state = make_state(vec![web.clone(), cli, agy, legacy, disabled_web], Vec::new());
+
+        // First evaluation -> fires ONCE for enabled `WebSession` only.
+        let (first, dirty1) = evaluate_alerts_at(&state, &mut alert_state, now);
+        assert!(dirty1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].dedup_key, "auth_expired:c-web");
+        assert!(first[0].title.contains("[인증 만료] Personal (Claude)"));
+
+        // Second evaluation while still expired -> no repeat alert.
+        let (second, dirty2) = evaluate_alerts_at(&state, &mut alert_state, now);
+        assert!(second.is_empty());
+        assert!(!dirty2);
+
+        // Account re-authenticates (`Active`) -> clears dedup marker and re-arms.
+        let mut recovered = web.clone();
+        recovered.auth_status = AuthStatus::Active;
+        let (third, dirty3) = evaluate_alerts_at(&make_state(vec![recovered], Vec::new()), &mut alert_state, now);
+        assert!(third.is_empty());
+        assert!(dirty3);
+        assert!(!alert_state.auth_expired_notified_accounts.contains("c-web"));
+
+        // Second expiry -> fires again cleanly.
+        let (fourth, dirty4) = evaluate_alerts_at(&make_state(vec![web], Vec::new()), &mut alert_state, now);
+        assert!(dirty4);
+        assert_eq!(fourth.len(), 1);
+        assert_eq!(fourth[0].dedup_key, "auth_expired:c-web");
     }
 }

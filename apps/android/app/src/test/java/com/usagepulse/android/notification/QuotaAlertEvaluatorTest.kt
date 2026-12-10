@@ -3,6 +3,8 @@ package com.usagepulse.android.notification
 import com.usagepulse.android.TestFixtures
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.AuthMethod
+import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.WindowKind
@@ -206,5 +208,59 @@ class QuotaAlertEvaluatorTest {
         assertTrue(QuotaAlertEvaluator.shouldScheduleResetAlarm(win5h, snapOpusOnly))
         val opusAlerts = QuotaAlertEvaluator.evaluateAccountAlerts(acct, snapOpusOnly, nowMs) { false }
         assertEquals(2, opusAlerts.size)
+    }
+
+    @Test
+    fun authExpiryAlertFiresOnceForWebSessionRearmsOnActiveAndIgnoresOtherMethods() {
+        val fired = mutableSetOf<String>()
+        val expiredWeb = TestFixtures.sampleAccount(
+            accountId = "c-web",
+            alias = "Personal",
+            authStatus = AuthStatus.AUTH_EXPIRED
+        ).copy(authMethod = AuthMethod.WEB_SESSION)
+        val disabledWeb = expiredWeb.copy(accountId = "c-off", enabled = false)
+        val legacyPkce = expiredWeb.copy(accountId = "g-pkce", authMethod = AuthMethod.OAUTH_PKCE)
+        val cliOauth = expiredWeb.copy(accountId = "c-cli", authMethod = AuthMethod.CLI_OAUTH)
+
+        // Ignored methods and disabled accounts never emit.
+        assertNull(
+            QuotaAlertEvaluator.evaluateAuthExpiryAlert(disabledWeb, { it in fired }, { fired.remove(it) })
+        )
+        assertNull(
+            QuotaAlertEvaluator.evaluateAuthExpiryAlert(legacyPkce, { it in fired }, { fired.remove(it) })
+        )
+        assertNull(
+            QuotaAlertEvaluator.evaluateAuthExpiryAlert(cliOauth, { it in fired }, { fired.remove(it) })
+        )
+
+        // First expiration for enabled WEB_SESSION fires once.
+        val first = QuotaAlertEvaluator.evaluateAuthExpiryAlert(
+            expiredWeb,
+            hasAlertFired = { it in fired },
+            clearAlertFired = { fired.remove(it) }
+        )
+        assertEquals("auth_expired:c-web", first?.dedupKey)
+        assertTrue(first!!.title.contains("[인증 만료] Personal (Claude)"))
+        fired += first.dedupKey
+
+        // Subsequent poll while still expired does not repeat.
+        assertNull(
+            QuotaAlertEvaluator.evaluateAuthExpiryAlert(expiredWeb, { it in fired }, { fired.remove(it) })
+        )
+
+        // Returning to ACTIVE clears dedup marker and re-arms.
+        val recovered = expiredWeb.copy(authStatus = AuthStatus.ACTIVE)
+        assertNull(
+            QuotaAlertEvaluator.evaluateAuthExpiryAlert(recovered, { it in fired }, { fired.remove(it) })
+        )
+        assertFalse("auth_expired:c-web" in fired)
+
+        // Second expiration fires again.
+        val second = QuotaAlertEvaluator.evaluateAuthExpiryAlert(
+            expiredWeb,
+            hasAlertFired = { it in fired },
+            clearAlertFired = { fired.remove(it) }
+        )
+        assertEquals("auth_expired:c-web", second?.dedupKey)
     }
 }

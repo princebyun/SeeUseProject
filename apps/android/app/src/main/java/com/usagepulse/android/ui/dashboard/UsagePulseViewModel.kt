@@ -45,6 +45,17 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
     private val _nowEpochMs = MutableStateFlow(System.currentTimeMillis())
     val nowEpochMs: StateFlow<Long> = _nowEpochMs.asStateFlow()
 
+    private val _reloginAccountId = MutableStateFlow<String?>(null)
+    val reloginAccountId: StateFlow<String?> = _reloginAccountId.asStateFlow()
+
+    fun requestRelogin(accountId: String) {
+        _reloginAccountId.value = accountId
+    }
+
+    fun consumeReloginRequest() {
+        _reloginAccountId.value = null
+    }
+
     init {
         // Live 30s ticker so reset countdowns and Pace Markers stay accurate
         viewModelScope.launch {
@@ -94,25 +105,48 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun registerClaudeWebSession(alias: String, sessionKey: String) {
-        val accountId = UUID.randomUUID().toString()
-        val account = ProviderAccount(
-            accountId = accountId,
-            provider = ProviderType.CLAUDE,
-            alias = alias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
-            emailOrIdentifier = "claude.ai 보안 세션",
-            authMethod = AuthMethod.WEB_SESSION,
-            planLabel = DEFAULT_CLAUDE_PLAN_PLACEHOLDER,
-            enabled = true,
-            authStatus = AuthStatus.ACTIVE,
-            createdAt = Instant.now().toString()
-        )
+    fun registerClaudeWebSession(
+        alias: String,
+        sessionKey: String,
+        reloginAccountId: String? = null
+    ) {
+        val existing = reloginAccountId?.let { id ->
+            store.accountsFlow.value.find { it.accountId == id }
+        }
+        val account = if (existing != null) {
+            existing.copy(
+                alias = alias.trim().ifEmpty { existing.alias },
+                authStatus = AuthStatus.ACTIVE,
+                backoffUntil = null
+            )
+        } else {
+            ProviderAccount(
+                accountId = UUID.randomUUID().toString(),
+                provider = ProviderType.CLAUDE,
+                alias = alias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
+                emailOrIdentifier = "claude.ai 보안 세션",
+                authMethod = AuthMethod.WEB_SESSION,
+                planLabel = DEFAULT_CLAUDE_PLAN_PLACEHOLDER,
+                enabled = true,
+                authStatus = AuthStatus.ACTIVE,
+                createdAt = Instant.now().toString()
+            )
+        }
         store.upsertAccountWithCredential(
             account = account,
             credential = StoredCredential.ClaudeWebCredential(sessionKey = sessionKey)
         )
-        _statusBanner.value = "${account.aliasWithProvider} 계정이 Keystore에 암호화 저장되었습니다."
-        refreshAccount(accountId)
+        store.clearAlertFired(
+            com.usagepulse.android.notification.QuotaAlertEvaluator.buildAuthExpiredDedupKey(
+                account.accountId
+            )
+        )
+        _statusBanner.value = if (existing != null) {
+            "${account.aliasWithProvider} 세션이 갱신되었습니다."
+        } else {
+            "${account.aliasWithProvider} 계정이 Keystore에 암호화 저장되었습니다."
+        }
+        refreshAccount(account.accountId)
     }
 
     fun deleteAccount(accountId: String) {

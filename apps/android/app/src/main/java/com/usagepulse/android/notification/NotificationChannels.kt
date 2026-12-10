@@ -48,11 +48,29 @@ object NotificationChannels {
 }
 
 object PendingIntents {
+    const val EXTRA_RELOGIN_ACCOUNT_ID = "extra_relogin_account_id"
+
     fun openApp(context: Context, requestCode: Int = 0): PendingIntent =
         PendingIntent.getActivity(
             context,
             requestCode,
             Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+    fun openAppForRelogin(
+        context: Context,
+        accountId: String,
+        requestCode: Int
+    ): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            requestCode,
+            Intent(context, MainActivity::class.java).apply {
+                action = "com.usagepulse.android.action.RELOGIN.$accountId"
+                putExtra(EXTRA_RELOGIN_ACCOUNT_ID, accountId)
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

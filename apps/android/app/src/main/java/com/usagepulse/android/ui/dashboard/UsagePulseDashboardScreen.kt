@@ -27,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,11 +55,23 @@ fun UsagePulseDashboardScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     val nowMs by viewModel.nowEpochMs.collectAsState()
+    val reloginAccountId by viewModel.reloginAccountId.collectAsState()
 
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showClaudeWebView by rememberSaveable { mutableStateOf(false) }
     var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
     var pendingAlias by rememberSaveable { mutableStateOf(DEFAULT_ACCOUNT_ALIAS) }
+    var pendingReloginAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(reloginAccountId) {
+        val targetId = reloginAccountId ?: return@LaunchedEffect
+        val target = accounts.find { it.accountId == targetId }
+        pendingReloginAccountId = target?.accountId
+        pendingAlias = target?.alias ?: DEFAULT_ACCOUNT_ALIAS
+        showAddDialog = false
+        showClaudeWebView = true
+        viewModel.consumeReloginRequest()
+    }
 
     Scaffold(
         modifier = Modifier
@@ -204,6 +217,7 @@ fun UsagePulseDashboardScreen(
             initialAlias = pendingAlias,
             onDismiss = { showAddDialog = false },
             onChooseClaudeWebView = { alias ->
+                pendingReloginAccountId = null
                 pendingAlias = alias
                 showAddDialog = false
                 showClaudeWebView = true
@@ -215,10 +229,19 @@ fun UsagePulseDashboardScreen(
         ClaudeLoginScreen(
             alias = pendingAlias,
             onSessionCaptured = { alias, sessionKey ->
+                val reloginId = pendingReloginAccountId
+                pendingReloginAccountId = null
                 showClaudeWebView = false
-                viewModel.registerClaudeWebSession(alias, sessionKey)
+                viewModel.registerClaudeWebSession(
+                    alias = alias,
+                    sessionKey = sessionKey,
+                    reloginAccountId = reloginId
+                )
             },
-            onDismiss = { showClaudeWebView = false }
+            onDismiss = {
+                pendingReloginAccountId = null
+                showClaudeWebView = false
+            }
         )
     }
 

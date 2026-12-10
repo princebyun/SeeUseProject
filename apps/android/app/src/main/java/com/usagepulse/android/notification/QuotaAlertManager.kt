@@ -11,6 +11,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.usagepulse.android.core.AccountQuotaSnapshot
+import com.usagepulse.android.core.AuthMethod
+import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.ResetTimeFormatter
@@ -28,7 +30,46 @@ data class PendingThresholdAlert(
     val body: String
 )
 
+data class PendingAuthExpiryAlert(
+    val accountId: String,
+    val dedupKey: String,
+    val title: String,
+    val body: String
+)
+
 object QuotaAlertEvaluator {
+
+    fun buildAuthExpiredDedupKey(accountId: String): String = "auth_expired:$accountId"
+
+    /**
+     * One-shot auth-expiry alert evaluator (`UI_DATA_SPEC.md` §8.5, T19.3).
+     * Emits only for enabled `WEB_SESSION` accounts in `AUTH_EXPIRED` state; clears and re-arms
+     * automatically once the account recovers to `ACTIVE`.
+     */
+    fun evaluateAuthExpiryAlert(
+        account: ProviderAccount,
+        hasAlertFired: (String) -> Boolean,
+        clearAlertFired: (String) -> Unit
+    ): PendingAuthExpiryAlert? {
+        if (!account.enabled || account.authMethod != AuthMethod.WEB_SESSION) return null
+        val dedupKey = buildAuthExpiredDedupKey(account.accountId)
+        return when (account.authStatus) {
+            AuthStatus.ACTIVE -> {
+                clearAlertFired(dedupKey)
+                null
+            }
+            AuthStatus.AUTH_EXPIRED -> {
+                if (hasAlertFired(dedupKey)) return null
+                PendingAuthExpiryAlert(
+                    accountId = account.accountId,
+                    dedupKey = dedupKey,
+                    title = "[인증 만료] ${account.aliasWithProvider}",
+                    body = "세션이 만료되어 자동 갱신이 중지되었습니다. 탭하여 다시 로그인해 주세요."
+                )
+            }
+            AuthStatus.RATE_LIMITED, AuthStatus.ERROR -> null
+        }
+    }
 
     /**
      * Returns `true` when the account-wide weekly quota (`seven_day` / `antigravity_gemini_weekly`
@@ -125,6 +166,15 @@ object QuotaAlertManager {
         NotificationChannels.ensureAlertChannel(context)
 
         for (acct in accounts) {
+            val authExpiryAlert = QuotaAlertEvaluator.evaluateAuthExpiryAlert(
+                account = acct,
+                hasAlertFired = store::hasAlertFired,
+                clearAlertFired = store::clearAlertFired
+            )
+            if (authExpiryAlert != null && store.markAlertFiredIfNew(authExpiryAlert.dedupKey)) {
+                postAuthExpiredNotification(context, authExpiryAlert)
+            }
+
             val snap = snapshots[acct.accountId] ?: continue
 
             if (settings.thresholdAlertsEnabled) {
@@ -235,6 +285,41 @@ object QuotaAlertManager {
 
     fun buildResetDedupKey(accountId: String, windowId: String, resetsAt: String?): String =
         "reset_done:$accountId:$windowId:$resetsAt"
+
+    fun postAuthExpiredNotification(
+        context: Context,
+        alert: PendingAuthExpiryAlert
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        NotificationChannels.ensureAlertChannel(context)
+        val notificationId = alert.dedupKey.hashCode()
+        val reloginPendingIntent = PendingIntents.openAppForRelogin(
+            context = context,
+            accountId = alert.accountId,
+            requestCode = notificationId
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_ALERTS)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(alert.title)
+            .setContentText(alert.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(reloginPendingIntent)
+            .addAction(0, "다시 로그인", reloginPendingIntent)
+            .build()
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(notificationId, notification)
+    }
 
     fun postPushNotification(
         context: Context,

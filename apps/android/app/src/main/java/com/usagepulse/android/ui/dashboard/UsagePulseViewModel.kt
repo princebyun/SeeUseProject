@@ -11,6 +11,7 @@ import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
+import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
 import com.usagepulse.android.sync.QuotaSyncCoordinator
@@ -115,6 +116,7 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteAccount(accountId: String) {
         store.deleteAccount(accountId)
+        QuotaRepository.getInstance(appContext).removeAccountRuntime(accountId)
         viewModelScope.launch {
             QuotaSyncCoordinator.notifyDataChanged(appContext)
         }

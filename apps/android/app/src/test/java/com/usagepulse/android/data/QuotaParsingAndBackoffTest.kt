@@ -1,8 +1,26 @@
 package com.usagepulse.android.data
 
+import com.usagepulse.android.TestFixtures
+import com.usagepulse.android.core.AuthStatus
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class QuotaParsingAndBackoffTest {
 
@@ -48,5 +66,84 @@ class QuotaParsingAndBackoffTest {
         repeat(5) { assertTrue(within(QuotaRepository.computeBackoffSeconds(null), 60L)) }
         // A long server `Retry-After` is honored as-is.
         assertTrue(within(QuotaRepository.computeBackoffSeconds(3600L), 3600L))
+    }
+
+    @Test
+    fun bodyReadIoExceptionMapsToNetworkErrorInsteadOfCrashing() = runBlocking {
+        val throwingBody = object : ResponseBody() {
+            override fun contentType(): MediaType = "application/json".toMediaType()
+            override fun contentLength(): Long = -1L
+            override fun source(): BufferedSource = object : Source {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    throw IOException("truncated stream")
+                }
+                override fun timeout(): Timeout = Timeout.NONE
+                override fun close() = Unit
+            }.buffer()
+        }
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(throwingBody)
+                    .build()
+            }
+            .build()
+
+        val client = ClaudeQuotaClient(http)
+        val account = TestFixtures.sampleAccount(accountId = "c-io", organizationId = "org-1")
+        val cred = StoredCredential.ClaudeWebCredential("sk-ant-sid-test")
+
+        val caught = try {
+            client.fetchQuota(account, cred)
+            null
+        } catch (e: QuotaFetchException) {
+            e
+        }
+        assertTrue(caught is QuotaFetchException.NetworkError)
+        assertTrue(caught?.message.orEmpty().contains("truncated stream"))
+    }
+
+    @Test
+    fun repositoryDoesNotResurrectAccountDeletedMidPollAndCatchesUnexpectedErrors() = runBlocking {
+        val (_, _, store) = TestFixtures.createStore()
+        val acct = TestFixtures.sampleAccount(accountId = "c-del", organizationId = "org-1")
+        store.upsertAccountWithCredential(acct, StoredCredential.ClaudeWebCredential("sk-ant-sid"))
+
+        // Delete the account mid-flight inside the HTTP call (simulates concurrent user deletion).
+        val deleteMidFlightHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                store.deleteAccount("c-del")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"five_hour":{"utilization":20.0,"resets_at":"2026-12-10T10:00:00Z"}}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = QuotaRepository(store, ClaudeQuotaClient(deleteMidFlightHttp))
+        val updated = repo.refreshAll(isManual = true)
+        assertTrue(updated.isEmpty())
+        assertTrue(store.accountsFlow.value.isEmpty())
+        assertTrue(store.snapshotsFlow.value.isEmpty())
+
+        // Unexpected runtime exception during fetch must not escape refreshAccount.
+        val acct2 = TestFixtures.sampleAccount(accountId = "c-boom", organizationId = "org-2")
+        store.upsertAccountWithCredential(acct2, StoredCredential.ClaudeWebCredential("sk-ant-sid-2"))
+        val boomHttp = OkHttpClient.Builder()
+            .addInterceptor { throw IllegalStateException("unexpected runtime failure") }
+            .build()
+        val repo2 = QuotaRepository(store, ClaudeQuotaClient(boomHttp))
+        val snap = repo2.refreshAccountById("c-boom", isManual = true)
+        assertNotNull(snap)
+        assertTrue(snap!!.isStale)
+        assertEquals(AuthStatus.ERROR, store.accountsFlow.value.first { it.accountId == "c-boom" }.authStatus)
+        assertNull(repo2.refreshAccountById("missing-id", isManual = true))
     }
 }

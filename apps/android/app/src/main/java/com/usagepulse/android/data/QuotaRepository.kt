@@ -7,6 +7,7 @@ import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.ResetTimeFormatter
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
@@ -25,6 +26,10 @@ class QuotaRepository(
 
     @Volatile
     var onPostRefreshHook: ((Map<String, AccountQuotaSnapshot>) -> Unit)? = null
+
+    fun removeAccountRuntime(accountId: String) {
+        runtimeMap.remove(accountId)
+    }
 
     suspend fun refreshAll(isManual: Boolean): List<AccountQuotaSnapshot> {
         val accounts = store.accountsFlow.value
@@ -90,8 +95,13 @@ class QuotaRepository(
 
         val cred = store.getCredential(account.provider, account.accountId)
         if (cred == null) {
-            store.upsertAccountMetadata(account.copy(authStatus = AuthStatus.AUTH_EXPIRED))
-            return markStaleSnapshot(account, "암호화 저장소에 인증 정보가 없습니다.")
+            val updated = store.updateAccountIfPresent(account.accountId) { existing ->
+                existing.copy(authStatus = AuthStatus.AUTH_EXPIRED)
+            } ?: run {
+                runtimeMap.remove(account.accountId)
+                return null
+            }
+            return markStaleSnapshot(updated, "암호화 저장소에 인증 정보가 없습니다.")
         }
 
         return try {
@@ -99,37 +109,57 @@ class QuotaRepository(
                 ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
             val res = claudeClient.fetchQuota(account, webCred)
             val snapshot = res.snapshot
-            val resolvedPlan = if (
-                account.planLabel.isNullOrBlank() ||
-                account.planLabel == DEFAULT_CLAUDE_PLAN_PLACEHOLDER
-            ) {
-                res.discoveredPlanLabel ?: account.planLabel
-            } else {
-                account.planLabel
-            }
-
-            store.upsertAccountMetadata(
-                account.copy(
+            val updated = store.updateAccountIfPresent(account.accountId) { existing ->
+                val resolvedPlan = if (
+                    existing.planLabel.isNullOrBlank() ||
+                    existing.planLabel == DEFAULT_CLAUDE_PLAN_PLACEHOLDER
+                ) {
+                    res.discoveredPlanLabel ?: existing.planLabel
+                } else {
+                    existing.planLabel
+                }
+                existing.copy(
                     authStatus = AuthStatus.ACTIVE,
                     backoffUntil = null,
                     lastSuccessAt = snapshot.fetchedAt,
-                    organizationId = res.discoveredOrgId ?: account.organizationId,
+                    organizationId = res.discoveredOrgId ?: existing.organizationId,
                     planLabel = resolvedPlan
                 )
-            )
-            store.saveSnapshot(snapshot)
-            snapshot
-        } catch (err: QuotaFetchException) {
-            val updatedAccount = when (err) {
-                is QuotaFetchException.RateLimited ->
-                    accountWithBackoff(account, AuthStatus.RATE_LIMITED, nowMs, err.retryAfterSeconds)
-                is QuotaFetchException.AuthExpired ->
-                    account.copy(authStatus = AuthStatus.AUTH_EXPIRED, backoffUntil = null)
-                else ->
-                    accountWithBackoff(account, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
+            } ?: run {
+                runtimeMap.remove(account.accountId)
+                return null
             }
-            store.upsertAccountMetadata(updatedAccount)
-            markStaleSnapshot(account, err.message ?: "조회 오류")
+            if (store.saveSnapshotIfAccountExists(snapshot)) {
+                snapshot
+            } else {
+                runtimeMap.remove(updated.accountId)
+                null
+            }
+        } catch (err: QuotaFetchException) {
+            val updated = store.updateAccountIfPresent(account.accountId) { existing ->
+                when (err) {
+                    is QuotaFetchException.RateLimited ->
+                        accountWithBackoff(existing, AuthStatus.RATE_LIMITED, nowMs, err.retryAfterSeconds)
+                    is QuotaFetchException.AuthExpired ->
+                        existing.copy(authStatus = AuthStatus.AUTH_EXPIRED, backoffUntil = null)
+                    else ->
+                        accountWithBackoff(existing, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
+                }
+            } ?: run {
+                runtimeMap.remove(account.accountId)
+                return null
+            }
+            markStaleSnapshot(updated, err.message ?: "조회 오류")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val updated = store.updateAccountIfPresent(account.accountId) { existing ->
+                accountWithBackoff(existing, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
+            } ?: run {
+                runtimeMap.remove(account.accountId)
+                return null
+            }
+            markStaleSnapshot(updated, e.message ?: "예기치 않은 조회 오류")
         }
     }
 
@@ -149,7 +179,7 @@ class QuotaRepository(
     private fun markStaleSnapshot(
         account: ProviderAccount,
         errorMsg: String
-    ): AccountQuotaSnapshot {
+    ): AccountQuotaSnapshot? {
         val existing = store.snapshotsFlow.value[account.accountId]
         val stale = existing?.copy(isStale = true, errorMessage = errorMsg)
             ?: AccountQuotaSnapshot(
@@ -161,8 +191,12 @@ class QuotaRepository(
                 isStale = true,
                 errorMessage = errorMsg
             )
-        store.saveSnapshot(stale)
-        return stale
+        return if (store.saveSnapshotIfAccountExists(stale)) {
+            stale
+        } else {
+            runtimeMap.remove(account.accountId)
+            null
+        }
     }
 
     companion object {

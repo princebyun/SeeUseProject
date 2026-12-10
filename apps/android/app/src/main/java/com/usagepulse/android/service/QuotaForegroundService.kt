@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.usagepulse.android.core.AccountQuotaSnapshot
@@ -22,6 +23,7 @@ import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.notification.NotificationChannels
 import com.usagepulse.android.notification.PendingIntents
 import com.usagepulse.android.sync.QuotaSyncCoordinator
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,7 +37,11 @@ import java.time.Instant
 
 class QuotaForegroundService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Unhandled error in QuotaForegroundService", throwable)
+    }
+    private val serviceScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + serviceExceptionHandler)
     private var pollingJob: Job? = null
 
     private lateinit var store: SecureAccountStore
@@ -239,6 +245,7 @@ class QuotaForegroundService : Service() {
     }
 
     companion object {
+        private const val TAG = "QuotaForegroundService"
         const val CHANNEL_ID_STATUS_HEADER = NotificationChannels.STATUS_HEADER
         const val NOTIFICATION_ID_PRIMARY = 1001
         private const val LEGACY_NOTIFICATION_ID_DUAL_SLOT = 1002

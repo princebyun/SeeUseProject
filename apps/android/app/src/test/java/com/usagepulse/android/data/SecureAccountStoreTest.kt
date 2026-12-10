@@ -189,4 +189,24 @@ class SecureAccountStoreTest {
         assertFalse(metadataBackend.getString("accounts_v1").orEmpty().contains("g-legacy"))
         assertFalse(metadataBackend.getString("snapshots_v1").orEmpty().contains("g-legacy"))
     }
+
+    @Test
+    fun updateAccountIfPresentAndSaveSnapshotIfExistsNeverResurrectDeletedAccount() {
+        val (_, _, store) = TestFixtures.createStore()
+        val acct = TestFixtures.sampleAccount(accountId = "c-race", alias = "Before")
+        store.upsertAccountMetadata(acct)
+
+        val renamed = store.updateAccountIfPresent("c-race") { it.copy(alias = "After") }
+        assertEquals("After", renamed?.alias)
+
+        val snap = TestFixtures.sampleSnapshot(accountId = "c-race")
+        assertTrue(store.saveSnapshotIfAccountExists(snap))
+        assertTrue(store.snapshotsFlow.value.containsKey("c-race"))
+
+        assertTrue(store.deleteAccount("c-race"))
+        assertNull(store.updateAccountIfPresent("c-race") { it.copy(alias = "Ghost") })
+        assertFalse(store.saveSnapshotIfAccountExists(snap))
+        assertTrue(store.accountsFlow.value.isEmpty())
+        assertTrue(store.snapshotsFlow.value.isEmpty())
+    }
 }

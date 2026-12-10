@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
 import java.time.Instant
 
 sealed class QuotaFetchException(message: String) : Exception(message) {
@@ -101,7 +102,11 @@ class ClaudeQuotaClient(
                     else -> throw QuotaFetchException.NetworkError("HTTP $code")
                 }
             }
-            return r.body?.string() ?: throw QuotaFetchException.ParseError("빈 응답 본문")
+            return try {
+                r.body?.string() ?: throw QuotaFetchException.ParseError("빈 응답 본문")
+            } catch (e: IOException) {
+                throw QuotaFetchException.NetworkError(e.message ?: "응답 본문 읽기 실패")
+            }
         }
     }
 

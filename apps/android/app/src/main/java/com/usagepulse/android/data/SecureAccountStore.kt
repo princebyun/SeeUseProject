@@ -178,6 +178,25 @@ class SecureAccountStore(
         return account
     }
 
+    /**
+     * Updates an existing account in place and persists `accounts_v1` (AD-2).
+     * Returns `null` without writing when [accountId] is absent (e.g., deleted concurrently),
+     * preventing in-flight refreshes from resurrecting removed accounts as ghost cards.
+     */
+    @Synchronized
+    fun updateAccountIfPresent(
+        accountId: String,
+        transform: (ProviderAccount) -> ProviderAccount
+    ): ProviderAccount? {
+        val current = _accountsFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.accountId == accountId }
+        if (idx < 0) return null
+        val updated = transform(current[idx])
+        current[idx] = updated
+        persistAccounts(current)
+        return updated
+    }
+
     @Synchronized
     fun deleteAccount(accountId: String): Boolean {
         val current = _accountsFlow.value.toMutableList()
@@ -198,6 +217,21 @@ class SecureAccountStore(
         val next = _snapshotsFlow.value.toMutableMap()
         next[snapshot.accountId] = snapshot
         persistSnapshots(next)
+    }
+
+    /**
+     * Persists [snapshot] only if its account still exists in `accounts_v1` (AD-2).
+     * Returns `false` without writing if the account was deleted.
+     */
+    @Synchronized
+    fun saveSnapshotIfAccountExists(snapshot: AccountQuotaSnapshot): Boolean {
+        if (_accountsFlow.value.none { it.accountId == snapshot.accountId }) {
+            return false
+        }
+        val next = _snapshotsFlow.value.toMutableMap()
+        next[snapshot.accountId] = snapshot
+        persistSnapshots(next)
+        return true
     }
 
     @Synchronized

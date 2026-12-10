@@ -5,6 +5,9 @@ use chrono::{DateTime, TimeZone};
 pub const WARNING_THRESHOLD_PERCENT: f64 = 70.0;
 pub const CRITICAL_THRESHOLD_PERCENT: f64 = 85.0;
 pub const DEFAULT_TRAY_TOOLTIP: &str = "UsagePulse — AI Quota & Token Monitor";
+/// Windows `NOTIFYICONDATAW.szTip` holds 128 UTF-16 code units including the NUL terminator.
+pub const MAX_TRAY_TOOLTIP_UTF16_UNITS: usize = 127;
+const MAX_ACCOUNT_ALIAS_UTF16_UNITS: usize = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThresholdLevel {
@@ -102,11 +105,139 @@ pub fn format_tray_tooltip_with_refresh(
     mode: QuotaDisplayMode,
     last_refreshed: Option<&str>,
 ) -> String {
-    let base = format_tray_tooltip(peak_used, mode);
-    match last_refreshed {
-        Some(label) => format!("{base}\n마지막 갱신 {label}"),
-        None => base,
+    format_tray_tooltip_breakdown(peak_used, mode, &[], last_refreshed)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrayAccountSummary {
+    pub alias: String,
+    /// Primary `(short_label, used_percent)` entries (typically `5h` and `7d`), already excluding
+    /// stale-past-reset windows per `UI_DATA_SPEC.md` §3.4.
+    pub windows: Vec<(String, f64)>,
+    pub all_stale_past_reset: bool,
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// Truncates `text` cleanly on Unicode scalar boundaries so `encode_utf16().count() <= max_units`,
+/// appending `…` when truncated (T19.4).
+pub fn truncate_utf16(text: &str, max_units: usize) -> String {
+    if utf16_len(text) <= max_units {
+        return text.to_string();
     }
+    if max_units == 0 {
+        return String::new();
+    }
+    let ellipsis = '…';
+    let ellipsis_units = ellipsis.len_utf16();
+    let budget = max_units.saturating_sub(ellipsis_units);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let units = ch.len_utf16();
+        if used + units > budget {
+            break;
+        }
+        out.push(ch);
+        used += units;
+    }
+    out.push(ellipsis);
+    out
+}
+
+fn format_tray_account_line(entry: &TrayAccountSummary, mode: QuotaDisplayMode) -> Option<String> {
+    let alias = truncate_utf16(entry.alias.trim(), MAX_ACCOUNT_ALIAS_UTF16_UNITS);
+    if !entry.windows.is_empty() {
+        let parts: Vec<String> = entry
+            .windows
+            .iter()
+            .map(|(short, used)| {
+                let dp = resolve_display_percent(*used, mode);
+                format!("{short} {}%", dp.rounded)
+            })
+            .collect();
+        return Some(format!("{alias}: {}", parts.join(" · ")));
+    }
+    if entry.all_stale_past_reset {
+        return Some(format!("{alias}: 리셋 지남"));
+    }
+    None
+}
+
+/// Builds a multi-line Windows tray tooltip containing the peak summary header, per-account
+/// `5h`/`7d` breakdown lines, and `마지막 갱신 HH:MM` footer, strictly capped at
+/// `MAX_TRAY_TOOLTIP_UTF16_UNITS` (127 UTF-16 code units, T19.4).
+pub fn format_tray_tooltip_breakdown(
+    peak_used: Option<f64>,
+    mode: QuotaDisplayMode,
+    accounts: &[TrayAccountSummary],
+    last_refreshed: Option<&str>,
+) -> String {
+    let header = format_tray_tooltip(peak_used, mode);
+    let footer = last_refreshed.map(|label| format!("마지막 갱신 {label}"));
+
+    let account_lines: Vec<String> = accounts
+        .iter()
+        .filter_map(|entry| format_tray_account_line(entry, mode))
+        .collect();
+
+    if account_lines.is_empty() {
+        let base = match footer {
+            Some(ref f) => format!("{header}\n{f}"),
+            None => header,
+        };
+        return truncate_utf16(&base, MAX_TRAY_TOOLTIP_UTF16_UNITS);
+    }
+
+    let footer_cost = footer.as_ref().map(|f| 1 + utf16_len(f)).unwrap_or(0);
+    let mut lines: Vec<String> = vec![header];
+    let mut current_units = utf16_len(&lines[0]);
+
+    for (idx, line) in account_lines.iter().enumerate() {
+        let remaining_all_cost: usize = account_lines[idx..]
+            .iter()
+            .map(|l| 1 + utf16_len(l))
+            .sum();
+        if current_units + remaining_all_cost + footer_cost <= MAX_TRAY_TOOLTIP_UTF16_UNITS {
+            for rem in &account_lines[idx..] {
+                current_units += 1 + utf16_len(rem);
+                lines.push(rem.clone());
+            }
+            break;
+        }
+
+        let remaining_after = account_lines.len() - idx - 1;
+        let line_cost = 1 + utf16_len(line);
+        let overflow_reserve = if remaining_after > 0 {
+            1 + utf16_len(&format!("외 {remaining_after}개 계정"))
+        } else {
+            0
+        };
+
+        if current_units + line_cost + overflow_reserve + footer_cost
+            <= MAX_TRAY_TOOLTIP_UTF16_UNITS
+        {
+            current_units += line_cost;
+            lines.push(line.clone());
+        } else {
+            let skipped = account_lines.len() - idx;
+            let more_line = format!("외 {skipped}개 계정");
+            if current_units + 1 + utf16_len(&more_line) + footer_cost
+                <= MAX_TRAY_TOOLTIP_UTF16_UNITS
+            {
+                lines.push(more_line);
+            }
+            break;
+        }
+    }
+
+    if let Some(f) = footer {
+        lines.push(f);
+    }
+
+    truncate_utf16(&lines.join("\n"), MAX_TRAY_TOOLTIP_UTF16_UNITS)
 }
 
 #[cfg(test)]
@@ -183,5 +314,78 @@ mod tests {
             format_tray_tooltip(None, QuotaDisplayMode::Used),
             DEFAULT_TRAY_TOOLTIP
         );
+    }
+
+    #[test]
+    fn tray_tooltip_breakdown_formats_accounts_and_enforces_127_utf16_limit() {
+        let accounts = vec![
+            TrayAccountSummary {
+                alias: "Personal".to_string(),
+                windows: vec![("5h".to_string(), 62.4), ("7d".to_string(), 40.6)],
+                all_stale_past_reset: false,
+            },
+            TrayAccountSummary {
+                alias: "Antigravity".to_string(),
+                windows: vec![("5h".to_string(), 35.0), ("7d".to_string(), 20.0)],
+                all_stale_past_reset: false,
+            },
+        ];
+
+        let tip_used = format_tray_tooltip_breakdown(
+            Some(62.4),
+            QuotaDisplayMode::Used,
+            &accounts,
+            Some("14:32"),
+        );
+        assert_eq!(
+            tip_used,
+            "UsagePulse — 최고 사용률 62%\nPersonal: 5h 62% · 7d 41%\nAntigravity: 5h 35% · 7d 20%\n마지막 갱신 14:32"
+        );
+        assert!(tip_used.encode_utf16().count() <= MAX_TRAY_TOOLTIP_UTF16_UNITS);
+
+        // Remaining mode flips percentages while keeping structure intact.
+        let tip_rem = format_tray_tooltip_breakdown(
+            Some(62.4),
+            QuotaDisplayMode::Remaining,
+            &accounts[..1],
+            Some("14:32"),
+        );
+        assert_eq!(
+            tip_rem,
+            "UsagePulse — 최소 잔여율 38%\nPersonal: 5h 38% · 7d 59%\n마지막 갱신 14:32"
+        );
+
+        // Many accounts with long Korean + surrogate-pair emoji names stay <= 127 UTF-16 units
+        // and preserve the refresh footer + overflow summary.
+        let many: Vec<TrayAccountSummary> = (1..=8)
+            .map(|i| TrayAccountSummary {
+                alias: format!("🚀 아주긴계정이름테스트_{i}"),
+                windows: vec![("5h".to_string(), 55.0), ("7d".to_string(), 80.0)],
+                all_stale_past_reset: false,
+            })
+            .collect();
+        let bounded = format_tray_tooltip_breakdown(
+            Some(80.0),
+            QuotaDisplayMode::Used,
+            &many,
+            Some("12/10 14:32"),
+        );
+        assert!(
+            bounded.encode_utf16().count() <= MAX_TRAY_TOOLTIP_UTF16_UNITS,
+            "UTF-16 units exceeded 127: {} ({bounded})",
+            bounded.encode_utf16().count()
+        );
+        assert!(bounded.contains("외 "));
+        assert!(bounded.ends_with("마지막 갱신 12/10 14:32"));
+
+        // Stale-past-reset account displays `리셋 지남` cleanly.
+        let stale = vec![TrayAccountSummary {
+            alias: "Work".to_string(),
+            windows: Vec::new(),
+            all_stale_past_reset: true,
+        }];
+        let stale_tip = format_tray_tooltip_breakdown(None, QuotaDisplayMode::Used, &stale, None);
+        assert!(stale_tip.contains("Work: 리셋 지남"));
+        assert!(stale_tip.encode_utf16().count() <= MAX_TRAY_TOOLTIP_UTF16_UNITS);
     }
 }

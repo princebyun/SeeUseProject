@@ -1,11 +1,11 @@
 use crate::events::poll_and_broadcast;
 use crate::models::{
     AccountQuotaSnapshot, AuthStatus, PersistedState, ProviderAccount, QuotaDisplayMode,
-    QuotaWindow,
+    QuotaWindow, WindowKind,
 };
 use crate::quota_display::{
-    evaluate_threshold, format_short_local_time, format_tray_tooltip_with_refresh,
-    resolve_display_percent,
+    evaluate_threshold, format_short_local_time, format_tray_tooltip_breakdown,
+    resolve_display_percent, TrayAccountSummary,
 };
 use chrono::{DateTime, Local, Utc};
 use crate::widget::{
@@ -227,14 +227,70 @@ pub fn latest_fetched_at(state: &PersistedState) -> Option<DateTime<Utc>> {
         .max()
 }
 
+/// Collects per-account `5h`/`7d` breakdown entries for the tray tooltip, honoring §3.4
+/// stale-past-reset exclusion (T19.4).
+pub fn collect_tray_account_summaries(
+    state: &PersistedState,
+    now: DateTime<Utc>,
+) -> Vec<TrayAccountSummary> {
+    state
+        .accounts
+        .iter()
+        .filter(|a| a.enabled)
+        .filter_map(|acct| {
+            let snap = state.snapshots.get(&acct.account_id)?;
+            let primary: Vec<&QuotaWindow> = snap
+                .windows
+                .iter()
+                .filter(|w| w.window_kind.counts_toward_peak())
+                .collect();
+            if primary.is_empty() {
+                return None;
+            }
+            let active: Vec<&QuotaWindow> = primary
+                .iter()
+                .copied()
+                .filter(|w| !is_window_stale_past_reset(acct, snap, w, now))
+                .collect();
+
+            let mut selected: Vec<(String, f64)> = Vec::new();
+            if let Some(w5h) = active.iter().find(|w| w.window_kind == WindowKind::Rolling5h) {
+                selected.push((w5h.short_label.clone(), w5h.used_percent));
+            }
+            if let Some(w7d) = active.iter().find(|w| {
+                w.window_kind == WindowKind::Weekly7d
+                    && (w.model_tag.is_none()
+                        || w.window_id == "seven_day"
+                        || w.window_id == "antigravity_gemini_weekly")
+            }) {
+                selected.push((w7d.short_label.clone(), w7d.used_percent));
+            }
+            if selected.is_empty() {
+                for w in active.iter().take(2) {
+                    selected.push((w.short_label.clone(), w.used_percent));
+                }
+            }
+
+            let is_stale = snap.is_stale || acct.auth_status != AuthStatus::Active;
+            Some(TrayAccountSummary {
+                alias: acct.alias.clone(),
+                all_stale_past_reset: is_stale && selected.is_empty(),
+                windows: selected,
+            })
+        })
+        .collect()
+}
+
 fn build_tray_icon_and_tooltip(state: &PersistedState) -> (Image<'static>, String) {
-    let peak = compute_peak_used_across_accounts(state);
+    let now_utc = Utc::now();
+    let peak = compute_peak_used_across_accounts_at(state, now_utc);
     let mode = state.settings.quota_display_mode;
     let rgba = render_tray_badge_rgba(peak, mode);
     let icon = Image::new_owned(rgba, ICON_SIZE as u32, ICON_SIZE as u32);
     let last_refreshed = latest_fetched_at(state)
         .map(|dt| format_short_local_time(&dt.with_timezone(&Local), &Local::now()));
-    let tooltip = format_tray_tooltip_with_refresh(peak, mode, last_refreshed.as_deref());
+    let summaries = collect_tray_account_summaries(state, now_utc);
+    let tooltip = format_tray_tooltip_breakdown(peak, mode, &summaries, last_refreshed.as_deref());
     (icon, tooltip)
 }
 
@@ -432,10 +488,18 @@ mod tests {
 
         // Stale past-reset 95% 5h window is ignored -> effective tray peak is 35%.
         assert_eq!(compute_peak_used_across_accounts_at(&state, now), Some(35.0));
+        let partial_summaries = collect_tray_account_summaries(&state, now);
+        assert_eq!(partial_summaries.len(), 1);
+        assert_eq!(partial_summaries[0].windows, vec![("7d".to_string(), 35.0)]);
+        assert!(!partial_summaries[0].all_stale_past_reset);
 
-        // If ALL primary windows are stale past reset -> tray peak is None ("--").
+        // If ALL primary windows are stale past reset -> tray peak is None ("--") and summary flags `리셋 지남`.
         state.snapshots.get_mut("c1").unwrap().windows[1].resets_at =
             Some("2026-12-10T09:00:00Z".to_string());
         assert_eq!(compute_peak_used_across_accounts_at(&state, now), None);
+        let stale_summaries = collect_tray_account_summaries(&state, now);
+        assert_eq!(stale_summaries.len(), 1);
+        assert!(stale_summaries[0].windows.is_empty());
+        assert!(stale_summaries[0].all_stale_past_reset);
     }
 }

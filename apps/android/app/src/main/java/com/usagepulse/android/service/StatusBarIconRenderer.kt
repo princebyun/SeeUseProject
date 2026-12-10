@@ -39,7 +39,7 @@ object StatusBarIconRenderer {
         } else {
             null
         }
-        val numberText = resolved?.roundedPercent?.toString() ?: "--"
+        val numberText = computeDisplayNumberText(usedPercent, displayMode)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER

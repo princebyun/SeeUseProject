@@ -132,12 +132,18 @@ export function formatCountdown(diffMs: number): CountdownStrings {
   return { compact: base, withSuffix: `${base} 후` };
 }
 
-function toEpochMs(input: Date | number | string): number {
+export function toEpochMs(input: Date | number | string): number {
   return typeof input === "number"
     ? input
     : typeof input === "string"
       ? Date.parse(input)
       : input.getTime();
+}
+
+export function parseIsoEpochMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const parsed = Date.parse(iso);
+  return Number.isNaN(parsed) ? null : parsed;
 }
 
 function isShortTermWindow(windowKind: WindowKind): boolean {
@@ -160,9 +166,8 @@ export function formatResetFull(
   nowInput: Date | number | string = Date.now(),
   timeZone?: string,
 ): string {
-  if (!resetIso) return "리셋 시각 미정";
-  const resetMs = Date.parse(resetIso);
-  if (Number.isNaN(resetMs)) return "리셋 시각 미정";
+  const resetMs = parseIsoEpochMs(resetIso);
+  if (resetMs === null) return "리셋 시각 미정";
 
   const nowMs = toEpochMs(nowInput);
 
@@ -202,9 +207,8 @@ export function formatResetCompact(
   nowInput: Date | number | string = Date.now(),
   timeZone?: string,
 ): string {
-  if (!resetIso) return "-";
-  const resetMs = Date.parse(resetIso);
-  if (Number.isNaN(resetMs)) return "-";
+  const resetMs = parseIsoEpochMs(resetIso);
+  if (resetMs === null) return "-";
 
   const nowMs = toEpochMs(nowInput);
 
@@ -245,11 +249,9 @@ export function isResetPast(
   resetIso: string | null | undefined,
   nowInput: Date | number | string = Date.now(),
 ): boolean {
-  if (!resetIso) return false;
-  const resetMs = Date.parse(resetIso);
-  if (Number.isNaN(resetMs)) return false;
-  const nowMs = toEpochMs(nowInput);
-  return resetMs < nowMs;
+  const resetMs = parseIsoEpochMs(resetIso);
+  if (resetMs === null) return false;
+  return resetMs < toEpochMs(nowInput);
 }
 
 /**
@@ -262,9 +264,8 @@ export function formatShortLocalTime(
   nowInput: Date | number | string = Date.now(),
   timeZone?: string,
 ): string | null {
-  if (!iso) return null;
-  const targetMs = Date.parse(iso);
-  if (Number.isNaN(targetMs)) return null;
+  const targetMs = parseIsoEpochMs(iso);
+  if (targetMs === null) return null;
   const nowMs = toEpochMs(nowInput);
   const nowParts = extractZonedParts(nowMs, timeZone);
   const targetParts = extractZonedParts(targetMs, timeZone);

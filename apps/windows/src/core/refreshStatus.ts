@@ -3,21 +3,17 @@ import type {
   AccountQuotaSnapshot,
   ProviderAccount,
 } from "../types/models";
-import { formatShortLocalTime } from "./resetFormatter";
+import {
+  formatShortLocalTime,
+  parseIsoEpochMs,
+  toEpochMs,
+} from "./resetFormatter";
 import { MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS } from "./settingsLimits";
 
 /**
  * Refresh status formatting per UI_DATA_SPEC.md §7 (Phase 13): lets users see that
  * automatic refresh runs at the chosen interval even when quota values do not change.
  */
-
-function toMs(input: Date | number | string): number {
-  return typeof input === "number"
-    ? input
-    : typeof input === "string"
-      ? Date.parse(input)
-      : input.getTime();
-}
 
 /**
  * Returns a snapshot's `fetchedAt` only if a fetch actually succeeded (`UI_DATA_SPEC.md` §7.1, RS-2).
@@ -50,10 +46,9 @@ export function formatRefreshedAgo(
   nowInput: Date | number | string = Date.now(),
   timeZone?: string,
 ): string | null {
-  if (!fetchedAt) return null;
-  const fetchedMs = Date.parse(fetchedAt);
-  if (Number.isNaN(fetchedMs)) return null;
-  const nowMs = toMs(nowInput);
+  const fetchedMs = parseIsoEpochMs(fetchedAt);
+  if (fetchedMs === null) return null;
+  const nowMs = toEpochMs(nowInput);
   const elapsedSec = Math.max(0, Math.floor((nowMs - fetchedMs) / 1000));
 
   if (elapsedSec < 10) return "방금 갱신";
@@ -79,15 +74,14 @@ export function formatNextCheck(
   timeZone?: string,
 ): string | null {
   if (status.pollState === "paused") return "자동 갱신 중지";
-  if (!status.nextPollAt) return null;
-  const nextMs = Date.parse(status.nextPollAt);
-  if (Number.isNaN(nextMs)) return null;
+  const nextMs = parseIsoEpochMs(status.nextPollAt);
+  if (nextMs === null) return null;
 
   if (status.pollState === "backoff") {
     return `${formatShortLocalTime(status.nextPollAt, nowInput, timeZone)} 재시도 대기`;
   }
 
-  const remainingSec = Math.ceil((nextMs - toMs(nowInput)) / 1000);
+  const remainingSec = Math.ceil((nextMs - toEpochMs(nowInput)) / 1000);
   if (remainingSec <= 0) return "확인 중…";
   if (remainingSec < 60) return `다음 확인 ${remainingSec}초 후`;
   const minutes = Math.floor(remainingSec / 60);

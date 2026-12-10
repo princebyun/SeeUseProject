@@ -13,18 +13,17 @@ import {
   formatKoreanMonthOnly,
   formatKrw,
   formatRoi,
-  formatShortLocalTime,
   formatTokenCount,
   formatUsd,
   isResetPast,
   MAX_WIDGET_OPACITY,
   MIN_WIDGET_OPACITY,
+  resolveAccountStatus,
   resolveDisplayPercentage,
   resolveEffectiveFetchedAt,
   SLIDER_MIN_WIDGET_OPACITY,
   WIDGET_RESIZE_GUARD_MIN_HEIGHT,
   WIDGET_RESIZE_GUARD_MIN_WIDTH,
-  type StaleContext,
 } from "../core";
 import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import {
@@ -35,13 +34,12 @@ import {
   startWidgetResizeDragging,
   type WidgetResizeDirection,
 } from "../services/tauriBridge";
-import type { AccountQuotaSnapshot, ProviderAccount } from "../types/models";
 import { QuotaBarWithPace } from "./QuotaBarWithPace";
 import { buildRefreshTooltip, RefreshAgoBadge } from "./RefreshStatusLine";
 import { ResetTimeDisplay } from "./ResetTimeDisplay";
 import { IconButton } from "./ui/IconButton";
-import { NoticeBanner, type NoticeTone } from "./ui/NoticeBanner";
-import { isDeprecatedAuth, ProviderDot } from "./ui/ProviderMeta";
+import { NoticeBanner } from "./ui/NoticeBanner";
+import { ProviderDot } from "./ui/ProviderMeta";
 
 const RESIZE_HANDLES: ReadonlyArray<{
   dir: WidgetResizeDirection;
@@ -59,84 +57,6 @@ const RESIZE_HANDLES: ReadonlyArray<{
 
 interface FloatingWidgetViewProps {
   pulse: UsagePulseState;
-}
-
-interface WidgetStaleInfo {
-  badgeText: string;
-  bannerText: string;
-  badgeClass: string;
-  bannerTone: NoticeTone;
-  staleContext: StaleContext;
-}
-
-function buildWidgetStaleInfo(
-  acct: ProviderAccount,
-  snap: AccountQuotaSnapshot | undefined,
-  nowMs: number,
-): WidgetStaleInfo | null {
-  const isNonFresh = Boolean(snap?.isStale || acct.authStatus !== "active");
-  if (!isNonFresh) return null;
-
-  const lastSuccess = formatShortLocalTime(acct.lastSuccessAt, nowMs);
-  const retryTime = formatShortLocalTime(acct.backoffUntil, nowMs);
-  const staleContext: StaleContext = {
-    isStale: true,
-    authStatus: acct.authStatus,
-    authMethod: acct.authMethod,
-    provider: acct.provider,
-    backoffUntil: acct.backoffUntil,
-    errorMessage: snap?.errorMessage,
-  };
-
-  if (acct.authStatus === "rate_limited") {
-    const parts = [
-      lastSuccess ? `마지막 ${lastSuccess}` : null,
-      retryTime ? `${retryTime} 재시도` : "자동 재시도 대기",
-    ].filter(Boolean);
-    return {
-      badgeText: "429",
-      bannerText: `429 요청 제한 · ${parts.join(" · ")}`,
-      badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-      bannerTone: "amber",
-      staleContext,
-    };
-  }
-
-  if (acct.authStatus === "auth_expired") {
-    const msg = isDeprecatedAuth(acct.authMethod)
-      ? "지원 종료 · 계정 삭제 필요"
-      : "인증 만료 · 다시 로그인 필요";
-    return {
-      badgeText: "만료",
-      bannerText: lastSuccess ? `${msg} · 마지막 ${lastSuccess}` : msg,
-      badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-      bannerTone: "rose",
-      staleContext,
-    };
-  }
-
-  if (acct.authStatus === "error") {
-    const parts = [
-      lastSuccess ? `마지막 ${lastSuccess}` : null,
-      retryTime ? `${retryTime} 재시도` : "연결 확인 후 재시도",
-    ].filter(Boolean);
-    return {
-      badgeText: "오류",
-      bannerText: `조회 오류 · ${parts.join(" · ")}`,
-      badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-      bannerTone: "rose",
-      staleContext,
-    };
-  }
-
-  const baseMsg = snap?.errorMessage || "이전 스냅샷 표시 중";
-  return {
-    badgeText: "지연",
-    bannerText: lastSuccess ? `${baseMsg} · 마지막 ${lastSuccess}` : baseMsg,
-    badgeClass: "border-sky-500/40 bg-sky-500/15 text-sky-300",
-    bannerTone: "sky",
-    staleContext,
-  };
 }
 
 export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
@@ -306,7 +226,11 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             ) : (
               enabledAccounts.map((acct) => {
                 const snap = snapshots[acct.accountId];
-                const staleInfo = buildWidgetStaleInfo(acct, snap, nowMs);
+                const acctStatus = resolveAccountStatus(acct, snap, nowMs);
+                const banner = acctStatus.banner;
+                const staleCtx = acctStatus.isNonFresh
+                  ? acctStatus.staleContext
+                  : undefined;
                 const win5h = snap?.windows[0];
                 const win7d = snap?.windows[1];
                 const p1 = win5h
@@ -322,15 +246,15 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                     )
                   : null;
                 const win5hStalePast = Boolean(
-                  staleInfo && win5h && isResetPast(win5h.resetsAt, nowMs),
+                  acctStatus.isNonFresh && win5h && isResetPast(win5h.resetsAt, nowMs),
                 );
                 const win7dStalePast = Boolean(
-                  staleInfo && win7d && isResetPast(win7d.resetsAt, nowMs),
+                  acctStatus.isNonFresh && win7d && isResetPast(win7d.resetsAt, nowMs),
                 );
 
                 // T13.3: hover shows last refreshed / next check / interval (UI_DATA_SPEC.md §7).
                 const rowTitle = [
-                  staleInfo?.bannerText,
+                  banner?.widgetBannerText,
                   ...buildRefreshTooltip(
                     resolveEffectiveFetchedAt(snap),
                     pollStatuses[acct.accountId],
@@ -351,12 +275,12 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                     <span className="max-w-[68px] truncate font-medium text-slate-200">
                       {acct.alias}
                     </span>
-                    {staleInfo && (
+                    {banner && (
                       <span
                         data-testid={`widget-stale-badge-${acct.accountId}`}
-                        className={`rounded border px-1 py-0.2 text-[9px] font-semibold ${staleInfo.badgeClass}`}
+                        className={`rounded border px-1 py-0.2 text-[9px] font-semibold ${banner.widgetBadgeClass}`}
                       >
-                        {staleInfo.badgeText}
+                        {banner.widgetBadgeText}
                       </span>
                     )}
                     {p1 && win5h ? (
@@ -384,7 +308,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                           variant="inline"
                           compactMode={settings.compactResetMode}
                           onToggleCompactMode={toggleCompactResetMode}
-                          staleContext={staleInfo?.staleContext}
+                          staleContext={staleCtx}
                         />
                       </>
                     ) : (
@@ -401,7 +325,11 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
               {enabledAccounts.map((acct) => {
                 const snap = snapshots[acct.accountId];
-                const staleInfo = buildWidgetStaleInfo(acct, snap, nowMs);
+                const acctStatus = resolveAccountStatus(acct, snap, nowMs);
+                const banner = acctStatus.banner;
+                const staleCtx = acctStatus.isNonFresh
+                  ? acctStatus.staleContext
+                  : undefined;
                 return (
                   <div
                     key={acct.accountId}
@@ -428,13 +356,13 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                       </div>
                     </div>
 
-                    {staleInfo && (
+                    {banner && (
                       <NoticeBanner
-                        tone={staleInfo.bannerTone}
+                        tone={banner.tone}
                         size="sm"
                         testId={`widget-stale-banner-${acct.accountId}`}
                       >
-                        {staleInfo.bannerText}
+                        {banner.widgetBannerText}
                       </NoticeBanner>
                     )}
 
@@ -448,7 +376,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
                         compactResetMode={settings.compactResetMode}
                         onToggleCompactResetMode={toggleCompactResetMode}
                         showPaceMarker={settings.showPaceMarker}
-                        staleContext={staleInfo?.staleContext}
+                        staleContext={staleCtx}
                       />
                     ))}
                   </div>

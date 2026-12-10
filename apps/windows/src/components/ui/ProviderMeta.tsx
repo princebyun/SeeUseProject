@@ -1,3 +1,4 @@
+import { isDeprecatedAuthMethod } from "../../core/accountStatus";
 import type { AuthMethod, ProviderType } from "../../types/models";
 
 export interface ProviderMeta {
@@ -23,7 +24,7 @@ export const PROVIDER_META: Record<ProviderType, ProviderMeta> = {
 };
 
 export function isDeprecatedAuth(authMethod: AuthMethod): boolean {
-  return authMethod === "oauth_pkce";
+  return isDeprecatedAuthMethod(authMethod);
 }
 
 interface ProviderDotProps {

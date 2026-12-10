@@ -29,11 +29,14 @@ import {
   formatStalePastResetLabel,
   isResetPast,
   MIN_POLLING_INTERVAL_SECONDS,
+  parseIsoEpochMs,
+  resolveAccountStatus,
   resolveDisplayPercentage,
+  toEpochMs,
   toErrorMessage,
 } from "../index";
 import { normalizeSettings } from "../../services/tauriBridge";
-import type { AccountPollStatus } from "../../types/models";
+import type { AccountPollStatus, ProviderAccount } from "../../types/models";
 import pricingJson from "../../../../../shared/pricing.json";
 
 describe("UI_DATA_SPEC.md Canonical Vectors (Asia/Seoul KST)", () => {
@@ -433,5 +436,59 @@ describe("UI_DATA_SPEC.md §7 Refresh Status (Asia/Seoul KST)", () => {
     expect(CLAUDE_CODE_RATE_LIMIT_TIP).toBe(
       "Claude Code 연결은 요청 제한이 엄격해 최소 1분 간격으로 조회합니다. 더 자주 갱신하려면 계정 관리 → Claude 내장 WebView 로그인(claude.ai)으로 연결해 보세요.",
     );
+  });
+
+  it("parses ISO timestamps via shared helper and resolves unified account statuses (WK-4 / WC-1)", () => {
+    expect(parseIsoEpochMs("2026-12-07T05:48:00Z")).toBe(Date.parse("2026-12-07T05:48:00Z"));
+    expect(parseIsoEpochMs(null)).toBeNull();
+    expect(parseIsoEpochMs("invalid")).toBeNull();
+    expect(toEpochMs(new Date("2026-12-07T05:48:00Z"))).toBe(Date.parse("2026-12-07T05:48:00Z"));
+
+    const nowMs = Date.parse("2026-12-07T05:48:00Z");
+    const baseAcct: ProviderAccount = {
+      accountId: "a1",
+      provider: "claude",
+      alias: "Personal",
+      authMethod: "web_session",
+      planLabel: "Claude Pro",
+      monthlySubscriptionUsd: 20,
+      enabled: true,
+      authStatus: "active",
+      createdAt: "2026-12-07T00:00:00Z",
+    };
+    const fresh = resolveAccountStatus(baseAcct, undefined, nowMs, TZ);
+    expect(fresh.isNonFresh).toBe(false);
+    expect(fresh.banner).toBeNull();
+
+    const rateLimited = resolveAccountStatus(
+      {
+        ...baseAcct,
+        authMethod: "cli_oauth",
+        authStatus: "rate_limited",
+        backoffUntil: "2026-12-07T06:00:00Z",
+        lastSuccessAt: "2026-12-07T05:30:00Z",
+      },
+      undefined,
+      nowMs,
+      TZ,
+    );
+    expect(rateLimited.isRateLimitedBackoffActive).toBe(true);
+    expect(rateLimited.banner?.widgetBadgeText).toBe("429");
+    expect(rateLimited.banner?.showClaudeCodeRateLimitTip).toBe(true);
+    expect(rateLimited.banner?.cardText).toContain("15:00 이후 재시도");
+
+    const legacyExpired = resolveAccountStatus(
+      {
+        ...baseAcct,
+        provider: "gemini",
+        authMethod: "oauth_pkce",
+        authStatus: "auth_expired",
+      },
+      undefined,
+      nowMs,
+      TZ,
+    );
+    expect(legacyExpired.banner?.widgetBadgeText).toBe("만료");
+    expect(legacyExpired.banner?.widgetBannerText).toContain("지원 종료");
   });
 });

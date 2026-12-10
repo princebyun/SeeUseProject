@@ -1,0 +1,128 @@
+package com.usagepulse.android.ui.dashboard
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.ThresholdEvaluator
+
+@Composable
+internal fun SettingSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    expandLabel: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = if (expandLabel) Modifier.weight(1f) else Modifier
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+@Composable
+internal fun AddAccountDialog(
+    initialAlias: String,
+    onDismiss: () -> Unit,
+    onChooseClaudeWebView: (String) -> Unit
+) {
+    var alias by rememberSaveable(initialAlias) { mutableStateOf(initialAlias) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Claude 계정 추가") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = alias,
+                    onValueChange = { alias = it },
+                    label = { Text("계정 별칭 (예: Personal, Work)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { onChooseClaudeWebView(alias) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Claude 보안 WebView 로그인")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        }
+    )
+}
+
+@Composable
+internal fun MobileSettingsDialog(
+    settings: AndroidAppSettings,
+    onUpdate: (AndroidAppSettings) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("상태 표시줄 & 알림 설정") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingSwitchRow(
+                    label = "상단 상태 표시줄 실시간 % 표시",
+                    checked = settings.statusBarEnabled,
+                    onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
+                )
+
+                SettingSwitchRow(
+                    label = "소비 속도 기준선(Pace Marker) 표시",
+                    checked = settings.showPaceMarker,
+                    onCheckedChange = { onUpdate(settings.copy(showPaceMarker = it)) },
+                    expandLabel = true
+                )
+
+                HorizontalDivider()
+
+                SettingSwitchRow(
+                    label = "${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의 · ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 알림",
+                    checked = settings.thresholdAlertsEnabled,
+                    onCheckedChange = { onUpdate(settings.copy(thresholdAlertsEnabled = it)) }
+                )
+
+                SettingSwitchRow(
+                    label = "한도 리셋 완료 시각 알림",
+                    checked = settings.resetCompletedAlertsEnabled,
+                    onCheckedChange = { onUpdate(settings.copy(resetCompletedAlertsEnabled = it)) }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        }
+    )
+}

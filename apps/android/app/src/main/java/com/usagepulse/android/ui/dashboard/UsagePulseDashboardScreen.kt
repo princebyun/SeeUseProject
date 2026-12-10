@@ -1,9 +1,7 @@
 package com.usagepulse.android.ui.dashboard
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,31 +12,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,19 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.usagepulse.android.R
 import com.usagepulse.android.auth.ClaudeLoginScreen
-import com.usagepulse.android.core.AccountQuotaSnapshot
-import com.usagepulse.android.core.AndroidAppSettings
-import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
-import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
-import com.usagepulse.android.core.RefreshStatusFormatter
-import com.usagepulse.android.core.ResetTimeFormatter
-import com.usagepulse.android.core.StaleContext
-import com.usagepulse.android.core.ThresholdEvaluator
 import com.usagepulse.android.ui.UsagePulseColors
-import com.usagepulse.android.ui.toComposeColor
 
 @Composable
 fun UsagePulseDashboardScreen(
@@ -72,10 +55,10 @@ fun UsagePulseDashboardScreen(
     val statusBanner by viewModel.statusBanner.collectAsState()
     val nowMs by viewModel.nowEpochMs.collectAsState()
 
-    var showAddDialog by remember { mutableStateOf(false) }
-    var showClaudeWebView by remember { mutableStateOf(false) }
-    var showSettingsDialog by remember { mutableStateOf(false) }
-    var pendingAlias by remember { mutableStateOf(DEFAULT_ACCOUNT_ALIAS) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showClaudeWebView by rememberSaveable { mutableStateOf(false) }
+    var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingAlias by rememberSaveable { mutableStateOf(DEFAULT_ACCOUNT_ALIAS) }
 
     Scaffold(
         modifier = Modifier
@@ -262,30 +245,6 @@ private fun DisplayModeChip(
 }
 
 @Composable
-private fun SettingSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    expandLabel: Boolean = false
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = if (expandLabel) Modifier.weight(1f) else Modifier
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
-    }
-}
-
-@Composable
 private fun EmptyAccountsCard(onAddClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -313,261 +272,4 @@ private fun EmptyAccountsCard(onAddClick: () -> Unit) {
             }
         }
     }
-}
-
-@Composable
-private fun MobileAccountCard(
-    account: ProviderAccount,
-    snapshot: AccountQuotaSnapshot?,
-    displayMode: QuotaDisplayMode,
-    nowEpochMs: Long,
-    showPaceMarker: Boolean,
-    onRefresh: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val staleContext = StaleContext.of(account, snapshot)
-    val effectivePeak = StaleContext.effectivePeakUsedPercent(account, snapshot, nowEpochMs)
-    val hasPrimaryWindow = snapshot?.windows?.any { it.windowKind.countsTowardPeak } == true
-    val allStalePast = staleContext.isStale && hasPrimaryWindow && effectivePeak == null
-    val threshold = ThresholdEvaluator.evaluate(effectivePeak ?: 0.0)
-    val accent = threshold.toComposeColor()
-
-    val backoffUntilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)?.toEpochMilli()
-    val isRateLimitedBackoffActive =
-        account.authStatus == AuthStatus.RATE_LIMITED &&
-            backoffUntilMs != null &&
-            nowEpochMs < backoffUntilMs
-    val lastSuccessText = ResetTimeFormatter.formatShortLocalTime(account.lastSuccessAt, nowEpochMs)
-    val retryTimeText = ResetTimeFormatter.formatShortLocalTime(account.backoffUntil, nowEpochMs)
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (!allStalePast && threshold.isElevated) accent.copy(alpha = 0.5f) else UsagePulseColors.BorderSubtle
-        ),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Pill(
-                        text = account.provider.displayTitle,
-                        backgroundColor = UsagePulseColors.ClaudeBadgeBg,
-                        textColor = UsagePulseColors.ClaudeBadgeFg,
-                        cornerRadius = 6.dp,
-                        horizontalPadding = 8.dp,
-                        verticalPadding = 3.dp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = account.alias,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Pill(
-                        text = if (allStalePast) "리셋 지남" else threshold.labelKo,
-                        backgroundColor = if (allStalePast) {
-                            UsagePulseColors.BorderSubtle
-                        } else {
-                            accent.copy(alpha = 0.16f)
-                        },
-                        textColor = if (allStalePast) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            accent
-                        },
-                        cornerRadius = 999.dp,
-                        horizontalPadding = 8.dp,
-                        verticalPadding = 2.dp
-                    )
-                }
-
-                Row {
-                    IconButton(
-                        onClick = onRefresh,
-                        enabled = !isRateLimitedBackoffActive
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "계정 새로고침")
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "계정 삭제",
-                            tint = UsagePulseColors.ErrorIcon
-                        )
-                    }
-                }
-            }
-
-            when (account.authStatus) {
-                AuthStatus.AUTH_EXPIRED -> {
-                    val suffix = lastSuccessText?.let { " (마지막 성공 $it)" }.orEmpty()
-                    Text(
-                        text = "인증이 만료되었습니다. 계정을 다시 연결해 주세요.$suffix",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = UsagePulseColors.ErrorText
-                    )
-                }
-                AuthStatus.RATE_LIMITED -> {
-                    val parts = listOfNotNull(
-                        lastSuccessText?.let { "마지막 성공 $it" },
-                        retryTimeText?.let { "$it 이후 재시도" } ?: "백오프 후 자동 재시도"
-                    ).joinToString(" · ")
-                    Text(
-                        text = "429 요청 제한 — $parts",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = UsagePulseColors.WarningAmber
-                    )
-                }
-                AuthStatus.ERROR -> {
-                    val parts = listOfNotNull(
-                        lastSuccessText?.let { "마지막 성공 $it" },
-                        retryTimeText?.let { "$it 이후 자동 재시도" } ?: "연결 확인 후 자동 재시도"
-                    ).joinToString(" · ")
-                    Text(
-                        text = "조회 오류 — $parts",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = UsagePulseColors.ErrorText
-                    )
-                }
-                AuthStatus.ACTIVE -> Unit
-            }
-
-            if (snapshot != null && snapshot.windows.isNotEmpty()) {
-                snapshot.windows.forEachIndexed { idx, win ->
-                    if (idx > 0) {
-                        HorizontalDivider(color = UsagePulseColors.BorderSubtle)
-                    }
-                    QuotaGaugeRow(
-                        window = win,
-                        displayMode = displayMode,
-                        nowEpochMs = nowEpochMs,
-                        showPaceMarker = showPaceMarker,
-                        staleContext = staleContext
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = snapshot?.errorMessage ?: "실시간 한도를 조회하는 중입니다...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // UI_DATA_SPEC.md §7.1: last successful refresh time ("마지막 갱신 14:32").
-            RefreshStatusFormatter.formatLastRefreshed(
-                RefreshStatusFormatter.effectiveFetchedAt(snapshot),
-                nowEpochMs
-            )?.let { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.End)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AddAccountDialog(
-    initialAlias: String,
-    onDismiss: () -> Unit,
-    onChooseClaudeWebView: (String) -> Unit
-) {
-    var alias by remember { mutableStateOf(initialAlias) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Claude 계정 추가") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = alias,
-                    onValueChange = { alias = it },
-                    label = { Text("계정 별칭 (예: Personal, Work)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = { onChooseClaudeWebView(alias) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Claude 보안 WebView 로그인")
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("취소") }
-        }
-    )
-}
-
-@Composable
-private fun MobileSettingsDialog(
-    settings: AndroidAppSettings,
-    onUpdate: (AndroidAppSettings) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("상태 표시줄 & 알림 설정") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SettingSwitchRow(
-                    label = "상단 상태 표시줄 실시간 % 표시",
-                    checked = settings.statusBarEnabled,
-                    onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
-                )
-
-                SettingSwitchRow(
-                    label = "소비 속도 기준선(Pace Marker) 표시",
-                    checked = settings.showPaceMarker,
-                    onCheckedChange = { onUpdate(settings.copy(showPaceMarker = it)) },
-                    expandLabel = true
-                )
-
-                HorizontalDivider()
-
-                SettingSwitchRow(
-                    label = "${ThresholdEvaluator.WARNING_ALERT_PERCENT}% 주의 · ${ThresholdEvaluator.CRITICAL_ALERT_PERCENT}% 경고 알림",
-                    checked = settings.thresholdAlertsEnabled,
-                    onCheckedChange = { onUpdate(settings.copy(thresholdAlertsEnabled = it)) }
-                )
-
-                SettingSwitchRow(
-                    label = "한도 리셋 완료 시각 알림",
-                    checked = settings.resetCompletedAlertsEnabled,
-                    onCheckedChange = { onUpdate(settings.copy(resetCompletedAlertsEnabled = it)) }
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("닫기") }
-        }
-    )
 }

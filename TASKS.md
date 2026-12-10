@@ -178,7 +178,7 @@ Legend:
 - [x] **T18.2**: Windows TS copy cleanup (`WK-4`, `XC-1`, `WC-1`, `XC-4`): deduplicate `toEpochMs` and `resetFormatter` parsing, resolve unused `computeDisplayNumberText`, extract core `resolveAccountStatus` shared across `AccountQuotaCard` and `FloatingWidgetView` + Vitest tests.
 - [x] **T18.3**: Cross-platform §3.4 stale rule consolidation (`AD-3`, `XC-3`, `AU-7`): centralize `StaleContext.of` on Android and apply §3.4 stale past-reset handling across Android FGS notification, Glance widgets, and dashboard, plus Windows tray icon/tooltip and card threshold badge + Rust, Vitest & JUnit tests.
 - [x] **T18.4**: Windows UI file split (`WC-8`): split `FloatingWidgetView.tsx` into focused sub-components + `QuotaPercentChip` + Vitest tests.
-- [ ] **T18.5**: Android UI file split (`AU-8`): split `UsagePulseDashboardScreen.kt` into focused composables and extract `AccountStatusFormatter` + JUnit tests.
+- [x] **T18.5**: Android UI file split (`AU-8`): split `UsagePulseDashboardScreen.kt` into focused composables and extract `AccountStatusFormatter` + JUnit tests.
 - [ ] **T18.6**: Windows Rust provider split (`RP-7`): split `providers/antigravity.rs` into `providers/antigravity/{mod,hub,parse,rpc}.rs` + Rust tests.
 - [ ] **T18.7**: Release `v0.2.11` (Android `versionCode = 13`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.10` files per Release Cleanup Rule, and report them.
 

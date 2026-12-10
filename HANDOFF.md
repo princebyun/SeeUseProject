@@ -2,14 +2,14 @@
 
 ## Current Relay Status
 - **Active Agent**: Gemini 4 Neon
-- **Current Task**: **T18.5 (READY)** — Android UI file split (`AU-8`): split `UsagePulseDashboardScreen.kt` into focused composables and extract `AccountStatusFormatter`.
-- **Last Completed**: **T18.4** — Windows UI file split (`WC-8`): split `FloatingWidgetView.tsx` into `components/widget/{QuotaPercentChip,WidgetResizeHandles,WidgetCompactRow,WidgetExpandedCard,WidgetExpandedFooter}.tsx`. Verified `pnpm typecheck` and `pnpm test` 42/42.
+- **Current Task**: **T18.6 (READY)** — Windows Rust provider split (`RP-7`): split `providers/antigravity.rs` into `providers/antigravity/{mod,hub,parse,rpc}.rs` + Rust tests.
+- **Last Completed**: **T18.5** — Android UI file split (`AU-8`): extracted `core/AccountStatusFormatter.kt`, `ui/dashboard/MobileAccountCard.kt`, `ui/dashboard/DashboardDialogs.kt` (using `rememberSaveable` for dialog state/alias input) from `UsagePulseDashboardScreen.kt` and added `AccountStatusFormatterTest.kt`. Verified `.\gradlew.bat --offline testDebugUnitTest compileDebugKotlin` passed.
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the `T16.3` commit & push.
+- **Working Tree State**: clean after the `T18.5` commit & push.
 - **Releases**: `releases/` holds the 3 `v0.2.10` Release-only artifacts built on 2026-12-10 (not tracked in git); `v0.2.9` Setup & APK were deleted per the Release Cleanup Rule (`UsagePulse_Windows_Portable_v0.2.9.exe` remained locked by a live desktop process).
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline`, then read `docs/IMPROVEMENT_AUDIT_HANDOFF.md` §0 and ask the user which items to register in `TASKS.md`.
+- **Next Command**: `cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` before splitting `apps/windows/src-tauri/src/providers/antigravity.rs` into `providers/antigravity/{mod,hub,parse,rpc}.rs` (`T18.6`).
 
 ## Post-`v0.2.9` Audit (2026-12-10, Claude Opus 5.5) — Diagnosis Only
 - **User request**: find refactoring/enhancement points, duplication/abstraction targets, and features worth adopting from reference apps. Full brief: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md) (line numbers at `8e523c5`).

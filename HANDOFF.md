@@ -11,6 +11,23 @@
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
 
+## Galaxy Tab S11 AVF (ARM64 Linux Terminal) + Antigravity CLI APK Build Assessment (2026-12-15, Gemini 4 Neon) — Diagnosis Only
+- **User question**: Whether the current repo is configured to build the Android APK on a Galaxy Tab S11 inside the AVF Linux Terminal (`aarch64` Debian VM) using Antigravity CLI (`agy`).
+- **Conclusion**: **Not yet configured for AVF (`linux/arm64`)** — current config targets Windows x64 and GitHub Actions Ubuntu x86_64. However, `apps/android` is pure Kotlin + Compose (no NDK/C++), so it can build on AVF after minor repo & VM setup.
+- **Already Compatible**:
+  - `apps/android/app/build.gradle.kts`: pure Kotlin + Jetpack Compose + Jetpack Glance (no native NDK code); `assembleRelease` signs with the local `debug` key (`signingConfigs.getByName("debug")`) so the built APK can be sideloaded directly without an external keystore.
+  - `apps/android/gradlew`: clean LF line endings (`CRLF = 0`); `apps/android/local.properties` is `.gitignore`d (no hardcoded Windows SDK path; uses `ANDROID_HOME`).
+  - Antigravity CLI (`agy`): supports `linux/arm64` via official install script (`curl -fsSL https://antigravity.google/cli/install.sh | bash`).
+- **Gaps / Blockers on AVF (`aarch64` Debian)**:
+  1. **ARM64 `aapt2` incompatibility (primary blocker)**: AGP `8.7.3` (`apps/android/gradle/libs.versions.toml`) and Google Android SDK Build-Tools (`36.0.0`) ship Linux `aapt2` as `x86_64` ELF only, failing with `Exec format error` on `aarch64`. No `android.aapt2FromMavenOverride` or `qemu-user-static` + `binfmt_misc` setup script/guide is configured yet.
+  2. **`apps/android/gradlew` lacks executable bit in Git**: tracked as `100644` (not `100755`), causing `Permission denied` on Linux right after clone unless `chmod +x gradlew` is run (currently worked around in `.github/workflows/ci.yml`).
+  3. **Fixed Gradle JVM heap**: `apps/android/gradle.properties` hardcodes `org.gradle.jvmargs=-Xmx3072m`, which risks OOM on AVF VMs with `<= 4GB` RAM unless overridden (e.g., `-Xmx2048m` in `~/.gradle/gradle.properties`).
+  4. **Windows-centric scripts & relay rules**: `scripts/bump-version.ps1` is PowerShell-only, and `AGENTS.md`/`GEMINI.md` assume PowerShell 5.1 + simultaneous Windows (`pnpm tauri build`) and Android release packaging. On AVF, workflows should target `apps/android` only (`./gradlew testDebugUnitTest assembleRelease`) and copy `app-release.apk` to shared Android storage for sideloading.
+- **Proposed Next Steps (not implemented yet — awaiting user go-ahead)**:
+  1. Commit executable bit (`100755`) on `apps/android/gradlew`.
+  2. Add AVF Debian bootstrap script (`scripts/setup-avf-android.sh`) and guide (`docs/AVF_ANDROID_BUILD.md`) covering JDK 17, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), ARM64 `aapt2` workaround (`qemu-user-static` + `binfmt_misc` or `android.aapt2FromMavenOverride`), and `agy` setup.
+  3. Keep per-machine overrides (`org.gradle.jvmargs`, `android.aapt2FromMavenOverride`) in `~/.gradle/gradle.properties` so tracked Gradle files stay clean across Windows, CI, and AVF.
+
 ## Post-`v0.2.9` Audit (2026-12-10, Claude Opus 5.5) — Diagnosis Only
 - **User request**: find refactoring/enhancement points, duplication/abstraction targets, and features worth adopting from reference apps. Full brief: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md) (line numbers at `8e523c5`).
 - **Method**: 26-agent code audit with adversarial verification (109 findings kept, 4 refuted) + 5-agent research over ~38 reference apps (29 ideas, feasibility-checked). Top items re-verified by hand; `shared/pricing.json` checked against the official Claude pricing page on 2026-12-10.

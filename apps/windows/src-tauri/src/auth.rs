@@ -232,7 +232,8 @@ pub fn import_gemini_cli_from_home(
 }
 
 /// Shared registration helper for Claude `web_session` accounts (used by both WebView login and
-/// manual `sessionKey` entry). Stores the secret in the vault and cleans it up if storage upsert fails.
+/// manual `sessionKey` entry). Without a chosen plan the account starts with the placeholder plan,
+/// which the first successful poll replaces with the detected one. Stores the secret in the vault and cleans it up if storage upsert fails.
 #[allow(clippy::too_many_arguments)]
 pub fn register_claude_web_session(
     alias: &str,
@@ -241,7 +242,6 @@ pub fn register_claude_web_session(
     organization_id: Option<String>,
     plan_label: Option<String>,
     monthly_subscription_usd: Option<f64>,
-    default_preset_id: &str,
     storage: &AppStorage,
     vault: &dyn CredentialVault,
 ) -> Result<ProviderAccount, AuthError> {
@@ -261,7 +261,7 @@ pub fn register_claude_web_session(
         .map_err(|e| AuthError::Vault(e.to_string()))?;
 
     let (default_label, default_usd) =
-        embedded_pricing_catalog().preset_label_and_usd(default_preset_id);
+        embedded_pricing_catalog().preset_label_and_usd(PRESET_CLAUDE_PENDING);
     let account = ProviderAccount::new_active(
         account_id.clone(),
         ProviderType::Claude,
@@ -369,7 +369,6 @@ pub fn launch_claude_webview_login(
                     None,
                     selected_plan_label.clone(),
                     selected_monthly_usd,
-                    PRESET_CLAUDE_PENDING,
                     storage.as_ref(),
                     vault.as_ref(),
                 ) {

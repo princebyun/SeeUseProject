@@ -247,9 +247,27 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
       '[data-testid="claude-plan-preset-select"]',
     ) as HTMLSelectElement;
     const optionValues = Array.from(select.options).map((o) => o.value);
-    expect(optionValues).toEqual(["claude_pro", "claude_team", "claude_max_5x"]);
+    expect(optionValues).toEqual([
+      "auto",
+      "claude_pro",
+      "claude_team",
+      "claude_max_5x",
+    ]);
+    expect(select.value).toBe("auto");
     expect(optionValues).not.toContain("gemini_ai_pro");
     expect(optionValues).not.toContain("claude_pending");
+
+    // Untouched select -> no preset, so the first poll detects the plan (T22.6).
+    const loginBtn = view.container.querySelector(
+      '[data-testid="claude-webview-login-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      loginBtn.click();
+    });
+    expect(invokeMock).toHaveBeenCalledWith("open_claude_webview_login", {
+      alias: "Personal",
+      planPresetId: null,
+    });
 
     // Pick `claude_team` and click WebView login -> forwards `{ alias, planPresetId: "claude_team" }`
     await act(async () => {
@@ -262,9 +280,6 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     });
     expect(select.value).toBe("claude_team");
 
-    const loginBtn = view.container.querySelector(
-      '[data-testid="claude-webview-login-btn"]',
-    ) as HTMLButtonElement;
     await act(async () => {
       loginBtn.click();
     });

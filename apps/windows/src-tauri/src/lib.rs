@@ -43,7 +43,7 @@ use tauri::{plugin::TauriPlugin, AppHandle, Manager, State, WindowEvent, Wry};
 use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
     build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics,
-    PricingCatalog, PRESET_CLAUDE_PRO, PRESET_GEMINI_AI_PRO,
+    PricingCatalog, PRESET_GEMINI_AI_PRO,
 };
 use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
@@ -380,7 +380,6 @@ fn add_claude_session_account(
         input.organization_id,
         input.plan_label,
         input.monthly_subscription_usd,
-        PRESET_CLAUDE_PRO,
         &services.storage,
         services.vault.as_ref(),
     )?;

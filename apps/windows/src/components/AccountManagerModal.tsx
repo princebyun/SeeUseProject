@@ -19,6 +19,9 @@ import { Modal } from "./ui/Modal";
 import { NoticeBanner } from "./ui/NoticeBanner";
 import { isDeprecatedAuth } from "./ui/ProviderMeta";
 
+/** Select value for "let the first successful poll find the plan". */
+const AUTO_DETECT_PLAN = "auto";
+
 interface AccountManagerModalProps {
   open: boolean;
   accounts: ProviderAccount[];
@@ -41,7 +44,7 @@ function AccountManagerModalContent({
 }: Omit<AccountManagerModalProps, "open">) {
   const [alias, setAlias] = useState("Personal");
   const [sessionKey, setSessionKey] = useState("");
-  const [planPreset, setPlanPreset] = useState("claude_max_5x");
+  const [planPreset, setPlanPreset] = useState(AUTO_DETECT_PLAN);
   const { busy, status, run } = useAsyncAction();
 
   const [editId, setEditId] = useState<string | null>(
@@ -62,9 +65,7 @@ function AccountManagerModalContent({
   const presets = (catalog?.subscriptionPresets ?? []).filter(
     (p) => p.provider === "claude" && !p.isPlaceholder,
   );
-  const effectivePlanPreset = presets.some((p) => p.id === planPreset)
-    ? planPreset
-    : (presets[0]?.id ?? planPreset);
+  const chosenPreset = presets.find((p) => p.id === planPreset);
 
   const runWithReload = (fn: () => Promise<string | void>) =>
     run(async () => {
@@ -75,13 +76,12 @@ function AccountManagerModalContent({
 
   const handleAddSessionKey = async (e: FormEvent) => {
     e.preventDefault();
-    const chosen = presets.find((p) => p.id === effectivePlanPreset);
     await runWithReload(async () => {
       await addClaudeSessionAccount({
         alias,
         sessionKey,
-        planLabel: chosen?.label ?? "Claude Pro",
-        monthlySubscriptionUsd: chosen?.monthlyUsd ?? 20,
+        planLabel: chosenPreset?.label ?? null,
+        monthlySubscriptionUsd: chosenPreset?.monthlyUsd ?? null,
       });
       setSessionKey("");
       return "Claude 웹 세션 계정이 Windows 자격 증명 관리자에 암호화 저장되었습니다.";
@@ -209,10 +209,13 @@ function AccountManagerModalContent({
               </span>
               <select
                 data-testid="claude-plan-preset-select"
-                value={effectivePlanPreset}
+                value={chosenPreset?.id ?? AUTO_DETECT_PLAN}
                 onChange={(e) => setPlanPreset(e.target.value)}
                 className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
               >
+                <option value={AUTO_DETECT_PLAN}>
+                  자동 감지 (연결 후 확인)
+                </option>
                 {presets.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label} ({formatPlainUsd(p.monthlyUsd)}/mo)
@@ -229,7 +232,7 @@ function AccountManagerModalContent({
               disabled={busy}
               onClick={() =>
                 void runWithReload(async () => {
-                  await openClaudeWebviewLogin(alias, effectivePlanPreset);
+                  await openClaudeWebviewLogin(alias, chosenPreset?.id);
                   return "독립 Claude 로그인 창이 열렸습니다. 로그인 완료 시 자동으로 연결됩니다.";
                 })
               }

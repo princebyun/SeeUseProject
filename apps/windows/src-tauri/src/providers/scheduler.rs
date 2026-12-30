@@ -52,6 +52,9 @@ struct FetchOutcome {
 /// Applies provider-discovered metadata onto `account` after a successful poll (B4 / D2):
 /// - Replaces `None` or catalog placeholder plans (e.g., `"Claude Pro / Max"`) with the discovered
 ///   plan label and matching catalog monthly price, as long as the user has not customized the plan.
+/// - CLI connections also follow the discovered plan when the catalog has its price: their plan was
+///   filled in at import, never chosen by the user (T22.6). Other tier names (Gemini Code Assist)
+///   do not say what the user pays, so the import default stays.
 /// - Never overwrites user edits (`plan_customized == true`).
 pub fn apply_discovered_metadata(
     account: &mut ProviderAccount,
@@ -72,10 +75,14 @@ pub fn apply_discovered_metadata(
     }
     if let Some(plan) = discovered_plan {
         let catalog = embedded_pricing_catalog();
-        let should_replace = account.auth_method == AuthMethod::AntigravityLocal
-            || catalog.is_placeholder_plan(account.plan_label.as_deref());
+        let preset = catalog.find_preset_by_label(&plan);
+        let should_replace = match account.auth_method {
+            AuthMethod::AntigravityLocal => true,
+            AuthMethod::CliOauth => preset.is_some(),
+            _ => catalog.is_placeholder_plan(account.plan_label.as_deref()),
+        };
         if should_replace {
-            if let Some(preset) = catalog.find_preset_by_label(&plan) {
+            if let Some(preset) = preset {
                 account.monthly_subscription_usd = preset.monthly_usd;
             }
             account.plan_label = Some(plan);
@@ -1113,6 +1120,46 @@ mod tests {
         apply_discovered_metadata(&mut acct, None, Some("Claude Pro".to_string()), None);
         assert_eq!(acct.plan_label.as_deref(), Some("Company Custom"));
         assert_eq!(acct.monthly_subscription_usd, 45.0);
+    }
+
+    #[test]
+    fn cli_accounts_follow_the_discovered_plan_until_the_user_edits_it() {
+        let discover = |acct: &mut ProviderAccount, plan: &str| {
+            apply_discovered_metadata(acct, None, Some(plan.to_string()), None);
+            (acct.plan_label.clone().unwrap(), acct.monthly_subscription_usd)
+        };
+
+        let mut claude =
+            sample_account("cli-1", ProviderType::Claude, "CLI", AuthMethod::CliOauth);
+        assert_eq!(
+            discover(&mut claude, "Claude Max (20x)"),
+            ("Claude Max (20x)".to_string(), 200.0)
+        );
+
+        let mut gemini =
+            sample_account("cli-2", ProviderType::Gemini, "CLI", AuthMethod::CliOauth);
+        assert_eq!(
+            discover(&mut gemini, "Gemini Code Assist for individuals"),
+            ("Google AI Pro".to_string(), 19.99)
+        );
+        assert_eq!(
+            discover(&mut gemini, "Google AI Ultra"),
+            ("Google AI Ultra".to_string(), 249.99)
+        );
+
+        gemini.plan_customized = true;
+        assert_eq!(
+            discover(&mut gemini, "Google AI Pro"),
+            ("Google AI Ultra".to_string(), 249.99)
+        );
+
+        // A plan picked at web login stays.
+        let mut web =
+            sample_account("web-1", ProviderType::Claude, "Web", AuthMethod::WebSession);
+        assert_eq!(
+            discover(&mut web, "Claude Pro"),
+            ("Claude Max (5x)".to_string(), 100.0)
+        );
     }
 
     #[tokio::test]

@@ -195,11 +195,12 @@ Legend:
 
 ---
 
-## Phase 20: Remaining Audit Defects
-> User request (2026-12-30): register the 6 audit defects re-verified as still present at `2d22424` and work them in order, starting with RT-3. Audit brief: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md). No release task is registered (ask the user).
+## Phase 20: Remaining Audit Defects + v0.2.13
+> User request (2026-12-30): register the 6 audit defects re-verified as still present at `2d22424` and work them in order, starting with RT-3. Audit brief: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md). The release (`T20.7`) was approved by the user on 2026-12-30.
 - [x] **T20.1**: Windows token analytics (`RT-3`): count a Claude message once when resumed/forked sessions re-write the same `message.id` into several JSONL files (cross-file max-merge at aggregation, earliest date wins, file-local `offset:` ids never merged) + `shared/PROVIDER_SPECS.md` §4.1 + Rust tests.
 - [x] **T20.2**: Account deletion confirmation (`AD-9`, `WC-5`): ask before deleting an account on Windows (`AccountManagerModal`, with a busy guard) and Android (dashboard) + tests.
 - [x] **T20.3**: Android (`AD-8`): restore the status bar foreground service after device boot and app update when it is enabled in settings + JUnit tests.
 - [x] **T20.4**: Android (`XS-2`): guard `EncryptedSharedPreferences` creation so an unreadable vault no longer crashes the app on launch + JUnit tests.
 - [x] **T20.5**: Windows scheduler (`RS-5`): per-account in-flight guard so a manual refresh and the automatic poll never request the same account concurrently + Rust tests.
 - [x] **T20.6**: Android (`AD-4`): accept the HTTP-date form of `Retry-After`, matching Rust + JUnit tests.
+- [x] **T20.7**: Release `v0.2.13` (Android `versionCode = 15`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.12` files per Release Cleanup Rule, and report them.

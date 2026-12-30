@@ -240,6 +240,8 @@ export interface StaleContext {
   provider: ProviderType;
   backoffUntil?: string | null;
   errorMessage?: string | null;
+  /** The user paused the account (§7.4). */
+  isPaused?: boolean;
 }
 
 /**
@@ -284,6 +286,7 @@ export function resolveStaleResetActionKo(
   nowInput: Date | number | string = Date.now(),
   timeZone?: string,
 ): string {
+  if (ctx.isPaused) return "다시 시작하면 갱신됩니다";
   if (ctx.authStatus === "rate_limited") {
     const retryText = formatShortLocalTime(ctx.backoffUntil, nowInput, timeZone);
     return retryText ? `${retryText} 자동 재시도` : "자동 재시도 대기";

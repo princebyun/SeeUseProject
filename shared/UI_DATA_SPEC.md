@@ -160,6 +160,7 @@ When a snapshot is stale (`isStale == true`) AND a window's reset timestamp has 
 | `authStatus == "auth_expired"` & `oauth_pkce` | `리셋 지남 · 계정 삭제 필요` |
 | `authStatus == "auth_expired"` (other) | `리셋 지남 · 다시 로그인 필요` |
 | `authStatus == "error"` / other network failure | `리셋 지남 · 연결 확인 후 자동 재시도` |
+| `enabled == false` (paused, takes precedence over every row above) | `리셋 지남 · 다시 시작하면 갱신됩니다` |
 
 - **Compact label**: `"리셋 지남"` (with the full label as tooltip where supported).
 - **Bar & Percentage Treatment**: Render the progress bar dimmed (neutral grey), omit the Pace Marker, and show the stale percentage only as a muted `"마지막 값"` hint (e.g., `마지막 값 50% 사용` / compact `마지막 50%`).
@@ -299,6 +300,11 @@ Widgets and the status bar notification have no room for the account banner, so 
 - `auth_expired` accounts are excluded from the status bar icon number (`--` when no other account is live).
 - The notification is re-rendered every minute so countdowns and notices stay correct while nothing is fetched.
 
+### 7.4 Paused Accounts (Windows & Android Parity, T23.5)
+The card of every account has a pause / resume action (`enabled`).
+- A paused account is not polled (automatic or manual) and raises no alerts; armed reset alerts are dropped. Resuming polls it at once. A new login resumes it.
+- Its card keeps the last values, treats them as stale (§3.4), shows the badge `일시 중지` in place of the threshold badge and the banner `일시 중지됨 — 자동 갱신과 알림이 멈춰 있습니다.` in place of any other status banner, and disables its refresh button.
+- It is hidden in the floating widget, the tray, the Android widgets and the status bar notification. When every account is paused, the widgets and the notification say `모든 계정이 일시 중지되었습니다`.
 
 ---
 

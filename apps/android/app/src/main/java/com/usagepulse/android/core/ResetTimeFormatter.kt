@@ -19,7 +19,9 @@ data class StaleContext(
     val authMethod: AuthMethod,
     val provider: ProviderType,
     val backoffUntil: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    /** The user paused the account (UI_DATA_SPEC.md §7.4). */
+    val isPaused: Boolean = false
 ) {
     /** True when the account/snapshot is stale AND [resetsAt] is strictly in the past (§3.4). */
     fun isPastReset(resetsAt: String?, nowEpochMs: Long): Boolean =
@@ -32,12 +34,15 @@ data class StaleContext(
          */
         fun of(account: ProviderAccount, snapshot: AccountQuotaSnapshot?): StaleContext =
             StaleContext(
-                isStale = snapshot?.isStale == true || account.authStatus != AuthStatus.ACTIVE,
+                isStale = !account.enabled ||
+                    snapshot?.isStale == true ||
+                    account.authStatus != AuthStatus.ACTIVE,
                 authStatus = account.authStatus,
                 authMethod = account.authMethod,
                 provider = account.provider,
                 backoffUntil = account.backoffUntil,
-                errorMessage = snapshot?.errorMessage
+                errorMessage = snapshot?.errorMessage,
+                isPaused = !account.enabled
             )
 
         /**
@@ -230,6 +235,7 @@ object ResetTimeFormatter {
         nowEpochMs: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): String {
+        if (ctx.isPaused) return "다시 시작하면 갱신됩니다"
         if (ctx.authStatus == AuthStatus.RATE_LIMITED) {
             val retryText = formatShortLocalTime(ctx.backoffUntil, nowEpochMs, zoneId)
             return if (retryText != null) "$retryText 자동 재시도" else "자동 재시도 대기"

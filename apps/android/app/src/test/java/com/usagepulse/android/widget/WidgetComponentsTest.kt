@@ -169,5 +169,10 @@ class WidgetComponentsTest {
             nowMs = 1_700_000_010_000L
         )
         assertEquals(CompactResetMode.COUNTDOWN, state2.settings.compactResetMode)
+
+        // An empty widget says whether accounts are missing or only paused (§7.4).
+        assertEquals("no account", state2.copy(accounts = emptyList()).emptyText("no account"))
+        val allPaused = WidgetState.fromValues(listOf(disabledAcct), emptyMap(), state2.settings)
+        assertEquals("모든 계정이 일시 중지되었습니다", allPaused.emptyText("no account"))
     }
 }

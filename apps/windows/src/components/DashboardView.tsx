@@ -15,13 +15,18 @@ import {
   POLLING_INTERVAL_OPTIONS,
 } from "../core/settingsLimits";
 import { useAsyncAction } from "../hooks/useAsyncAction";
-import { openClaudeWebviewLogin, setWidgetClickThrough } from "../services/tauriBridge";
+import {
+  openClaudeWebviewLogin,
+  setAccountEnabled,
+  setWidgetClickThrough,
+} from "../services/tauriBridge";
 import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import type { ProviderAccount } from "../types/models";
 import { AccountManagerModal } from "./AccountManagerModal";
 import { AccountQuotaCard } from "./AccountQuotaCard";
 import { AlertSettingsModal } from "./AlertSettingsModal";
 import { DisplayModeToggle } from "./DisplayModeToggle";
+import { OrganizationModal } from "./OrganizationModal";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
 import { NoticeBanner } from "./ui/NoticeBanner";
@@ -35,6 +40,8 @@ export function DashboardView({ pulse }: DashboardViewProps) {
   const [editingAccount, setEditingAccount] = useState<ProviderAccount | null>(
     null,
   );
+  const [organizationAccount, setOrganizationAccount] =
+    useState<ProviderAccount | null>(null);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [alertModalOpen, setAlertModalOpen] = useState(false);
 
@@ -67,6 +74,11 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     void runAction(async () => {
       await openClaudeWebviewLogin(account.alias, null, account.accountId);
       return `'${account.alias}' 로그인 창이 열렸습니다. 로그인하면 이 계정이 바로 갱신됩니다.`;
+    });
+
+  const toggleEnabled = (account: ProviderAccount) =>
+    void runAction(async () => {
+      await setAccountEnabled(account.accountId, !account.enabled);
     });
 
   // UI_DATA_SPEC.md §7.2.5: name each source whose own floor overrides the selection
@@ -284,6 +296,8 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 isRefreshing={isRefreshing}
                 onRefreshAccount={(id) => void triggerRefreshAccount(id)}
                 onRelogin={relogin}
+                onSelectOrganization={setOrganizationAccount}
+                onToggleEnabled={toggleEnabled}
                 onEditAccount={(target) => {
                   setEditingAccount(target);
                   setAccountModalOpen(true);
@@ -314,6 +328,13 @@ export function DashboardView({ pulse }: DashboardViewProps) {
         onChanged={reloadAll}
         onClose={() => setAccountModalOpen(false)}
       />
+
+      {organizationAccount && (
+        <OrganizationModal
+          account={organizationAccount}
+          onClose={() => setOrganizationAccount(null)}
+        />
+      )}
 
       <PricingSettingsModal
         open={pricingModalOpen && settingsReady}

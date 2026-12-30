@@ -32,7 +32,10 @@ use models::{
     AuthStatus, PersistedState, ProviderAccount, ProviderType, WINDOW_DASHBOARD,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
-use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
+use providers::claude::{list_claude_organizations as fetch_organizations, ClaudeOrganizationOption};
+use providers::scheduler::{
+    apply_selected_organization, spawn_background_polling_loop, QuotaScheduler,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -47,7 +50,7 @@ use tokens::pricing::{
 };
 use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
-use vault::{CredentialVault, OsKeyringVault, VaultError};
+use vault::{AccountCredentials, CredentialVault, OsKeyringVault, VaultError};
 use widget::{
     apply_widget_window_state, register_click_through_hotkey, set_click_through_state,
     set_expanded_state, show_and_focus_dashboard,
@@ -147,8 +150,18 @@ pub struct AppServices {
 impl AppServices {
     /// Announces a new or renewed Claude session and makes the next background tick poll it.
     pub fn on_session_registered(&self, app: &AppHandle, account: &ProviderAccount) {
-        self.scheduler.remove_account_runtime(&account.account_id);
+        self.restart_account(&account.account_id);
         emit_account_updated(app, account);
+    }
+
+    /// The account shows other limits from now on: it is due at once, and cycles of the previous
+    /// login or organization no longer raise a reset alert.
+    fn restart_account(&self, account_id: &str) {
+        self.scheduler.remove_account_runtime(account_id);
+        let _ = self.storage.mutate_alert_state(|alerts| {
+            let changed = alerts.disarm_account(account_id);
+            ((), changed)
+        });
     }
 }
 
@@ -352,7 +365,7 @@ async fn refresh_account_quota(
     let account = services
         .storage
         .find_account(&account_id)
-        .ok_or_else(|| CommandError::from(format!("Account `{account_id}` not found")))?;
+        .ok_or_else(|| account_not_found(&account_id))?;
     let snap = services
         .scheduler
         .poll_account(
@@ -406,6 +419,85 @@ fn update_account_metadata(
     // T13.1: enabling/disabling an account changes its paused/scheduled poll status.
     emit_poll_status(&app, &next_state);
     Ok(saved)
+}
+
+/// Pauses or resumes one account: a paused one is not polled and raises no alerts.
+#[tauri::command]
+fn set_account_enabled(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    account_id: String,
+    enabled: bool,
+) -> Result<ProviderAccount, CommandError> {
+    let saved = services
+        .storage
+        .update_account(&account_id, |existing| existing.enabled = enabled)?
+        .ok_or_else(|| account_not_found(&account_id))?;
+    // A resumed account is due at the next background tick.
+    services.scheduler.remove_account_runtime(&account_id);
+    let next_state = services.storage.get_state_snapshot();
+    refresh_tray_from_state(&app, &next_state);
+    emit_account_updated(&app, &saved);
+    emit_poll_status(&app, &next_state);
+    Ok(saved)
+}
+
+/// Lists the organizations of a claude.ai login for the selection on the account card.
+#[tauri::command]
+async fn list_claude_organizations(
+    services: State<'_, AppServices>,
+    account_id: String,
+) -> Result<Vec<ClaudeOrganizationOption>, CommandError> {
+    let credentials = services
+        .vault
+        .get_credentials(ProviderType::Claude, &account_id)?;
+    let AccountCredentials::ClaudeWebSession { session_key } = credentials else {
+        return Err("이 연결 방식은 조직을 선택할 수 없습니다.".to_string().into());
+    };
+    fetch_organizations(services.scheduler.http(), &session_key)
+        .await
+        .map_err(|e| format!("조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. ({e})").into())
+}
+
+/// Monitors another organization of the same login. The previous values are dropped at once because
+/// they belong to the other organization.
+#[tauri::command]
+async fn select_claude_organization(
+    app: AppHandle,
+    services: State<'_, AppServices>,
+    account_id: String,
+    organization: ClaudeOrganizationOption,
+) -> Result<ProviderAccount, CommandError> {
+    let saved = services
+        .storage
+        .update_account(&account_id, |existing| {
+            apply_selected_organization(existing, &organization)
+        })?
+        .ok_or_else(|| account_not_found(&account_id))?;
+    services
+        .storage
+        .save_snapshot_if_account_exists(AccountQuotaSnapshot::stale_empty(
+            account_id.clone(),
+            ProviderType::Claude,
+            "선택한 조직의 한도를 불러오는 중입니다.".to_string(),
+        ))?;
+    services.restart_account(&account_id);
+    let _ = services
+        .scheduler
+        .poll_account(
+            saved.clone(),
+            true,
+            services.storage.as_ref(),
+            services.vault.as_ref(),
+        )
+        .await;
+    emit_account_updated(&app, &saved);
+    broadcast_state(&app, &services.storage.get_state_snapshot());
+    Ok(saved)
+}
+
+fn account_not_found(account_id: &str) -> CommandError {
+    format!("Account `{account_id}` not found").into()
 }
 
 #[tauri::command]
@@ -556,6 +648,9 @@ pub fn run() {
             refresh_account_quota,
             add_claude_session_account,
             update_account_metadata,
+            set_account_enabled,
+            list_claude_organizations,
+            select_claude_organization,
             delete_account,
             patch_app_settings,
             set_widget_click_through,

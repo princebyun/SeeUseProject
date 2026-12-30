@@ -3,6 +3,7 @@ package com.usagepulse.android.data
 import android.content.Context
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.ClaudeOrganizationOption
 import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
@@ -70,6 +71,39 @@ class QuotaRepository(
         return snap
     }
 
+    suspend fun listOrganizations(account: ProviderAccount): List<ClaudeOrganizationOption> {
+        val credential = store.getCredential(account.provider, account.accountId)
+            as? StoredCredential.ClaudeWebCredential
+            ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
+        return claudeClient.listOrganizations(credential)
+    }
+
+    /**
+     * Monitors another organization of the same login. The previous values are dropped at once
+     * because they belong to the other organization; the caller refreshes the account.
+     */
+    fun selectOrganization(accountId: String, organization: ClaudeOrganizationOption) {
+        val updated = store.updateAccountIfPresent(accountId) { it.withOrganization(organization) }
+            ?: return
+        store.saveSnapshotIfAccountExists(
+            AccountQuotaSnapshot.staleEmpty(
+                accountId = accountId,
+                provider = updated.provider,
+                errorMessage = "선택한 조직의 한도를 불러오는 중입니다."
+            )
+        )
+        removeAccountRuntime(accountId)
+    }
+
+    /**
+     * The login or the organization was changed while a request ran, so its answer belongs to the
+     * previous one.
+     */
+    private fun sourceChanged(polled: ProviderAccount): Boolean =
+        store.accountsFlow.value
+            .find { it.accountId == polled.accountId }
+            ?.let { it.organizationId != polled.organizationId } == true
+
     /** Alerts are secondary: a failure there must not lose the fetched quota or stop polling. */
     private fun runPostRefreshHook() {
         runIsolated(TAG, "Post-refresh hook") {
@@ -119,6 +153,7 @@ class QuotaRepository(
             val webCred = cred as? StoredCredential.ClaudeWebCredential
                 ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
             val res = claudeClient.fetchQuota(account, webCred)
+            if (sourceChanged(account)) return null
             val snapshot = res.snapshot
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 val resolvedPlan = if (
@@ -147,6 +182,7 @@ class QuotaRepository(
                 null
             }
         } catch (err: QuotaFetchException) {
+            if (sourceChanged(account)) return null
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 when (err) {
                     is QuotaFetchException.RateLimited ->
@@ -164,6 +200,7 @@ class QuotaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (sourceChanged(account)) return null
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 accountWithBackoff(existing, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
             } ?: run {

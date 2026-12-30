@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -21,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.ClaudeOrganizationOption
 import com.usagepulse.android.core.ThresholdEvaluator
 
 @Composable
@@ -97,6 +101,61 @@ internal fun DeleteAccountDialog(
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text("삭제", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        }
+    )
+}
+
+/** Chooses which organization of a claude.ai login the account shows (T23.5). */
+@Composable
+internal fun OrganizationDialog(
+    chooser: OrganizationChooser,
+    currentOrganizationId: String?,
+    onRetry: () -> Unit,
+    onSelect: (ClaudeOrganizationOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("조직 선택") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val organizations = chooser.organizations
+                when {
+                    chooser.error != null -> Text(
+                        text = chooser.error,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    organizations == null -> Text("조직 목록을 불러오는 중입니다...")
+                    organizations.isEmpty() -> Text("이 로그인에 연결된 조직이 없습니다.")
+                    else -> organizations.forEach { org ->
+                        val isCurrent = org.id == currentOrganizationId
+                        OutlinedButton(
+                            onClick = { onSelect(org) },
+                            enabled = !isCurrent,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                listOfNotNull(
+                                    org.name?.ifBlank { null } ?: "이름 없는 조직",
+                                    org.planLabel,
+                                    "표시 중".takeIf { isCurrent }
+                                ).joinToString(" · ")
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (chooser.error != null) {
+                TextButton(onClick = onRetry) { Text("다시 시도") }
             }
         },
         dismissButton = {

@@ -60,6 +60,7 @@ fun UsagePulseDashboardScreen(
     val notificationAccess by viewModel.notificationAccess.collectAsState()
     val context = LocalContext.current
     val reloginAccountId by viewModel.reloginAccountId.collectAsState()
+    val organizationChooser by viewModel.organizationChooser.collectAsState()
 
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showClaudeWebView by rememberSaveable { mutableStateOf(false) }
@@ -229,6 +230,12 @@ fun UsagePulseDashboardScreen(
                         showPaceMarker = settings.showPaceMarker,
                         onRefresh = { viewModel.refreshAccount(account.accountId) },
                         onRelogin = { viewModel.requestRelogin(account.accountId) },
+                        onToggleEnabled = {
+                            viewModel.setAccountEnabled(account.accountId, !account.enabled)
+                        },
+                        onSelectOrganization = {
+                            viewModel.openOrganizationChooser(account.accountId)
+                        },
                         onDelete = { pendingDeleteAccountId = account.accountId }
                     )
                 }
@@ -244,6 +251,18 @@ fun UsagePulseDashboardScreen(
                 pendingDeleteAccountId = null
                 viewModel.deleteAccount(target.accountId)
             }
+        )
+    }
+
+    organizationChooser?.let { chooser ->
+        OrganizationDialog(
+            chooser = chooser,
+            currentOrganizationId = accounts
+                .find { it.accountId == chooser.accountId }
+                ?.organizationId,
+            onRetry = { viewModel.openOrganizationChooser(chooser.accountId) },
+            onSelect = { viewModel.selectOrganization(chooser.accountId, it) },
+            onDismiss = viewModel::closeOrganizationChooser
         )
     }
 

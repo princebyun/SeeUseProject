@@ -52,6 +52,10 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   } = pulse;
 
   const enabledAccounts = accounts.filter((a) => a.enabled);
+  const emptyText =
+    accounts.length > 0
+      ? "모든 계정이 일시 중지되었습니다"
+      : "대시보드에서 Claude · Gemini 계정을 연결하세요";
   const expanded = settings.widgetExpanded;
   const isLocked = settings.widgetClickThrough;
   const opacity = Math.min(
@@ -186,7 +190,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
           >
             {enabledAccounts.length === 0 ? (
               <span className="text-[11px] text-slate-500">
-                대시보드에서 Claude · Gemini 계정을 연결하세요
+                {emptyText}
               </span>
             ) : (
               enabledAccounts.map((acct) => (
@@ -207,6 +211,9 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
           /* EXPANDED CARD VIEW */
           <div className="mt-2 flex flex-1 flex-col justify-between overflow-hidden">
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+              {enabledAccounts.length === 0 && (
+                <p className="py-4 text-center text-[11px] text-slate-500">{emptyText}</p>
+              )}
               {enabledAccounts.map((acct) => (
                 <WidgetExpandedCard
                   key={acct.accountId}

@@ -4,13 +4,17 @@ import java.time.ZoneId
 
 enum class AccountStatusTone {
     ERROR,
-    WARNING
+    WARNING,
+    INFO
 }
 
 data class AccountStatusBanner(
     val text: String,
     val tone: AccountStatusTone
 )
+
+/** Shown by widgets and the status bar notification when no account is left to show (§7.4). */
+const val ALL_ACCOUNTS_PAUSED_TEXT = "모든 계정이 일시 중지되었습니다"
 
 /**
  * Pure account status banner & backoff helper extracted from the Compose dashboard (AU-8).
@@ -54,6 +58,12 @@ object AccountStatusFormatter {
         nowEpochMs: Long,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): AccountStatusBanner? {
+        if (!account.enabled) {
+            return AccountStatusBanner(
+                text = "일시 중지됨 — 자동 갱신과 알림이 멈춰 있습니다.",
+                tone = AccountStatusTone.INFO
+            )
+        }
         val lastSuccessText = ResetTimeFormatter.formatShortLocalTime(
             iso = account.lastSuccessAt,
             nowEpochMs = nowEpochMs,

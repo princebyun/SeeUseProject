@@ -9,6 +9,7 @@ export type {
   AppSettings,
   AuthMethod,
   AuthStatus,
+  ClaudeOrganizationOption,
   CompactResetMode,
   CurrencyDefaults,
   DailyTokenBar,

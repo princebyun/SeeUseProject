@@ -30,7 +30,9 @@ Prevents OAuth `429` throttling by querying the first-party web usage endpoint w
      ```
    - Selection rule: Prefer the organization containing `"claude_max"` / `"claude_pro"` / `"chat"` capability (or user-selected `organizationId` if multiple paid orgs exist).
    - Plan (T23.2): taken from `rate_limit_tier` (`20x`, `5x` / `max`, `team`, `pro`), else from the `claude_max` / `claude_pro` capability. When neither names a plan, keep the placeholder instead of guessing.
-   - The chosen id is cached per account. A re-login clears it. When usage of the cached organization answers `403` / `404`, look the organization up once more: continue with a different one, or report the original refusal when it is the same (T23.2).
+   - The chosen id is cached per account. A re-login clears it. When usage of the cached organization answers `403` / `404`, list the organizations once more: while the login still belongs to the cached one, report the original refusal; otherwise continue with the best remaining one (T23.2, T23.5).
+   - The user can choose another organization on the account card (web sessions only). The choice replaces the cached id and, unless the user edited it, the plan; the previous values and armed reset alerts are dropped and the account is polled at once (T23.5).
+   - An answer that arrives after the login or organization of the account changed is discarded (T23.5).
 
 2. **Fetch Organization Usage**:
    - Request: `GET https://claude.ai/api/organizations/{org_id}/usage`
@@ -333,5 +335,5 @@ $$\text{costUsd} = \frac{\text{input} \cdot p_{\text{in}} + (\text{output} + \te
 - **Known limit**: Claude Haiku 5.5 costs 5× more for requests whose prompt exceeds 100,000 tokens (official price page, read 2026-12-30). The token index stores daily sums, not single requests, so the lower rate is always used.
 - `costKrw = costUsd * usdToKrwRate` (user editable, default in `shared/pricing.json`).
 - **ROI Multiplier** (Monthly):
-  - `totalMonthlySubscriptionUsd = sum(enabledAccounts.monthlySubscriptionUsd)`
+  - `totalMonthlySubscriptionUsd = sum(accounts.monthlySubscriptionUsd)`, including paused accounts: their subscription is still paid (T23.5)
   - If `totalMonthlySubscriptionUsd > 0`: `roiMultiplier = monthlyApiCostUsd / totalMonthlySubscriptionUsd` (e.g., `$312.40 API value / $100.00 sub = 3.12x 본전 회수`).

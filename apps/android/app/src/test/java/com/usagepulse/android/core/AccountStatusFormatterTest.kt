@@ -39,6 +39,18 @@ class AccountStatusFormatterTest {
         assertEquals(AccountStatusTone.ERROR, expBanner.tone)
         assertEquals("인증이 만료되었습니다. 계정을 다시 연결해 주세요. (마지막 성공 12/09 23:00)", expBanner.text)
 
+        // Paused by the user: takes precedence over every other state (§7.4).
+        val paused = authExpired.copy(enabled = false)
+        val pausedBanner = AccountStatusFormatter.formatBanner(paused, nowMs, kst)!!
+        assertEquals(AccountStatusTone.INFO, pausedBanner.tone)
+        assertTrue(pausedBanner.text.startsWith("일시 중지됨"))
+        val pausedContext = StaleContext.of(paused, null)
+        assertTrue(pausedContext.isStale)
+        assertEquals(
+            "리셋 지남 · 다시 시작하면 갱신됩니다",
+            ResetTimeFormatter.formatStalePastResetLabel(pausedContext, nowMs, kst)
+        )
+
         val errored = TestFixtures.sampleAccount(authStatus = AuthStatus.ERROR)
         val errBanner = AccountStatusFormatter.formatBanner(errored, nowMs, kst)!!
         assertEquals(AccountStatusTone.ERROR, errBanner.tone)

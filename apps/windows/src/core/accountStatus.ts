@@ -13,6 +13,7 @@ import {
 
 export type AccountStatusTone = "rose" | "amber" | "sky";
 export type AccountStatusKind =
+  | "paused"
   | "auth_expired"
   | "rate_limited"
   | "error"
@@ -88,8 +89,9 @@ export function resolveAccountStatus(
     timeZone,
   );
 
+  const isPaused = !account.enabled;
   const isNonFresh = Boolean(
-    snapshot?.isStale || account.authStatus !== "active",
+    isPaused || snapshot?.isStale || account.authStatus !== "active",
   );
   const staleContext: StaleContext = {
     isStale: isNonFresh,
@@ -98,11 +100,22 @@ export function resolveAccountStatus(
     provider: account.provider,
     backoffUntil: account.backoffUntil,
     errorMessage: snapshot?.errorMessage,
+    isPaused,
   };
 
   let banner: AccountStatusBanner | null = null;
 
-  if (account.authStatus === "auth_expired") {
+  if (isPaused) {
+    banner = {
+      kind: "paused",
+      tone: "sky",
+      cardText: "일시 중지됨 — 자동 갱신과 알림이 멈춰 있습니다.",
+      widgetBadgeText: "중지",
+      widgetBadgeClass: "border-slate-600 bg-slate-800 text-slate-300",
+      widgetBannerText: "일시 중지됨",
+      showClaudeCodeRateLimitTip: false,
+    };
+  } else if (account.authStatus === "auth_expired") {
     const deprecated = isDeprecatedAuthMethod(account.authMethod);
     const cardCore = deprecated
       ? "더 이상 지원하지 않는 연결 방식입니다. 계정 관리에서 삭제한 뒤 Antigravity 또는 Gemini CLI로 연결해 주세요."

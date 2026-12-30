@@ -55,7 +55,7 @@ class CompactQuotaWidget : GlanceAppWidget() {
 
                 if (state.accounts.isEmpty()) {
                     Text(
-                        text = "탭하여 계정 연결",
+                        text = state.emptyText("탭하여 계정 연결"),
                         style = TextStyle(
                             color = WidgetPalette.Muted,
                             fontSize = 11.sp

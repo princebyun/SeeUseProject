@@ -243,6 +243,12 @@ export interface UpdateAccountMetadataInput {
   planLabel?: string | null;
 }
 
+export interface ClaudeOrganizationOption {
+  id: string;
+  name?: string | null;
+  planLabel?: string | null;
+}
+
 export const TAURI_EVENTS = {
   QUOTAS_UPDATED: "usagepulse://quotas-updated",
   ACCOUNTS_UPDATED: "usagepulse://accounts-updated",
@@ -288,6 +294,9 @@ export interface TauriCommandMap {
   refresh_account_quota: { args: { accountId: string }; result: AccountQuotaSnapshot | null };
   add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };
   update_account_metadata: { args: { input: UpdateAccountMetadataInput }; result: ProviderAccount };
+  set_account_enabled: { args: { accountId: string; enabled: boolean }; result: ProviderAccount };
+  list_claude_organizations: { args: { accountId: string }; result: ClaudeOrganizationOption[] };
+  select_claude_organization: { args: { accountId: string; organization: ClaudeOrganizationOption }; result: ProviderAccount };
   delete_account: { args: { accountId: string }; result: boolean };
   patch_app_settings: { args: { patch: AppSettingsPatch }; result: AppSettings };
   set_widget_click_through: { args: { enabled: boolean }; result: AppSettings };

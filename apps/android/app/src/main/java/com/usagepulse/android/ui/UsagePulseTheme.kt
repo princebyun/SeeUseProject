@@ -13,7 +13,6 @@ object UsagePulseColors {
     val MutedText = Color(0xFF94A3B8)
     val StaleBar = Color(0xFF475569)
     val WarningAmber = Color(0xFFFCD34D)
-    val ErrorIcon = Color(0xFFF87171)
     val ErrorText = Color(0xFFFCA5A5)
     val SuccessBannerBg = Color(0xFF064E3B)
     val SuccessBannerFg = Color(0xFFA7F3D0)

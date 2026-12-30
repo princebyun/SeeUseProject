@@ -6,7 +6,8 @@ use crate::providers::{
 use crate::reset_time::normalize_reset_iso;
 use crate::vault::{AccountCredentials, CredentialVault};
 use chrono::Utc;
-use serde::Deserialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const CLAUDE_CLI_REFRESH_HINT: &str = "Claude Code를 실행하면 갱신됩니다";
@@ -37,7 +38,6 @@ const CLAUDE_CLI_POLICY: StatusPolicy = StatusPolicy {
 #[derive(Debug, Deserialize)]
 struct ClaudeOrganization {
     uuid: String,
-    #[allow(dead_code)]
     name: Option<String>,
     rate_limit_tier: Option<String>,
     #[serde(default)]
@@ -66,6 +66,16 @@ struct ClaudeUsageResponse {
     seven_day_opus: Option<ClaudeWindowRaw>,
     seven_day_sonnet: Option<ClaudeWindowRaw>,
     extra_usage: Option<ClaudeExtraUsageRaw>,
+}
+
+/// One organization of a claude.ai login, offered for selection on the account card (T23.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeOrganizationOption {
+    pub id: String,
+    pub name: Option<String>,
+    /// Plan named by the organization itself, when it is known.
+    pub plan_label: Option<String>,
 }
 
 pub struct ClaudeFetchOutcome {
@@ -300,24 +310,35 @@ async fn claude_web_get(
     read_text(send_checked(req, &CLAUDE_WEB_POLICY, None).await?, None).await
 }
 
-/// Finds the organization to monitor and the plan its rate-limit tier stands for.
-async fn discover_claude_organization(
+async fn fetch_claude_organizations_at(
     http: &reqwest::Client,
     session_key: &str,
     origin: &str,
-) -> Result<(String, Option<String>), ProviderFetchError> {
+) -> Result<Vec<ClaudeOrganization>, ProviderFetchError> {
     let raw = claude_web_get(http, &format!("{origin}/api/organizations"), session_key).await?;
-    let orgs: Vec<ClaudeOrganization> =
-        serde_json::from_str(&raw).map_err(|e| ProviderFetchError::Parse(e.to_string()))?;
-    let chosen = select_best_organization(&orgs).ok_or_else(|| {
-        ProviderFetchError::Parse("no Claude organizations found for session".into())
-    })?;
-    Ok((chosen.uuid.clone(), infer_organization_plan(chosen)))
+    serde_json::from_str(&raw).map_err(|e| ProviderFetchError::Parse(e.to_string()))
+}
+
+/// Lists the organizations of a web session so the user can choose which one to monitor.
+pub async fn list_claude_organizations(
+    http: &reqwest::Client,
+    session_key: &str,
+) -> Result<Vec<ClaudeOrganizationOption>, ProviderFetchError> {
+    let orgs = fetch_claude_organizations_at(http, session_key, CLAUDE_WEB_ORIGIN).await?;
+    Ok(orgs
+        .into_iter()
+        .map(|org| ClaudeOrganizationOption {
+            plan_label: infer_organization_plan(&org),
+            id: org.uuid,
+            name: org.name,
+        })
+        .collect())
 }
 
 /// Polls the saved organization, or looks it up first. When the saved one is refused (`403`) or gone
-/// (`404`), the organization is looked up once more before the poll fails: the user may have left it
-/// or signed in with another login (T23.2).
+/// (`404`), the organizations are listed once more before the poll fails: the user may have left it
+/// or signed in with another login (T23.2). While the login still belongs to the saved one, the
+/// refusal is reported instead of silently showing the limits of another organization (T23.5).
 async fn fetch_claude_web_quota_at(
     http: &reqwest::Client,
     account: &ProviderAccount,
@@ -347,18 +368,20 @@ async fn fetch_claude_web_quota_at(
         }
     }
 
-    let (org_id, discovered_plan_label) =
-        discover_claude_organization(http, session_key, origin).await?;
+    let orgs = fetch_claude_organizations_at(http, session_key, origin).await?;
     if let Some(err) = refusal {
-        if saved_org == Some(org_id.as_str()) {
+        if orgs.iter().any(|org| saved_org == Some(org.uuid.as_str())) {
             return Err(err);
         }
     }
-    let raw = claude_web_get(http, &usage_url(&org_id), session_key).await?;
+    let chosen = select_best_organization(&orgs).ok_or_else(|| {
+        ProviderFetchError::Parse("no Claude organizations found for session".into())
+    })?;
+    let raw = claude_web_get(http, &usage_url(&chosen.uuid), session_key).await?;
     Ok(ClaudeFetchOutcome {
         snapshot: parse(&raw)?,
-        discovered_org_id: Some(org_id),
-        discovered_plan_label,
+        discovered_org_id: Some(chosen.uuid.clone()),
+        discovered_plan_label: infer_organization_plan(chosen),
     })
 }
 
@@ -509,8 +532,13 @@ mod tests {
             );
         }
 
-        // The same organization again: the refusal stands and is not requested a second time.
-        let (result, paths) = poll_web_account(Some("new-org"), vec![FORBIDDEN, orgs]).await;
+        // Still a member of the saved organization: the refusal stands, even when another
+        // organization of the login looks better.
+        let two_orgs = (
+            "HTTP/1.1 200 OK",
+            r#"[{"uuid":"new-org","capabilities":["claude_max"]},{"uuid":"old-org","capabilities":["chat"]}]"#,
+        );
+        let (result, paths) = poll_web_account(Some("old-org"), vec![FORBIDDEN, two_orgs]).await;
         assert!(matches!(result, Err(ProviderFetchError::AuthExpired(_))));
         assert_eq!(paths.len(), 2);
 

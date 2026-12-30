@@ -1,4 +1,13 @@
-import { AlertTriangle, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
+import {
+  AlertTriangle,
+  Building2,
+  Info,
+  Pause,
+  Play,
+  RefreshCw,
+  Settings2,
+  ShieldAlert,
+} from "lucide-react";
 import {
   CLAUDE_CODE_RATE_LIMIT_TIP,
   computeEffectivePeakUsed,
@@ -32,6 +41,8 @@ interface AccountQuotaCardProps {
   onRefreshAccount?: (accountId: string) => void;
   onEditAccount?: (account: ProviderAccount) => void;
   onRelogin?: (account: ProviderAccount) => void;
+  onSelectOrganization?: (account: ProviderAccount) => void;
+  onToggleEnabled?: (account: ProviderAccount) => void;
   timeZone?: string;
   showPaceMarker?: boolean;
   pollStatus?: AccountPollStatus;
@@ -48,6 +59,8 @@ export function AccountQuotaCard({
   onRefreshAccount,
   onEditAccount,
   onRelogin,
+  onSelectOrganization,
+  onToggleEnabled,
   timeZone,
   showPaceMarker = true,
   pollStatus,
@@ -66,12 +79,14 @@ export function AccountQuotaCard({
     snapshot?.windows.some((w) => w.windowKind !== "monthly_extra"),
   );
   const allStalePast = isNonFresh && hasPrimaryWindow && effectivePeak === null;
+  const isPaused = !account.enabled;
+  const isMuted = isPaused || allStalePast;
   const threshold = getThresholdStyle(effectivePeak ?? 0);
 
   return (
     <section
       className={`rounded-2xl border bg-slate-900/90 p-4 shadow-lg transition ${
-        allStalePast ? "border-slate-800" : threshold.borderClass
+        isMuted ? "border-slate-800" : threshold.borderClass
       }`}
     >
       <div className="mb-3.5 flex items-start justify-between gap-3">
@@ -98,12 +113,16 @@ export function AccountQuotaCard({
             <span
               data-testid={`threshold-badge-${account.accountId}`}
               className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                allStalePast
+                isMuted
                   ? "border-slate-700 bg-slate-800/80 text-slate-400"
                   : threshold.badgeClass
               }`}
             >
-              {allStalePast ? "리셋 지남" : threshold.labelKo}
+              {isPaused
+                ? "일시 중지"
+                : allStalePast
+                  ? "리셋 지남"
+                  : threshold.labelKo}
             </span>
           </div>
 
@@ -119,7 +138,7 @@ export function AccountQuotaCard({
             <IconButton
               testId={`refresh-account-${account.accountId}`}
               onClick={() => onRefreshAccount(account.accountId)}
-              disabled={isRefreshing || isRateLimitedBackoffActive}
+              disabled={isRefreshing || isPaused || isRateLimitedBackoffActive}
               title={
                 isRateLimitedBackoffActive && retryTimeText
                   ? `${retryTimeText} 이후 재시도 가능 (429 요청 제한)`
@@ -134,6 +153,28 @@ export function AccountQuotaCard({
               />
             </IconButton>
           )}
+          {onToggleEnabled && (
+            <IconButton
+              testId={`toggle-enabled-${account.accountId}`}
+              onClick={() => onToggleEnabled(account)}
+              title={
+                isPaused ? "자동 갱신 다시 시작" : "일시 중지 (자동 갱신과 알림 멈춤)"
+              }
+            >
+              {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+            </IconButton>
+          )}
+          {onSelectOrganization &&
+            account.provider === "claude" &&
+            account.authMethod === "web_session" && (
+              <IconButton
+                testId={`select-organization-${account.accountId}`}
+                onClick={() => onSelectOrganization(account)}
+                title="한도를 표시할 조직 선택"
+              >
+                <Building2 className="h-4 w-4" />
+              </IconButton>
+            )}
           {onEditAccount && (
             <IconButton
               onClick={() => onEditAccount(account)}
@@ -152,7 +193,7 @@ export function AccountQuotaCard({
           icon={
             banner.kind === "auth_expired" ? (
               <ShieldAlert className="h-4 w-4 shrink-0" />
-            ) : banner.kind === "local_stale" ? (
+            ) : banner.kind === "local_stale" || banner.kind === "paused" ? (
               <Info className="h-4 w-4 shrink-0" />
             ) : (
               <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -203,9 +244,11 @@ export function AccountQuotaCard({
         </div>
       ) : (
         <div className="rounded-xl border border-dashed border-slate-800 py-5 text-center text-xs text-slate-500">
-          {snapshot?.errorMessage
-            ? `조회 대기 중: ${snapshot.errorMessage}`
-            : "실시간 한도 데이터를 불러오는 중입니다..."}
+          {isPaused
+            ? "다시 시작하면 한도를 불러옵니다."
+            : snapshot?.errorMessage
+              ? `조회 대기 중: ${snapshot.errorMessage}`
+              : "실시간 한도 데이터를 불러오는 중입니다..."}
         </div>
       )}
 

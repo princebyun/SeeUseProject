@@ -19,6 +19,7 @@ use crate::models::{
     WIDGET_EXPANDED_MAX_HEIGHT, WIDGET_EXPANDED_MIN_HEIGHT, WIDGET_MAX_WIDTH, WIDGET_MIN_WIDTH,
 };
 use crate::providers::antigravity::AntigravityDetection;
+use crate::providers::claude::ClaudeOrganizationOption;
 use crate::providers::scheduler::{
     CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS, MANUAL_REFRESH_COOLDOWN_SECS,
 };
@@ -264,6 +265,7 @@ pub fn generate_ipc_typescript() -> String {
     register_type::<LocalTokenAnalytics>(&mut gen, &mut defs);
     register_type::<AddClaudeSessionInput>(&mut gen, &mut defs);
     register_type::<UpdateAccountMetadataInput>(&mut gen, &mut defs);
+    register_type::<ClaudeOrganizationOption>(&mut gen, &mut defs);
 
     let ordered_names = [
         "ProviderType",
@@ -296,6 +298,7 @@ pub fn generate_ipc_typescript() -> String {
         "LocalTokenAnalytics",
         "AddClaudeSessionInput",
         "UpdateAccountMetadataInput",
+        "ClaudeOrganizationOption",
     ];
 
     let mut out = String::new();
@@ -417,6 +420,9 @@ const TAURI_COMMAND_SPECS: &[(&str, &str)] = &[
     ("refresh_account_quota", "{ args: { accountId: string }; result: AccountQuotaSnapshot | null }"),
     ("add_claude_session_account", "{ args: { input: AddClaudeSessionInput }; result: ProviderAccount }"),
     ("update_account_metadata", "{ args: { input: UpdateAccountMetadataInput }; result: ProviderAccount }"),
+    ("set_account_enabled", "{ args: { accountId: string; enabled: boolean }; result: ProviderAccount }"),
+    ("list_claude_organizations", "{ args: { accountId: string }; result: ClaudeOrganizationOption[] }"),
+    ("select_claude_organization", "{ args: { accountId: string; organization: ClaudeOrganizationOption }; result: ProviderAccount }"),
     ("delete_account", "{ args: { accountId: string }; result: boolean }"),
     ("patch_app_settings", "{ args: { patch: AppSettingsPatch }; result: AppSettings }"),
     ("set_widget_click_through", "{ args: { enabled: boolean }; result: AppSettings }"),

@@ -6,7 +6,9 @@ use crate::models::{
     MIN_POLLING_INTERVAL_SECONDS,
 };
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
-use crate::providers::claude::{fetch_claude_cli_quota_from_home, fetch_claude_quota};
+use crate::providers::claude::{
+    fetch_claude_cli_quota_from_home, fetch_claude_quota, ClaudeOrganizationOption,
+};
 use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
 use crate::providers::{
     compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MIN_BACKOFF_SECONDS,
@@ -82,10 +84,29 @@ pub fn apply_discovered_metadata(
             _ => catalog.is_placeholder_plan(account.plan_label.as_deref()),
         };
         if should_replace {
-            if let Some(preset) = preset {
-                account.monthly_subscription_usd = preset.monthly_usd;
-            }
-            account.plan_label = Some(plan);
+            set_plan(account, plan);
+        }
+    }
+}
+
+/// Sets the plan and, when the catalog knows it, its monthly price.
+fn set_plan(account: &mut ProviderAccount, plan: String) {
+    if let Some(preset) = embedded_pricing_catalog().find_preset_by_label(&plan) {
+        account.monthly_subscription_usd = preset.monthly_usd;
+    }
+    account.plan_label = Some(plan);
+}
+
+/// Switches a web account to the organization the user chose, including its plan unless the user
+/// edited the plan (T23.5).
+pub fn apply_selected_organization(
+    account: &mut ProviderAccount,
+    organization: &ClaudeOrganizationOption,
+) {
+    account.organization_id = Some(organization.id.clone());
+    if !account.plan_customized {
+        if let Some(plan) = &organization.plan_label {
+            set_plan(account, plan.clone());
         }
     }
 }
@@ -275,7 +296,13 @@ impl QuotaScheduler {
         })
     }
 
-    /// Drops in-memory polling timestamps for a deleted account (RS-1).
+    /// Client for one-off requests of commands that need the same timeout and proxy settings.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Drops in-memory polling timestamps of an account: when it is deleted (RS-1), or to make the
+    /// next background tick poll it.
     pub fn remove_account_runtime(&self, account_id: &str) {
         let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
         guard.remove(account_id);
@@ -452,6 +479,15 @@ impl QuotaScheduler {
                         })
                 }
             };
+
+        // The login or the organization was changed while this request ran, so the answer belongs to
+        // the previous one. The change itself made the account due again.
+        let source_changed = storage
+            .find_account(&account.account_id)
+            .is_some_and(|current| current.organization_id != account.organization_id);
+        if source_changed {
+            return PollOutcome::Skipped;
+        }
 
         match fetch_result {
             Ok(outcome) => {
@@ -1123,6 +1159,35 @@ mod tests {
     }
 
     #[test]
+    fn selected_organization_brings_its_plan_unless_the_user_edited_it() {
+        let team = ClaudeOrganizationOption {
+            id: "team-org".to_string(),
+            name: Some("Team".to_string()),
+            plan_label: Some("Claude Team".to_string()),
+        };
+        let mut acct =
+            sample_account("web-1", ProviderType::Claude, "Web", AuthMethod::WebSession);
+        apply_selected_organization(&mut acct, &team);
+        assert_eq!(acct.organization_id.as_deref(), Some("team-org"));
+        assert_eq!(acct.plan_label.as_deref(), Some("Claude Team"));
+        assert_eq!(acct.monthly_subscription_usd, 30.0);
+
+        let unknown_plan = ClaudeOrganizationOption {
+            id: "other-org".to_string(),
+            plan_label: None,
+            ..team.clone()
+        };
+        apply_selected_organization(&mut acct, &unknown_plan);
+        assert_eq!(acct.organization_id.as_deref(), Some("other-org"));
+        assert_eq!(acct.plan_label.as_deref(), Some("Claude Team"));
+
+        acct.plan_label = Some("Company".to_string());
+        acct.plan_customized = true;
+        apply_selected_organization(&mut acct, &team);
+        assert_eq!(acct.plan_label.as_deref(), Some("Company"));
+    }
+
+    #[test]
     fn cli_accounts_follow_the_discovered_plan_until_the_user_edits_it() {
         let discover = |acct: &mut ProviderAccount, plan: &str| {
             apply_discovered_metadata(acct, None, Some(plan.to_string()), None);
@@ -1278,6 +1343,18 @@ mod tests {
         assert_eq!(saved.plan_label.as_deref(), Some("Team Custom"));
         assert_eq!(saved.monthly_subscription_usd, 30.0);
         assert!(saved.plan_customized);
+
+        // An organization chosen while the request ran: the answer belongs to the previous one.
+        let before_choice = saved.clone();
+        storage
+            .update_account("edited-cli", |a| {
+                a.organization_id = Some("chosen".to_string())
+            })
+            .unwrap();
+        let outcome = scheduler
+            .poll_account_with_home(before_choice, true, &storage, &vault, Some(fake_home.path()))
+            .await;
+        assert!(matches!(outcome, PollOutcome::Skipped));
 
         // Explicit runtime cleanup clears scheduler history.
         assert!(scheduler.runtime.lock().unwrap().contains_key("edited-cli"));

@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.usagepulse.android.core.ALL_ACCOUNTS_PAUSED_TEXT
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AndroidAppSettings
@@ -175,6 +176,8 @@ class QuotaForegroundService : Service() {
         }
         val summaryBody = if (lines.isNotEmpty()) {
             (lines + listOfNotNull(lastRefreshedLine)).joinToString("\n")
+        } else if (accounts.isNotEmpty() && enabledAccounts.isEmpty()) {
+            ALL_ACCOUNTS_PAUSED_TEXT
         } else {
             "Claude 계정을 연결하면 실시간 5h·7d 한도와 리셋 날짜·시각이 표시됩니다."
         }

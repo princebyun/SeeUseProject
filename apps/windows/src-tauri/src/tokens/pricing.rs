@@ -498,9 +498,9 @@ pub fn build_local_token_analytics(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
+    // A paused account is only not polled: its subscription is still paid.
     let monthly_subscription_total_usd: f64 = accounts
         .iter()
-        .filter(|a| a.enabled)
         .map(|a| a.monthly_subscription_usd.max(0.0))
         .sum();
 
@@ -648,12 +648,15 @@ mod tests {
             monthly_buckets,
         };
 
-        let accounts = vec![crate::test_support::sample_account(
+        // Paused accounts count as well: the subscription is still paid.
+        let mut paused = crate::test_support::sample_account(
             "a1",
             ProviderType::Claude,
             "Personal",
             AuthMethod::WebSession,
-        )];
+        );
+        paused.enabled = false;
+        let accounts = vec![paused];
 
         let mut settings = AppSettings::default();
         settings.usd_to_krw_rate = 1400.0;

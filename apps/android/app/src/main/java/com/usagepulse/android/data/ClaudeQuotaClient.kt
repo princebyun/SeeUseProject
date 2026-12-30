@@ -2,6 +2,7 @@ package com.usagepulse.android.data
 
 import com.usagepulse.android.auth.ClaudeWeb
 import com.usagepulse.android.core.AccountQuotaSnapshot
+import com.usagepulse.android.core.ClaudeOrganizationOption
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
@@ -44,8 +45,9 @@ class ClaudeQuotaClient(
 ) {
     /**
      * Polls the saved organization, or looks it up first. When the saved one is refused (`403`) or
-     * gone (`404`), it is looked up once more before the poll fails: the user may have left it or
-     * signed in with another login (T23.2).
+     * gone (`404`), the organizations are listed once more before the poll fails: the user may have
+     * left it or signed in with another login (T23.2). While the login still belongs to the saved
+     * one, the refusal is reported instead of silently showing another organization (T23.5).
      */
     suspend fun fetchQuota(
         account: ProviderAccount,
@@ -71,8 +73,9 @@ class ClaudeQuotaClient(
             }
         }
 
-        val best = discoverOrganization(cookieHeader)
-        if (refusal != null && best.uuid == savedOrgId) throw refusal
+        val organizations = fetchOrganizations(cookieHeader)
+        if (refusal != null && organizations.any { it.uuid == savedOrgId }) throw refusal
+        val best = selectBestOrganization(organizations)
         ClaudeFetchResult(
             snapshot = fetchUsage(best.uuid),
             discoveredOrgId = best.uuid,
@@ -80,21 +83,32 @@ class ClaudeQuotaClient(
         )
     }
 
-    private fun discoverOrganization(cookieHeader: String): ClaudeOrganizationDto {
+    /** Lists the organizations of a login so the user can choose which one to monitor. */
+    suspend fun listOrganizations(
+        credential: StoredCredential.ClaudeWebCredential
+    ): List<ClaudeOrganizationOption> = withContext(Dispatchers.IO) {
+        fetchOrganizations(ClaudeWeb.cookieHeader(credential.sessionKey)).map { org ->
+            ClaudeOrganizationOption(id = org.uuid, name = org.name, planLabel = inferPlanLabel(org))
+        }
+    }
+
+    private fun fetchOrganizations(cookieHeader: String): List<ClaudeOrganizationDto> {
         val orgBody = executeAndReadBody(claudeGet(ClaudeWeb.ORGANIZATIONS_URL, cookieHeader))
-        val orgs = try {
+        return try {
             parserJson.decodeFromString<List<ClaudeOrganizationDto>>(orgBody)
         } catch (e: Exception) {
             throw QuotaFetchException.ParseError(e.message ?: "조직 응답 파싱 실패")
         }
-        return orgs.maxByOrNull { org ->
+    }
+
+    private fun selectBestOrganization(orgs: List<ClaudeOrganizationDto>): ClaudeOrganizationDto =
+        orgs.maxByOrNull { org ->
             var score = 0
             if (org.hasCapability("claude_max")) score += 100
             if (org.hasCapability("claude_pro")) score += 60
             if (org.capabilities.any { it == "chat" }) score += 20
             score
         } ?: throw QuotaFetchException.ParseError("연결된 Claude 조직을 찾을 수 없습니다.")
-    }
 
     private fun claudeGet(url: String, cookieHeader: String): Request =
         Request.Builder()
@@ -234,6 +248,7 @@ class ClaudeQuotaClient(
     @Serializable
     private data class ClaudeOrganizationDto(
         val uuid: String,
+        val name: String? = null,
         @SerialName("rate_limit_tier") val rateLimitTier: String? = null,
         val capabilities: List<String> = emptyList()
     ) {

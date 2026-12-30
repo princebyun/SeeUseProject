@@ -338,6 +338,71 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     view.unmount();
   });
 
+  it("an account card pauses, resumes and switches the organization (T23.5)", async () => {
+    const invokeMock = vi.mocked(invoke);
+    const byTestId = (id: string) =>
+      document.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+    const web: ProviderAccount = {
+      accountId: "web",
+      provider: "claude",
+      alias: "Work",
+      organizationId: "org-1",
+      authMethod: "web_session",
+      planLabel: "Claude Pro",
+      monthlySubscriptionUsd: 20,
+      enabled: true,
+      authStatus: "active",
+      createdAt: "2026-12-08T00:00:00Z",
+    };
+    const paused: ProviderAccount = {
+      ...web,
+      accountId: "paused",
+      authMethod: "cli_oauth",
+      enabled: false,
+    };
+    const view = mount(
+      <DashboardView pulse={makePulse({ accounts: [web, paused] })} />,
+    );
+
+    expect(byTestId("threshold-badge-paused")?.textContent).toBe("일시 중지");
+    expect(byTestId("refresh-account-paused")?.disabled).toBe(true);
+    expect(byTestId("select-organization-paused")).toBeNull();
+    expect(view.container.textContent).toContain("자동 갱신과 알림이 멈춰 있습니다");
+
+    invokeMock.mockClear();
+    await act(async () => byTestId("toggle-enabled-web")?.click());
+    expect(invokeMock).toHaveBeenLastCalledWith("set_account_enabled", {
+      accountId: "web",
+      enabled: false,
+    });
+    await act(async () => byTestId("toggle-enabled-paused")?.click());
+    expect(invokeMock).toHaveBeenLastCalledWith("set_account_enabled", {
+      accountId: "paused",
+      enabled: true,
+    });
+
+    // The list failed to load: the reason is shown and the user can retry.
+    invokeMock.mockRejectedValueOnce("조직 목록을 불러오지 못했습니다.");
+    await act(async () => byTestId("select-organization-web")?.click());
+    expect(byTestId("organization-error")?.textContent).toContain("불러오지 못했습니다");
+
+    const team = { id: "org-2", name: "Team", planLabel: "Claude Team" };
+    invokeMock.mockResolvedValueOnce([
+      { id: "org-1", name: "Personal", planLabel: null },
+      team,
+    ]);
+    await act(async () => byTestId("organization-error")?.querySelector("button")?.click());
+    expect(byTestId("organization-org-1")?.disabled).toBe(true);
+    await act(async () => byTestId("organization-org-2")?.click());
+    expect(invokeMock).toHaveBeenLastCalledWith("select_claude_organization", {
+      accountId: "web",
+      organization: team,
+    });
+    expect(byTestId("organization-org-2")).toBeNull();
+
+    view.unmount();
+  });
+
   it("AccountManagerModal deletes an account only after confirmation and blocks repeat clicks while busy (T20.2)", async () => {
     const invokeMock = vi.mocked(invoke);
     invokeMock.mockClear();

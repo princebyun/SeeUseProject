@@ -17,6 +17,7 @@ import type {
   AddClaudeSessionInput,
   AntigravityDetection,
   AppSettings,
+  ClaudeOrganizationOption,
   SettingsPatch,
   CompactResetMode,
   DetectedCliCredentials,
@@ -270,6 +271,26 @@ export function updateAccountMetadata(
   input: UpdateAccountMetadataInput,
 ): Promise<ProviderAccount> {
   return invokeTyped("update_account_metadata", { input });
+}
+
+export function setAccountEnabled(
+  accountId: string,
+  enabled: boolean,
+): Promise<ProviderAccount> {
+  return invokeTyped("set_account_enabled", { accountId, enabled });
+}
+
+export function listClaudeOrganizations(
+  accountId: string,
+): Promise<ClaudeOrganizationOption[]> {
+  return invokeTyped("list_claude_organizations", { accountId });
+}
+
+export function selectClaudeOrganization(
+  accountId: string,
+  organization: ClaudeOrganizationOption,
+): Promise<ProviderAccount> {
+  return invokeTyped("select_claude_organization", { accountId, organization });
 }
 
 export function deleteAccount(accountId: string): Promise<boolean> {

@@ -75,11 +75,17 @@ impl AlertState {
         }
     }
 
-    pub fn remove_account(&mut self, account_id: &str) -> bool {
+    /// Forgets the cycles waiting for a "reset completed" alert. After a new login or another
+    /// organization they belong to limits this account no longer shows.
+    pub fn disarm_account(&mut self, account_id: &str) -> bool {
         let before = self.armed_resets.len();
         self.armed_resets
             .retain(|_, armed| armed.account_id != account_id);
-        let removed_armed = self.armed_resets.len() != before;
+        self.armed_resets.len() != before
+    }
+
+    pub fn remove_account(&mut self, account_id: &str) -> bool {
+        let removed_armed = self.disarm_account(account_id);
         let removed_auth = self.auth_expired_notified_accounts.remove(account_id);
         removed_armed || removed_auth
     }
@@ -873,6 +879,12 @@ mod tests {
             after_reset,
         );
         assert!(a_disabled.is_empty());
+        assert!(alert_state.armed_resets.is_empty());
+
+        // Another login or organization: only the armed cycles of that account are forgotten.
+        let _ = evaluate_alerts_at(&state70, &mut alert_state, before_reset);
+        assert!(!alert_state.disarm_account("other"));
+        assert!(alert_state.disarm_account("c-1"));
         assert!(alert_state.armed_resets.is_empty());
 
         // Re-arm and let wall clock pass reset time -> fires reset-completed alert once

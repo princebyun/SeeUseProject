@@ -24,6 +24,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.usagepulse.android.MainActivity
 import com.usagepulse.android.R
+import com.usagepulse.android.core.ALL_ACCOUNTS_PAUSED_TEXT
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AndroidAppSettings
@@ -53,8 +54,13 @@ data class WidgetState(
     val accounts: List<ProviderAccount>,
     val snapshots: Map<String, AccountQuotaSnapshot>,
     val settings: AndroidAppSettings,
-    val nowMs: Long
+    val nowMs: Long,
+    val allAccountsPaused: Boolean = false
 ) {
+    /** Text of a widget without any account to show. */
+    fun emptyText(noAccountText: String): String =
+        if (allAccountsPaused) ALL_ACCOUNTS_PAUSED_TEXT else noAccountText
+
     companion object {
         fun fromValues(
             accounts: List<ProviderAccount>,
@@ -65,7 +71,8 @@ data class WidgetState(
             accounts = accounts.filter { it.enabled },
             snapshots = snapshots,
             settings = settings,
-            nowMs = nowMs
+            nowMs = nowMs,
+            allAccountsPaused = accounts.isNotEmpty() && accounts.none { it.enabled }
         )
 
         /**

@@ -8,6 +8,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthMethod
 import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.ClaudeOrganizationOption
 import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
@@ -20,6 +21,7 @@ import com.usagepulse.android.notification.QuotaAlertEvaluator
 import com.usagepulse.android.notification.QuotaAlertManager
 import com.usagepulse.android.sync.QuotaSyncCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,13 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+
+/** Organization selection of one account: loading until [organizations] or [error] is set. */
+data class OrganizationChooser(
+    val accountId: String,
+    val organizations: List<ClaudeOrganizationOption>? = null,
+    val error: String? = null
+)
 
 class UsagePulseViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -71,6 +80,62 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
 
     fun consumeReloginRequest() {
         _reloginAccountId.value = null
+    }
+
+    private val _organizationChooser = MutableStateFlow<OrganizationChooser?>(null)
+    val organizationChooser: StateFlow<OrganizationChooser?> = _organizationChooser.asStateFlow()
+    private var organizationJob: Job? = null
+
+    /** Also retries after a failure. */
+    fun openOrganizationChooser(accountId: String) {
+        val account = accountsFlow.value.find { it.accountId == accountId } ?: return
+        organizationJob?.cancel()
+        _organizationChooser.value = OrganizationChooser(accountId)
+        organizationJob = viewModelScope.launch {
+            _organizationChooser.value = try {
+                val organizations = QuotaRepository.getInstance(appContext).listOrganizations(account)
+                OrganizationChooser(accountId, organizations = organizations)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                OrganizationChooser(
+                    accountId,
+                    error = "조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. (${e.message})"
+                )
+            }
+        }
+    }
+
+    fun closeOrganizationChooser() {
+        organizationJob?.cancel()
+        _organizationChooser.value = null
+    }
+
+    fun selectOrganization(accountId: String, organization: ClaudeOrganizationOption) {
+        closeOrganizationChooser()
+        cancelResetAlarms(accountId)
+        QuotaRepository.getInstance(appContext).selectOrganization(accountId, organization)
+        refreshAccount(accountId)
+    }
+
+    /** A paused account is not polled and raises no alerts (UI_DATA_SPEC.md §7.4). */
+    fun setAccountEnabled(accountId: String, enabled: Boolean) {
+        store.updateAccountIfPresent(accountId) { it.copy(enabled = enabled) } ?: return
+        if (enabled) {
+            QuotaRepository.getInstance(appContext).removeAccountRuntime(accountId)
+            refreshAccount(accountId)
+        } else {
+            cancelResetAlarms(accountId)
+            viewModelScope.launch { QuotaSyncCoordinator.notifyDataChanged(appContext) }
+        }
+    }
+
+    private fun cancelResetAlarms(accountId: String) {
+        QuotaAlertManager.cancelResetAlarmsForAccount(
+            appContext,
+            accountId,
+            store.snapshotsFlow.value[accountId]
+        )
     }
 
     init {
@@ -135,6 +200,8 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
         val existing = reloginAccountId?.let { id ->
             store.accountsFlow.value.find { it.accountId == id }
         }
+        // The new login may show other limits: a fresh snapshot schedules the alarms again.
+        existing?.let { cancelResetAlarms(it.accountId) }
         val account = existing?.withRenewedSession(alias) ?: ProviderAccount(
             accountId = UUID.randomUUID().toString(),
             provider = ProviderType.CLAUDE,
@@ -161,8 +228,7 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun deleteAccount(accountId: String) {
-        val existingSnapshot = store.snapshotsFlow.value[accountId]
-        QuotaAlertManager.cancelResetAlarmsForAccount(appContext, accountId, existingSnapshot)
+        cancelResetAlarms(accountId)
         QuotaAlertManager.cancelAuthExpiredNotification(appContext, accountId)
         store.deleteAccount(accountId)
         QuotaRepository.getInstance(appContext).removeAccountRuntime(accountId)

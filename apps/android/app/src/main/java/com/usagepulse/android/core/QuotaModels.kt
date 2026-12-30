@@ -124,10 +124,25 @@ data class ProviderAccount(
     fun withRenewedSession(newAlias: String): ProviderAccount = copy(
         alias = newAlias.trim().ifEmpty { alias },
         organizationId = null,
+        enabled = true,
         authStatus = AuthStatus.ACTIVE,
         backoffUntil = null
     )
+
+    /** This account showing the limits of [organization], chosen by the user (T23.5). */
+    fun withOrganization(organization: ClaudeOrganizationOption): ProviderAccount = copy(
+        organizationId = organization.id,
+        planLabel = organization.planLabel ?: planLabel
+    )
 }
+
+/** One organization of a claude.ai login, offered for selection (T23.5). */
+data class ClaudeOrganizationOption(
+    val id: String,
+    val name: String?,
+    /** Plan named by the organization itself, when it is known. */
+    val planLabel: String?
+)
 
 @Serializable
 data class QuotaWindow(

@@ -1256,6 +1256,27 @@ mod tests {
     }
 
     #[test]
+    fn merging_split_and_unsplit_cache_writes_counts_them_once() {
+        let merged = |a: (u64, u64), b: (u64, u64)| {
+            let mut bucket = TokenBucket::new_with_1h_cache(10, 20, a.0, a.1, 30, 0);
+            bucket.max_assign(&TokenBucket::new_with_1h_cache(10, 25, b.0, b.1, 30, 0));
+            assert_eq!(bucket.output_tokens, 25);
+            assert_eq!(
+                bucket.total_tokens,
+                65 + bucket.cache_write_tokens + bucket.cache_write_1h_tokens
+            );
+            (bucket.cache_write_tokens, bucket.cache_write_1h_tokens)
+        };
+        // Same message with and without the 5m/1h split, in either order.
+        assert_eq!(merged((1000, 0), (0, 1000)), (0, 1000));
+        assert_eq!(merged((0, 1000), (1000, 0)), (0, 1000));
+        assert_eq!(merged((1000, 0), (300, 700)), (300, 700));
+        // A streaming update with a larger total wins as a whole.
+        assert_eq!(merged((300, 700), (500, 900)), (500, 900));
+        assert_eq!(merged((0, 0), (400, 0)), (400, 0));
+    }
+
+    #[test]
     #[ignore = "reads real local %USERPROFILE% and a copy of %APPDATA% token_index.json; run manually only"]
     fn live_local_corrupt_index_recovery_smoke() {
         let home = PathBuf::from(std::env::var_os("USERPROFILE").expect("USERPROFILE"));

@@ -368,11 +368,24 @@ impl TokenBucket {
         self.recompute_total();
     }
 
+    /// Merges another record of the same message, keeping the larger value of each field.
+    ///
+    /// The 5-minute and 1-hour cache writes are one quantity split in two: a record without the
+    /// split reports everything as 5-minute. They are therefore taken together from the record with
+    /// the larger sum, and from the one that knows the 1-hour part when the sums are equal.
     pub fn max_assign(&mut self, other: &TokenBucket) {
         self.input_tokens = self.input_tokens.max(other.input_tokens);
         self.output_tokens = self.output_tokens.max(other.output_tokens);
-        self.cache_write_tokens = self.cache_write_tokens.max(other.cache_write_tokens);
-        self.cache_write_1h_tokens = self.cache_write_1h_tokens.max(other.cache_write_1h_tokens);
+        let cache_write_rank = |b: &TokenBucket| {
+            (
+                b.cache_write_tokens.saturating_add(b.cache_write_1h_tokens),
+                b.cache_write_1h_tokens,
+            )
+        };
+        if cache_write_rank(other) > cache_write_rank(self) {
+            self.cache_write_tokens = other.cache_write_tokens;
+            self.cache_write_1h_tokens = other.cache_write_1h_tokens;
+        }
         self.cache_read_tokens = self.cache_read_tokens.max(other.cache_read_tokens);
         self.thinking_tokens = self.thinking_tokens.max(other.thinking_tokens);
         self.recompute_total();

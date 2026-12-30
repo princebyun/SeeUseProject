@@ -225,7 +225,7 @@ Legend:
 - [x] **T22.5** (M14): `shared/pricing.json`: add Claude Opus 5.6 / Sonnet 5.6 / Haiku 5.5 rates as published, and stop an unknown newer minor version from silently inheriting an older price + Rust tests.
 - [x] **T22.6** (M15): Windows: `자동 감지` is the default plan choice, and a plan detected for a CLI account replaces an import default the user never edited + Rust & Vitest tests.
 - [x] **T22.7** (M16): Windows: count tokens of current Gemini CLI `chats/*.jsonl` records, merged by message id with older `.json` sessions + `PROVIDER_SPECS.md` §4.2 + Rust tests.
-- [ ] **T22.8** (M17): Windows: merging copies of one message recorded before and after the 5m/1h cache split never double counts cache-write tokens + Rust tests.
+- [x] **T22.8** (M17): Windows: merging copies of one message recorded before and after the 5m/1h cache split never double counts cache-write tokens + Rust tests.
 
 ## Phase 23: Account Management (audit stage 3)
 - [ ] **T23.1** (M7): Windows & Android: `다시 로그인` on an expired account updates it in place; connecting the same CLI source twice reuses the existing account + tests.

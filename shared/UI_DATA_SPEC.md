@@ -311,7 +311,7 @@ UsagePulse emits local notifications on both Android and Windows with identical 
    - Evaluated on fresh (`isStale == false`) snapshots only.
    - Deduplicated per `(accountId, windowId, resetsAt, thresholdPercent)` where `thresholdPercent` is `70` or `85`.
    - Firing `85%` on a cycle where `70%` did not previously fire also suppresses `70%` for that same cycle.
-   - Re-arms automatically when `resetsAt` advances to the next cycle.
+   - Re-arms automatically when `resetsAt` advances to the next cycle. Windows without `resetsAt` (`monthly_extra`) re-arm when a fresh snapshot shows `usedPercent < 70.0` (T22.3).
 2. **Reset-Completed Alerts (`>= 70%` Gate)**:
    - Armed / scheduled **only** when a window reached Caution (`usedPercent >= 70.0`) during its cycle (prevents low-usage reset spam).
    - Deduplicated per `(accountId, windowId, resetsAt)`.

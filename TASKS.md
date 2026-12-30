@@ -220,7 +220,7 @@ Legend:
 - [x] **T22.1** (M4): Android: widgets and the status bar notification mark stale / expired / failed values instead of showing them as live, and re-evaluate every minute + JUnit tests.
 - [x] **T22.2** (M5): Android: record an alert as sent only after it was really posted; show a notice with a shortcut to system settings when notifications are blocked + JUnit tests.
 - [x] **T22.9** (found while working on T22.2, do before T22.3): Windows & Android + `UI_DATA_SPEC.md` §8: the Claude API returns `resets_at` with different sub-second digits on every call, so one cycle was treated as a new cycle on every poll (`alerts.json` held 140 `70%` and 140 `reset completed` keys for one 7d cycle). Normalize reset times to the minute and prune old Android alert keys + Rust & JUnit tests.
-- [ ] **T22.3** (M6): Windows & Android + `UI_DATA_SPEC.md` §8: re-arm threshold alerts of windows without a reset time (Extra usage) when usage falls below 70% + Rust & JUnit tests.
+- [x] **T22.3** (M6): Windows & Android + `UI_DATA_SPEC.md` §8: re-arm threshold alerts of windows without a reset time (Extra usage) when usage falls below 70% + Rust & JUnit tests.
 - [ ] **T22.4** (M10): Windows: a transient failure of Antigravity `RetrieveUserQuotaSummary` keeps the last windows as stale; the `GetUserStatus` fallback is used only for unsupported / missing Gemini groups + Rust tests.
 - [ ] **T22.5** (M14): `shared/pricing.json`: add Claude Opus 5.6 / Sonnet 5.6 / Haiku 5.5 rates as published, and stop an unknown newer minor version from silently inheriting an older price + Rust tests.
 - [ ] **T22.6** (M15): Windows: `자동 감지` is the default plan choice, and a plan detected for a CLI account replaces an import default the user never edited + Rust & Vitest tests.

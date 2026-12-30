@@ -103,6 +103,31 @@ object QuotaAlertEvaluator {
         return true
     }
 
+    private fun thresholdDedupKey(accountId: String, window: QuotaWindow, percent: Int): String {
+        val cycleKey = window.resetsAt?.let(ResetTimeFormatter::normalizeResetIso) ?: "static"
+        return "$accountId:${window.windowId}:$cycleKey:$percent"
+    }
+
+    /**
+     * Windows without a reset time (Extra usage) have no next cycle that would re-arm their alerts:
+     * dropping below 70% (monthly renewal, raised limit) does it instead (`UI_DATA_SPEC.md` §8.1).
+     * Returns the alert keys to forget.
+     */
+    fun alertKeysToRearm(account: ProviderAccount, snapshot: AccountQuotaSnapshot): List<String> {
+        if (snapshot.isStale) return emptyList()
+        return snapshot.windows
+            .filter {
+                it.resetsAt == null &&
+                    ThresholdEvaluator.evaluate(it.usedPercent) == ThresholdLevel.NORMAL
+            }
+            .flatMap { win ->
+                listOf(
+                    ThresholdEvaluator.WARNING_ALERT_PERCENT,
+                    ThresholdEvaluator.CRITICAL_ALERT_PERCENT
+                ).map { thresholdDedupKey(account.accountId, win, it) }
+            }
+    }
+
     /**
      * Pure threshold alert evaluator (70% Warning & 85% Critical) deduplicated per `(accountId, windowId, resetsAt)`.
      */
@@ -118,12 +143,11 @@ object QuotaAlertEvaluator {
             if (isWindowSuppressedByWeeklyCap(win, snapshot)) continue
             val level = ThresholdEvaluator.evaluate(win.usedPercent)
             val alertPercent = level.alertPercent ?: continue
-            val cycleKey = win.resetsAt?.let(ResetTimeFormatter::normalizeResetIso) ?: "static"
-            val dedupKey = "${account.accountId}:${win.windowId}:$cycleKey:$alertPercent"
+            val dedupKey = thresholdDedupKey(account.accountId, win, alertPercent)
             if (hasAlertFired(dedupKey)) continue
 
             val alsoSuppressKey = if (level == ThresholdLevel.CRITICAL) {
-                "${account.accountId}:${win.windowId}:$cycleKey:${ThresholdEvaluator.WARNING_ALERT_PERCENT}"
+                thresholdDedupKey(account.accountId, win, ThresholdEvaluator.WARNING_ALERT_PERCENT)
             } else {
                 null
             }
@@ -174,6 +198,10 @@ object QuotaAlertManager {
             }
 
             val snap = snapshots[acct.accountId] ?: continue
+
+            QuotaAlertEvaluator.alertKeysToRearm(acct, snap)
+                .filter(store::hasAlertFired)
+                .forEach(store::clearAlertFired)
 
             if (settings.thresholdAlertsEnabled) {
                 val alerts = QuotaAlertEvaluator.evaluateAccountAlerts(

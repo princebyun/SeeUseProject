@@ -54,6 +54,13 @@ impl AlertState {
         true
     }
 
+    /// Forgets that `key` fired. Returns `true` when it was recorded.
+    fn clear_fired(&mut self, key: &str) -> bool {
+        let before = self.fired_keys.len();
+        self.fired_keys.retain(|existing| existing != key);
+        self.fired_keys.len() != before
+    }
+
     /// Collapses the per-poll duplicates that versions before T22.9 saved for one reset cycle, so
     /// the running cycle is not announced again after the update.
     pub fn normalize_saved_cycles(&mut self) {
@@ -293,9 +300,19 @@ where
                 continue;
             }
 
+            let level = evaluate_threshold(win.used_percent);
+
+            // Windows without a reset time (Extra usage) have no next cycle that would re-arm
+            // their alerts: dropping below 70% (monthly renewal, raised limit) does it instead.
+            if win.resets_at.is_none() && level == ThresholdLevel::Normal {
+                for pct in [WARNING_ALERT_PERCENT, CRITICAL_ALERT_PERCENT] {
+                    let key = build_threshold_dedup_key(&acct.account_id, &win.window_id, None, pct);
+                    dirty |= alert_state.clear_fired(&key);
+                }
+            }
+
             // 2a. Threshold alerts (70% Warning / 85% Critical)
             if state.settings.threshold_alerts_enabled {
-                let level = evaluate_threshold(win.used_percent);
                 let alert_spec = match level {
                     ThresholdLevel::Warning => Some((WARNING_ALERT_PERCENT, "주의")),
                     ThresholdLevel::Critical => Some((CRITICAL_ALERT_PERCENT, "경고")),
@@ -364,7 +381,7 @@ where
             }
 
             // 2c. Arm reset-completed tracking only when window reached >= 70% with a future `resets_at`.
-            if evaluate_threshold(win.used_percent) != ThresholdLevel::Normal {
+            if level != ThresholdLevel::Normal {
                 if let Some(resets_at) = win.resets_at.as_deref() {
                     if let Ok(reset_dt) = DateTime::parse_from_rfc3339(resets_at) {
                         if reset_dt.with_timezone(&Utc) > now_utc {
@@ -457,12 +474,16 @@ pub fn build_toast_xml(title: &str, body: &str) -> String {
 /// and dispatches native desktop toast notifications outside the storage lock.
 pub fn process_alerts_for_state(storage: &AppStorage, state: &PersistedState) {
     let now = Local::now();
-    let alerts = match storage
-        .mutate_alert_state(|alert_state| evaluate_alerts_at(state, alert_state, now))
-    {
-        Ok(list) => list,
-        Err(_) => return,
-    };
+    let mut alerts = Vec::new();
+    // The alerts count as fired in memory even when `alerts.json` cannot be written, so they must
+    // still be shown now: they would never be raised again.
+    if let Err(err) = storage.mutate_alert_state(|alert_state| {
+        let (due, dirty) = evaluate_alerts_at(state, alert_state, now);
+        alerts = due;
+        ((), dirty)
+    }) {
+        eprintln!("[UsagePulse] alerts.json write failed: {err}");
+    }
     if !alerts.is_empty() {
         dispatch_desktop_alerts(alerts);
     }
@@ -731,6 +752,39 @@ mod tests {
         assert_eq!(poll("2026-12-14T14:59:59.943648+00:00"), 0);
         // A real new cycle still reports the reset and re-arms.
         assert_eq!(poll("2026-12-21T15:00:00.020000+00:00"), 2);
+    }
+
+    #[test]
+    fn extra_usage_without_reset_time_rearms_after_falling_below_70() {
+        let acct = sample_account("c-1", ProviderType::Claude, "Personal", AuthMethod::WebSession);
+        let now = kst("2026-12-10T12:00:00+09:00");
+        let mut alert_state = AlertState::default();
+        let mut poll = |used: f64| {
+            let snap = AccountQuotaSnapshot::fresh(
+                "c-1",
+                ProviderType::Claude,
+                "2026-12-10T03:00:00Z",
+                vec![QuotaWindow::from_used_percent(
+                    "extra_usage",
+                    "추가 사용량 (Extra)",
+                    "Extra",
+                    WindowKind::MonthlyExtra,
+                    used,
+                    None,
+                    None,
+                )],
+            );
+            evaluate_alerts_at(&make_state(vec![acct.clone()], vec![snap]), &mut alert_state, now)
+                .0
+                .len()
+        };
+        assert_eq!(poll(72.0), 1);
+        assert_eq!(poll(90.0), 1);
+        assert_eq!(poll(75.0), 0);
+        // Next month: usage starts over, so the same thresholds are announced again.
+        assert_eq!(poll(3.0), 0);
+        assert_eq!(poll(71.0), 1);
+        assert_eq!(poll(86.0), 1);
     }
 
     #[test]

@@ -326,4 +326,33 @@ class QuotaAlertEvaluatorTest {
             keys.first()
         )
     }
+
+    @Test
+    fun extraUsageWithoutResetTimeRearmsAfterFallingBelow70() {
+        val fired = mutableSetOf<String>()
+        val acct = TestFixtures.sampleAccount(accountId = "c-1")
+        fun poll(used: Double): Int {
+            val snap = TestFixtures.sampleSnapshot(
+                windows = listOf(
+                    QuotaWindow.fromUsed(
+                        "extra_usage", "추가 사용량 (Extra)", "Extra", WindowKind.MONTHLY_EXTRA, used, null
+                    )
+                )
+            )
+            fired -= QuotaAlertEvaluator.alertKeysToRearm(acct, snap).toSet()
+            val alerts = QuotaAlertEvaluator.evaluateAccountAlerts(acct, snap, 0L) { it in fired }
+            alerts.forEach { alert ->
+                fired += alert.dedupKey
+                alert.alsoSuppressKey?.let { fired += it }
+            }
+            return alerts.size
+        }
+        assertEquals(1, poll(72.0))
+        assertEquals(1, poll(90.0))
+        assertEquals(0, poll(75.0))
+        // Next month: usage starts over, so the same thresholds are announced again.
+        assertEquals(0, poll(3.0))
+        assertEquals(1, poll(71.0))
+        assertEquals(1, poll(86.0))
+    }
 }

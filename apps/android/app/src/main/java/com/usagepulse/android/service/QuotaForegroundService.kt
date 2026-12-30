@@ -13,7 +13,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.usagepulse.android.core.AccountQuotaSnapshot
+import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.QuotaWindow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -75,13 +78,15 @@ class QuotaForegroundService : Service() {
             return
         }
 
-        // Observe state changes so status bar % icons update immediately on every poll or setting toggle
+        // Observe state changes so status bar % icons update immediately on every poll or setting
+        // toggle. The ticker re-evaluates countdowns and outdated values when nothing is fetched.
         serviceScope.launch {
             combine(
                 store.accountsFlow,
                 store.snapshotsFlow,
-                store.settingsFlow
-            ) { accounts, snapshots, settings ->
+                store.settingsFlow,
+                minuteTicker()
+            ) { accounts, snapshots, settings, _ ->
                 Triple(accounts, snapshots, settings)
             }.collect { (accounts, snapshots, settings) ->
                 if (!settings.statusBarEnabled) {
@@ -161,7 +166,8 @@ class QuotaForegroundService : Service() {
         )
 
         val lines = buildExpandedLines(enabledAccounts, snapshots, settings.quotaDisplayMode, nowMs)
-        val summaryTitle = buildSummaryTitle(peakUsed, settings.quotaDisplayMode)
+        val summaryTitle =
+            buildSummaryTitle(enabledAccounts, snapshots, settings.quotaDisplayMode, nowMs)
         // UI_DATA_SPEC.md §7.1: show when quota data was last refreshed (header time + body line).
         val lastFetchedMs = RefreshStatusFormatter.latestFetchedAtMs(enabledAccounts, snapshots)
         val lastRefreshedLine = lastFetchedMs?.let {
@@ -208,14 +214,11 @@ class QuotaForegroundService : Service() {
             .build()
     }
 
-    private fun buildSummaryTitle(
-        peakUsed: Double?,
-        mode: QuotaDisplayMode
-    ): String {
-        val prefix = "Claude 실시간 한도"
-        if (peakUsed == null) return "$prefix — 대기 중"
-        val disp = ThresholdEvaluator.resolveDisplay(peakUsed, mode)
-        return "$prefix · ${disp.formattedWithVerb} (${disp.threshold.labelKo})"
+    private fun minuteTicker() = flow {
+        while (true) {
+            emit(Unit)
+            delay(RENDER_INTERVAL_MS)
+        }
     }
 
     private fun buildExpandedLines(
@@ -228,7 +231,8 @@ class QuotaForegroundService : Service() {
         for (acct in accounts) {
             val snap = snapshots[acct.accountId]
             if (snap == null || snap.windows.isEmpty()) {
-                lines += "[${acct.providerWithAlias}] 조회 대기 중"
+                val notice = AccountStatusFormatter.formatShortNotice(acct, snap, nowMs)
+                lines += "[${acct.providerWithAlias}] ${notice ?: "조회 대기 중"}"
                 continue
             }
             for (win in snap.windows.take(2)) {
@@ -253,6 +257,7 @@ class QuotaForegroundService : Service() {
 
     companion object {
         private const val TAG = "QuotaForegroundService"
+        private const val RENDER_INTERVAL_MS = 60_000L
         const val CHANNEL_ID_STATUS_HEADER = NotificationChannels.STATUS_HEADER
         const val NOTIFICATION_ID_PRIMARY = 1001
         private const val LEGACY_NOTIFICATION_ID_DUAL_SLOT = 1002
@@ -263,17 +268,37 @@ class QuotaForegroundService : Service() {
         const val ACTION_STOP_SERVICE = "com.usagepulse.android.action.STOP_SERVICE"
 
         /**
-         * Peak used% across enabled accounts excluding obsolete stale past-reset windows (§3.4 / AD-3).
+         * Peak used% across enabled accounts excluding obsolete stale past-reset windows (§3.4 / AD-3)
+         * and accounts that need a new login, whose values can no longer change (§7.3).
          */
         fun computeEffectivePeakUsed(
             enabledAccounts: List<ProviderAccount>,
             snapshots: Map<String, AccountQuotaSnapshot>,
             nowMs: Long
         ): Double? = enabledAccounts
+            .filter { it.authStatus != AuthStatus.AUTH_EXPIRED }
             .mapNotNull { acct ->
                 StaleContext.effectivePeakUsedPercent(acct, snapshots[acct.accountId], nowMs)
             }
             .maxOrNull()
+
+        fun buildSummaryTitle(
+            enabledAccounts: List<ProviderAccount>,
+            snapshots: Map<String, AccountQuotaSnapshot>,
+            mode: QuotaDisplayMode,
+            nowMs: Long
+        ): String {
+            val prefix = "Claude 실시간 한도"
+            val notice = enabledAccounts.firstNotNullOfOrNull { acct ->
+                AccountStatusFormatter.formatShortNotice(acct, snapshots[acct.accountId], nowMs)
+                    ?.let { if (enabledAccounts.size > 1) "${acct.alias} $it" else it }
+            }
+            val peakUsed = computeEffectivePeakUsed(enabledAccounts, snapshots, nowMs)
+                ?: return "$prefix — ${notice ?: "대기 중"}"
+            val disp = ThresholdEvaluator.resolveDisplay(peakUsed, mode)
+            val summary = "$prefix · ${disp.formattedWithVerb} (${disp.threshold.labelKo})"
+            return if (notice != null) "$summary · $notice" else summary
+        }
 
         /**
          * Formats one expanded notification line honoring §3.4 stale past-reset rules (AD-3).
@@ -302,7 +327,12 @@ class QuotaForegroundService : Service() {
                     nowEpochMs = nowMs,
                     zoneId = zoneId
                 )
-                "${account.alias} ${win.shortLabel}: ${pct.formattedPercent} · $resetStr"
+                val notice = AccountStatusFormatter.formatShortNotice(account, snapshot, nowMs)
+                if (notice != null) {
+                    "${account.alias} ${win.shortLabel}: 마지막 ${pct.formattedPercent} · $notice · $resetStr"
+                } else {
+                    "${account.alias} ${win.shortLabel}: ${pct.formattedPercent} · $resetStr"
+                }
             }
         }
 

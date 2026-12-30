@@ -28,6 +28,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.usagepulse.android.MainActivity
+import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.data.SecureAccountStore
 
 /**
@@ -89,18 +90,41 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
                             ) {
-                                Text(
-                                    text = acct.providerWithAlias,
-                                    style = TextStyle(
-                                        color = WidgetPalette.Heading,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                val notice = AccountStatusFormatter.formatShortNotice(
+                                    account = acct,
+                                    snapshot = state.snapshots[acct.accountId],
+                                    nowEpochMs = state.nowMs
                                 )
+                                Row(modifier = GlanceModifier.fillMaxWidth()) {
+                                    Text(
+                                        text = acct.providerWithAlias,
+                                        style = TextStyle(
+                                            color = WidgetPalette.Heading,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    if (notice != null) {
+                                        Spacer(modifier = GlanceModifier.defaultWeight())
+                                        Text(
+                                            text = notice,
+                                            style = TextStyle(
+                                                color = WidgetPalette.WarningAmber,
+                                                fontSize = 11.sp
+                                            ),
+                                            modifier = GlanceModifier
+                                                .clickable(actionStartActivity<MainActivity>())
+                                        )
+                                    }
+                                }
 
                                 if (rows.isEmpty()) {
                                     Text(
-                                        text = "실시간 한도 조회 대기 중...",
+                                        text = if (notice != null) {
+                                            "표시할 한도 정보가 없습니다."
+                                        } else {
+                                            "실시간 한도 조회 대기 중..."
+                                        },
                                         style = TextStyle(
                                             color = WidgetPalette.Subtle,
                                             fontSize = 11.sp
@@ -108,7 +132,7 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                     )
                                 } else {
                                     rows.forEach { row ->
-                                        val barColor = if (row.isStalePast) {
+                                        val barColor = if (row.isOutdated) {
                                             WidgetPalette.StaleBar
                                         } else {
                                             UsagePulseWidgetUpdater.thresholdColorProvider(row.threshold)
@@ -126,7 +150,7 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                 Text(
                                                     text = row.shortLabel,
                                                     style = TextStyle(
-                                                        color = if (row.isStalePast) {
+                                                        color = if (row.isOutdated) {
                                                             WidgetPalette.Muted
                                                         } else {
                                                             WidgetPalette.Body
@@ -155,7 +179,7 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                 Text(
                                                     text = row.detailedPercentText,
                                                     style = TextStyle(
-                                                        color = if (row.isStalePast) {
+                                                        color = if (row.isOutdated) {
                                                             WidgetPalette.Muted
                                                         } else {
                                                             UsagePulseWidgetUpdater.thresholdColorProvider(
@@ -163,7 +187,7 @@ class DetailedQuotaWidget : GlanceAppWidget() {
                                                             )
                                                         },
                                                         fontSize = 11.sp,
-                                                        fontWeight = if (row.isStalePast) FontWeight.Normal else FontWeight.Bold
+                                                        fontWeight = if (row.isOutdated) FontWeight.Normal else FontWeight.Bold
                                                     )
                                                 )
                                             }

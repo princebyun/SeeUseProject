@@ -25,6 +25,7 @@ import androidx.glance.unit.ColorProvider
 import com.usagepulse.android.MainActivity
 import com.usagepulse.android.R
 import com.usagepulse.android.core.AccountQuotaSnapshot
+import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
@@ -96,8 +97,16 @@ data class WidgetWindowRow(
     val resetLabel: String,
     val barFillFraction: Float,
     val threshold: ThresholdLevel,
-    val isStalePast: Boolean
-)
+    val isStalePast: Boolean,
+    /** Why the value is not live (UI_DATA_SPEC.md §7.3); `null` while it is current. */
+    val notice: String? = null
+) {
+    /** The value is only the last known one: render it dimmed, never as a live threshold color. */
+    val isOutdated: Boolean get() = isStalePast || notice != null
+
+    /** Label for the single status slot of the 2x1 widget. */
+    val compactStatusLabel: String get() = notice ?: resetLabel
+}
 
 /**
  * Pure row shaper shared by 2x1 Compact and 4x2 Detailed Glance widgets (A4 / D1 / D9).
@@ -112,6 +121,7 @@ fun buildWidgetWindowRows(
     val windows = snapshot?.windows?.take(maxRows).orEmpty()
     if (windows.isEmpty()) return emptyList()
     val staleContext = StaleContext.of(account, snapshot)
+    val notice = AccountStatusFormatter.formatShortNotice(account, snapshot, nowMs)
     return windows.map { win ->
         val pct = ThresholdEvaluator.resolveDisplay(win.usedPercent, settings.quotaDisplayMode)
         val isStalePast = staleContext.isPastReset(win.resetsAt, nowMs)
@@ -128,11 +138,16 @@ fun buildWidgetWindowRows(
         WidgetWindowRow(
             shortLabel = win.shortLabel,
             formattedPercent = pct.formattedPercent,
-            detailedPercentText = if (isStalePast) "마지막 ${pct.formattedPercent}" else pct.formattedPercent,
+            detailedPercentText = if (isStalePast || notice != null) {
+                "마지막 ${pct.formattedPercent}"
+            } else {
+                pct.formattedPercent
+            },
             resetLabel = resetLabel,
             barFillFraction = pct.barFillFraction,
             threshold = pct.threshold,
-            isStalePast = isStalePast
+            isStalePast = isStalePast,
+            notice = notice
         )
     }
 }

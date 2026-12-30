@@ -285,6 +285,21 @@ Each account card shows one live line (re-rendered every second), e.g. `● 12�
 6. **Manual refresh tooltip** (T14.3): the card refresh button title is `이 계정 즉시 새로고침 (${formatIntervalLabel(manualRefreshCooldownSeconds)} 쿨다운)` — `5초`, or `1분` for Claude Code (`cli_oauth`). During an active `429` backoff it stays `${shortTime(backoffUntil)} 이후 재시도 가능 (429 요청 제한)`.
 7. **Claude Code `429` tip** (T14.3): under the `429 요청 제한 — …` banner of a Claude `cli_oauth` card, add the line `Claude Code 연결은 요청 제한이 엄격해 최소 1분 간격으로 조회합니다. 더 자주 갱신하려면 계정 관리 → Claude 내장 WebView 로그인(claude.ai)으로 연결해 보세요.`
 
+### 7.3 Outdated Value Notice on Narrow Surfaces (Android widgets & status bar notification, T22.1)
+Widgets and the status bar notification have no room for the account banner, so they show one short notice when the values are no longer live:
+
+| Condition | Notice |
+| :--- | :--- |
+| `authStatus == "auth_expired"` | `로그인 필요` (immediately) |
+| Stale (`isStale` or `authStatus != "active"`) and last successful fetch `>= 10` minutes ago or never: `rate_limited` | `요청 제한` |
+| … `error` | `연결 오류` |
+| … `active` | `갱신 지연` |
+
+- A notice dims the percentage and bar like §3.4 and prefixes the value with `마지막`. The 2x1 widget shows the notice in place of the reset label; the 4x2 widget shows it next to the account name; the notification adds it to the title and to each line.
+- `auth_expired` accounts are excluded from the status bar icon number (`--` when no other account is live).
+- The notification is re-rendered every minute so countdowns and notices stay correct while nothing is fetched.
+
+
 ---
 
 ## 8. Cross-Platform Alert Rules (Phase 19)

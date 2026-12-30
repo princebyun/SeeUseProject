@@ -217,7 +217,7 @@ Legend:
 - [x] **T21.6** (M13): Windows: open the login window in incognito mode, delete its `%TEMP%/usagepulse-claude-*` profile when it closes, and sweep leftovers at startup + Rust tests.
 
 ## Phase 22: Correct Numbers & Alerts (audit stage 2)
-- [ ] **T22.1** (M4): Android: widgets and the status bar notification mark stale / expired / failed values instead of showing them as live, and re-evaluate every minute + JUnit tests.
+- [x] **T22.1** (M4): Android: widgets and the status bar notification mark stale / expired / failed values instead of showing them as live, and re-evaluate every minute + JUnit tests.
 - [ ] **T22.2** (M5): Android: record an alert as sent only after it was really posted; show a notice with a shortcut to system settings when notifications are blocked + JUnit tests.
 - [ ] **T22.3** (M6): Windows & Android + `UI_DATA_SPEC.md` §8: re-arm threshold alerts of windows without a reset time (Extra usage) when usage falls below 70% + Rust & JUnit tests.
 - [ ] **T22.4** (M10): Windows: a transient failure of Antigravity `RetrieveUserQuotaSummary` keeps the last windows as stale; the `GetUserStatus` fallback is used only for unsupported / missing Gemini groups + Rust tests.

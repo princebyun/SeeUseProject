@@ -24,6 +24,31 @@ object AccountStatusFormatter {
         return nowEpochMs < backoffUntilMs
     }
 
+    /** Short failures (one or two missed polls) are not worth a notice on narrow surfaces. */
+    private const val SHORT_NOTICE_GRACE_MS = 10 * 60_000L
+
+    /**
+     * Notice for widgets and the status bar notification when the shown values are no longer live
+     * (UI_DATA_SPEC.md §7.3), or `null` while they are current or only briefly delayed.
+     */
+    fun formatShortNotice(
+        account: ProviderAccount,
+        snapshot: AccountQuotaSnapshot?,
+        nowEpochMs: Long
+    ): String? {
+        if (account.authStatus == AuthStatus.AUTH_EXPIRED) return "로그인 필요"
+        if (!StaleContext.of(account, snapshot).isStale) return null
+        val lastFetchedMs = ResetTimeFormatter
+            .parseIsoInstant(RefreshStatusFormatter.effectiveFetchedAt(snapshot))
+            ?.toEpochMilli()
+        if (lastFetchedMs != null && nowEpochMs - lastFetchedMs < SHORT_NOTICE_GRACE_MS) return null
+        return when (account.authStatus) {
+            AuthStatus.RATE_LIMITED -> "요청 제한"
+            AuthStatus.ERROR -> "연결 오류"
+            else -> "갱신 지연"
+        }
+    }
+
     fun formatBanner(
         account: ProviderAccount,
         nowEpochMs: Long,

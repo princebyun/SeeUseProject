@@ -87,4 +87,36 @@ class StatusBarIconRendererTest {
             QuotaForegroundService.computeEffectivePeakUsed(listOf(acct), mapOf("c-1" to allPastSnap), nowMs)
         )
     }
+
+    @Test
+    fun expiredAccountIsNeverShownAsALivePercentage() {
+        val nowMs = Instant.parse("2026-12-10T01:00:00Z").toEpochMilli()
+        val snap = TestFixtures.sampleSnapshot(
+            fetchedAt = "2026-12-10T00:59:00Z",
+            windows = listOf(
+                QuotaWindow.fromUsed(
+                    "five_hour", "5h", "5h", WindowKind.ROLLING_5H, 72.0, "2026-12-10T03:00:00Z"
+                )
+            )
+        )
+        val snaps = mapOf("c-1" to snap, "c-2" to snap.copy(accountId = "c-2"))
+        val live = TestFixtures.sampleAccount(accountId = "c-1", alias = "Personal")
+        val expired = TestFixtures.sampleAccount(
+            accountId = "c-2", alias = "Work", authStatus = AuthStatus.AUTH_EXPIRED
+        )
+        fun title(vararg accounts: com.usagepulse.android.core.ProviderAccount) =
+            QuotaForegroundService.buildSummaryTitle(
+                accounts.toList(), snaps, QuotaDisplayMode.USED, nowMs
+            )
+
+        assertEquals("Claude 실시간 한도 · 72% 사용 (주의)", title(live))
+        assertEquals("Claude 실시간 한도 — 로그인 필요", title(expired))
+        assertEquals("Claude 실시간 한도 · 72% 사용 (주의) · Work 로그인 필요", title(live, expired))
+        assertNull(QuotaForegroundService.computeEffectivePeakUsed(listOf(expired), snaps, nowMs))
+        assertTrue(
+            QuotaForegroundService.formatExpandedWindowLine(
+                expired, snaps.getValue("c-2"), snap.windows[0], QuotaDisplayMode.USED, nowMs
+            ).startsWith("Work 5h: 마지막 72% · 로그인 필요 · ")
+        )
+    }
 }

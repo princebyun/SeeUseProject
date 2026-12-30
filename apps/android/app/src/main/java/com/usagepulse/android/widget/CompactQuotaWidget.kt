@@ -24,6 +24,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.usagepulse.android.MainActivity
+import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.data.SecureAccountStore
 
 /**
@@ -90,20 +91,20 @@ class CompactQuotaWidget : GlanceAppWidget() {
                                 Text(
                                     text = "${row.shortLabel} ${row.formattedPercent}",
                                     style = TextStyle(
-                                        color = if (row.isStalePast) {
+                                        color = if (row.isOutdated) {
                                             WidgetPalette.Muted
                                         } else {
                                             UsagePulseWidgetUpdater.thresholdColorProvider(row.threshold)
                                         },
                                         fontSize = 11.sp,
-                                        fontWeight = if (row.isStalePast) FontWeight.Normal else FontWeight.Bold
+                                        fontWeight = if (row.isOutdated) FontWeight.Normal else FontWeight.Bold
                                     ),
                                     modifier = GlanceModifier.padding(end = 6.dp)
                                 )
                                 Text(
-                                    text = row.resetLabel,
+                                    text = row.compactStatusLabel,
                                     style = TextStyle(
-                                        color = if (row.isStalePast) {
+                                        color = if (row.isOutdated) {
                                             WidgetPalette.WarningAmber
                                         } else {
                                             WidgetPalette.Muted
@@ -115,10 +116,19 @@ class CompactQuotaWidget : GlanceAppWidget() {
                                     )
                                 )
                             } else {
+                                val notice = AccountStatusFormatter.formatShortNotice(
+                                    account = acct,
+                                    snapshot = state.snapshots[acct.accountId],
+                                    nowEpochMs = state.nowMs
+                                )
                                 Text(
-                                    text = "--%",
+                                    text = notice ?: "--%",
                                     style = TextStyle(
-                                        color = WidgetPalette.Subtle,
+                                        color = if (notice != null) {
+                                            WidgetPalette.WarningAmber
+                                        } else {
+                                            WidgetPalette.Subtle
+                                        },
                                         fontSize = 11.sp
                                     )
                                 )

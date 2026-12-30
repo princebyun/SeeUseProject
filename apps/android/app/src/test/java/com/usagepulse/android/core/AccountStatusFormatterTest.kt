@@ -44,4 +44,39 @@ class AccountStatusFormatterTest {
         assertEquals(AccountStatusTone.ERROR, errBanner.tone)
         assertEquals("조회 오류 — 연결 확인 후 자동 재시도", errBanner.text)
     }
+
+    @Test
+    fun shortNoticeAppearsOnlyWhenValuesAreNoLongerLive() {
+        fun notice(status: AuthStatus, fetchedAt: String, isStale: Boolean) =
+            AccountStatusFormatter.formatShortNotice(
+                TestFixtures.sampleAccount(authStatus = status),
+                TestFixtures.sampleSnapshot(
+                    fetchedAt = fetchedAt,
+                    windows = listOf(
+                        QuotaWindow.fromUsed("five_hour", "5h", "5h", WindowKind.ROLLING_5H, 40.0, null)
+                    ),
+                    isStale = isStale
+                ),
+                nowMs
+            )
+        val fiveMinutesAgo = "2026-12-10T00:55:00Z"
+        val tenMinutesAgo = "2026-12-10T00:50:00Z"
+
+        assertNull(notice(AuthStatus.ACTIVE, tenMinutesAgo, isStale = false))
+        // A login can only be fixed by the user, so it is shown at once.
+        assertEquals("로그인 필요", notice(AuthStatus.AUTH_EXPIRED, fiveMinutesAgo, isStale = true))
+        // Short interruptions stay quiet; longer ones name the cause.
+        assertNull(notice(AuthStatus.RATE_LIMITED, fiveMinutesAgo, isStale = true))
+        assertEquals("요청 제한", notice(AuthStatus.RATE_LIMITED, tenMinutesAgo, isStale = true))
+        assertEquals("연결 오류", notice(AuthStatus.ERROR, tenMinutesAgo, isStale = true))
+        assertEquals("갱신 지연", notice(AuthStatus.ACTIVE, tenMinutesAgo, isStale = true))
+        // Never fetched: a failing account says so, a new one is just waiting.
+        assertEquals(
+            "연결 오류",
+            AccountStatusFormatter.formatShortNotice(
+                TestFixtures.sampleAccount(authStatus = AuthStatus.ERROR), null, nowMs
+            )
+        )
+        assertNull(AccountStatusFormatter.formatShortNotice(TestFixtures.sampleAccount(), null, nowMs))
+    }
 }

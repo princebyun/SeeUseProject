@@ -66,12 +66,44 @@ class WidgetComponentsTest {
         assertEquals("50%", rows[0].formattedPercent)
         assertEquals("마지막 50%", rows[0].detailedPercentText)
 
-        // Future reset -> countdown "3d 0h" + normal "72%"
+        // Future reset -> countdown "3d 0h"; fetched 17h ago -> "마지막 72%" + cause (T22.1)
         assertFalse(rows[1].isStalePast)
         assertEquals("3d 0h", rows[1].resetLabel)
         assertEquals("72%", rows[1].formattedPercent)
-        assertEquals("72%", rows[1].detailedPercentText)
+        assertEquals("요청 제한", rows[1].notice)
+        assertEquals("마지막 72%", rows[1].detailedPercentText)
         assertEquals(ThresholdLevel.WARNING, rows[1].threshold)
+    }
+
+    @Test
+    fun `expired account rows are dimmed and ask for a login instead of looking live`() {
+        val nowMs = Instant.parse("2026-12-09T05:00:00Z").toEpochMilli()
+        val snapshot = TestFixtures.sampleSnapshot(
+            fetchedAt = "2026-12-09T04:58:00Z",
+            windows = listOf(
+                QuotaWindow.fromUsed(
+                    "five_hour", "5h 세션 한도", "5h", WindowKind.ROLLING_5H, 88.0, "2026-12-09T08:00:00Z"
+                )
+            )
+        )
+        fun row(status: AuthStatus) = buildWidgetWindowRows(
+            account = TestFixtures.sampleAccount(authStatus = status),
+            snapshot = snapshot,
+            settings = AndroidAppSettings(compactResetMode = CompactResetMode.COUNTDOWN),
+            nowMs = nowMs,
+            maxRows = 1
+        ).single()
+
+        val live = row(AuthStatus.ACTIVE)
+        assertFalse(live.isOutdated)
+        assertEquals("3h 0m", live.compactStatusLabel)
+
+        val expired = row(AuthStatus.AUTH_EXPIRED)
+        assertTrue(expired.isOutdated)
+        assertFalse(expired.isStalePast)
+        assertEquals("로그인 필요", expired.compactStatusLabel)
+        assertEquals("마지막 88%", expired.detailedPercentText)
+        assertEquals("3h 0m", expired.resetLabel)
     }
 
     @Test

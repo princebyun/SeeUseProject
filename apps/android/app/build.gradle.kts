@@ -1,9 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// The release signing key stays outside the repository. Without it (as on CI) the release APK is
+// built unsigned, so an APK with a wrong signature can not be handed out by mistake.
+val releaseSigningFile =
+    File(System.getProperty("user.home"), ".android/usagepulse-release.properties")
 
 android {
     namespace = "com.usagepulse.android"
@@ -17,11 +24,23 @@ android {
         versionName = "0.2.14"
     }
 
+    signingConfigs {
+        if (releaseSigningFile.isFile) {
+            val values = Properties().apply { releaseSigningFile.reader().use(::load) }
+            create("release") {
+                storeFile = releaseSigningFile.resolveSibling(values.getProperty("storeFile"))
+                storePassword = values.getProperty("storePassword")
+                keyAlias = values.getProperty("keyAlias")
+                keyPassword = values.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
-            // Sign release APK with debug key by default for direct local sideloading on Android devices
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

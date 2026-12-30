@@ -101,7 +101,15 @@ cd apps/android
 ```
 
 - APK: `apps/android/app/build/outputs/apk/release/`
-- release APK는 바로 설치해 볼 수 있도록 debug 키로 서명됩니다. 스토어 배포용이 아닙니다.
+- release APK는 저장소에 넣지 않은 전용 키로 서명합니다. 사용자 홈의 `.android/usagepulse-release.properties`에 아래 값이 있으면 그 키를 쓰고, 없으면 서명하지 않은 `app-release-unsigned.apk`를 만듭니다(바로 설치할 수 없음).
+
+  ```properties
+  # storeFile은 이 파일과 같은 폴더를 기준으로 한 이름입니다.
+  storeFile=usagepulse-release.jks
+  storePassword=비밀번호
+  keyAlias=usagepulse
+  ```
+- 같은 키로 서명한 APK만 기존 앱 위에 업데이트로 설치됩니다. 두 파일을 안전한 곳에 백업하고 저장소에는 올리지 마세요.
 - macOS · Linux에서는 `./gradlew`를 씁니다.
 
 빌드 결과물과 `releases/` 폴더는 저장소에 올리지 않습니다 (`.gitignore`).

@@ -2,12 +2,12 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.6
-- **Current Task**: **T27.8** (READY)
+- **Current Task**: **T27.9** (READY)
 - **Last Completed**: **T26.1** — Released `v0.2.14` (Android `versionCode = 16`) on 2026-12-30 with Phases 21–25. Verified `pnpm typecheck`, `pnpm test` (63/63), `cargo test --offline` (118 passed / 2 ignored), clippy, `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.14`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (64/64; APK signed with the same certificate as `v0.2.13`). Packaged 3 Release-only artifacts and deleted the 3 `v0.2.13` files. The built apps were not launched.
 - **Previous Release**: **T20.7** — `v0.2.13` (Android `versionCode = 15`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the T27.7 commit.
+- **Working Tree State**: clean after the T27.8 commit.
 - **Releases**: `releases/` holds only the 3 `v0.2.14` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.13` files (`UsagePulse_Android_Release_v0.2.13.apk`, `UsagePulse_Windows_Portable_v0.2.13.exe`, `UsagePulse_Windows_Setup_v0.2.13_x64.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
@@ -15,6 +15,7 @@
 ## Phases 21–27 Work (2026-12-30 audit, Claude Opus 5.6)
 - **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. Released as `v0.2.14` (T26.1).
 - **Log**:
+  - **T27.8** — Release APKs are signed with an own key kept in ~/.android (usagepulse-release.jks and .properties, both must be backed up); without it the APK is unsigned, as on CI. R8 removes unused code and resources without renaming: 14.0 MB to 2.5 MB. Checked in the APK: manifest classes, worker, widget actions, view model and serializers are present. The shrunk app was not launched (no emulator image here). An installed debug-signed app must be removed once before installing.
   - **T27.7** — Login page state moved to ClaudeLoginPage: progress bar, current host, error with retry (also after the web process ended, which used to end the app). LoginNavigation keeps sign-in pages inside and opens other links in the browser. MainActivity handles rotation itself and the page keeps running behind the key form. Cookies and web storage are cleared on close. JUnit 71. The WebView itself is not covered by unit tests.
   - **T27.6** — Removed the unused sha2/base64 dependencies and the OAuth token formats of the credential store (old copies are only deleted). loadCodeAssist is asked once per Gemini CLI access token and again after a failed quota request. The account window no longer reloads on its own: the backend event reloads every window once. cargo 125, Vitest 63, clippy clean.
   - **T27.5** — A last attempt in the future means that the clock was put back: interval, manual cooldown and backoff no longer count (Windows active_backoff/next_poll, Android isWaiting/isBackoffActive). Retry-After is honored up to 24 hours, which also removes an overflow. Android counts a backoff from the answer like Windows. cargo 123, JUnit 68, clippy clean.
@@ -62,7 +63,7 @@
 - **User question**: Whether the current repo is configured to build the Android APK on a Galaxy Tab S11 inside the AVF Linux Terminal (`aarch64` Debian VM) using Antigravity CLI (`agy`).
 - **Conclusion**: **Not yet configured for AVF (`linux/arm64`)** — current config targets Windows x64 and GitHub Actions Ubuntu x86_64. However, `apps/android` is pure Kotlin + Compose (no NDK/C++), so it can build on AVF after minor repo & VM setup.
 - **Already Compatible**:
-  - `apps/android/app/build.gradle.kts`: pure Kotlin + Jetpack Compose + Jetpack Glance (no native NDK code); `assembleRelease` signs with the local `debug` key (`signingConfigs.getByName("debug")`) so the built APK can be sideloaded directly without an external keystore.
+  - `apps/android/app/build.gradle.kts`: pure Kotlin + Jetpack Compose + Jetpack Glance (no native NDK code); since T27.8 `assembleRelease` signs with the key named in `~/.android/usagepulse-release.properties` (outside the repository); without that file the APK is unsigned and can not be sideloaded.
   - `apps/android/gradlew`: clean LF line endings (`CRLF = 0`); `apps/android/local.properties` is `.gitignore`d (no hardcoded Windows SDK path; uses `ANDROID_HOME`).
   - Antigravity CLI (`agy`): supports `linux/arm64` via official install script (`curl -fsSL https://antigravity.google/cli/install.sh | bash`).
 - **Gaps / Blockers on AVF (`aarch64` Debian)**:

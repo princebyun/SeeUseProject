@@ -273,3 +273,9 @@ Legend:
 - [x] **T28.1**: Windows: below a `네트워크 연결 실패` banner, say that a security program may be asking whether UsagePulse is allowed to connect; same advice in the diagnostic log + spec + Vitest tests.
 - [x] **T28.2**: Docs: correct the description of the `S1 VP` firewall (it asks once per new program and does not judge by signature) in `README.md`, `HANDOFF.md` and the phase briefs.
 - [x] **T28.3**: Release `v0.2.15` (Android `versionCode = 17`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.14` files per Release Cleanup Rule, and report them.
+
+## Phase 29: Leftovers of the 2026-12-30 Audit
+> User request (2026-12-30): fix the three leftovers reported after Phase 27, in the recommended order. No release task is registered: ask the user before releasing.
+- [x] **T29.1**: Windows: a Credential Manager that does not answer is a temporary failure with backoff, not an expired login (same rule as Android T27.9) + spec + tests.
+- [ ] **T29.2**: Android: reset alerts that became due while the device was off or the app was not running are shown at the next app start, and alarms of later resets are set again without waiting for a poll + spec + tests.
+- [ ] **T29.3**: Windows: the uninstaller also removes the saved Claude logins from the Credential Manager when the user chooses to delete the application data + README + tests.

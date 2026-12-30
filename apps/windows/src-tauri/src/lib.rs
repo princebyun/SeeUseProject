@@ -421,11 +421,16 @@ async fn list_claude_organizations(
     services: State<'_, AppServices>,
     account_id: String,
 ) -> Result<Vec<ClaudeOrganizationOption>, CommandError> {
-    let AccountCredentials::ClaudeWebSession { session_key } = services
+    let organizations = match services
         .vault
-        .get_credentials(ProviderType::Claude, &account_id)?;
-    fetch_organizations(services.scheduler.http(), &session_key)
-        .await
+        .get_credentials(ProviderType::Claude, &account_id)
+    {
+        Ok(AccountCredentials::ClaudeWebSession { session_key }) => {
+            fetch_organizations(services.scheduler.http(), &session_key).await
+        }
+        Err(err) => Err(err.into()),
+    };
+    organizations
         .map_err(|e| format!("조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. ({})", e.user_message()).into())
 }
 

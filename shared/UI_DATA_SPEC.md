@@ -323,7 +323,8 @@ The card of every account has a pause / resume action (`enabled`).
 | no connection, timeout | `네트워크 연결 실패` |
 | unreadable answer | `응답 형식을 해석하지 못함` |
 | login without an organization | `연결된 Claude 조직을 찾을 수 없음` |
-| Android Keystore does not answer (T27.9) | `보안 저장소를 일시적으로 사용할 수 없음` |
+| Windows Credential Manager or Android Keystore does not answer (T27.9, T29.1) | `보안 저장소를 일시적으로 사용할 수 없음` |
+| no usable saved login (counts as `auth_expired`) | `암호화 저장소에 인증 정보가 없습니다.` |
 
 The banner of an account with `authStatus == "error"` is `조회 오류 — ${errorMessage} · 마지막 성공 ${shortTime} · ${shortTime(backoffUntil)} 이후 자동 재시도`; unknown parts are left out.
 

@@ -547,37 +547,17 @@ impl QuotaScheduler {
                     None => Err(ProviderFetchError::claude_cli_not_ready()),
                 },
                 (ProviderType::Claude, _) | (ProviderType::Gemini, AuthMethod::WebSession) => {
-                    let creds = match vault.get_credentials(account.provider, &account.account_id) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            self.log_poll_result(&account, Some(e.to_string()));
-                            let updated = storage
-                                .record_account(&account.account_id, |existing| {
-                                    existing.auth_status = AuthStatus::AuthExpired;
-                                });
-                            if updated.is_none() {
-                                self.remove_account_runtime(&account.account_id);
-                                return PollOutcome::Skipped;
-                            }
-                            return match self.mark_stale_snapshot(
-                                storage,
-                                &account,
-                                format!("저장된 인증 정보가 없습니다: {e}"),
-                            ) {
-                                Some(stale) => PollOutcome::Fetched(stale),
-                                None => PollOutcome::Skipped,
-                            };
-                        }
-                    };
-
-                    fetch_claude_quota(&self.http, &account, &creds)
-                        .await
-                        .map(|o| FetchOutcome {
-                            snapshot: o.snapshot,
-                            discovered_org_id: o.discovered_org_id,
-                            discovered_plan_label: o.discovered_plan_label,
-                            discovered_email: None,
-                        })
+                    match vault.get_credentials(account.provider, &account.account_id) {
+                        Ok(creds) => fetch_claude_quota(&self.http, &account, &creds)
+                            .await
+                            .map(|o| FetchOutcome {
+                                snapshot: o.snapshot,
+                                discovered_org_id: o.discovered_org_id,
+                                discovered_plan_label: o.discovered_plan_label,
+                                discovered_email: None,
+                            }),
+                        Err(err) => Err(err.into()),
+                    }
                 }
             };
 
@@ -790,7 +770,7 @@ mod tests {
     use crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT;
     use crate::providers::claude::CLAUDE_CLI_REFRESH_HINT;
     use crate::test_support::{sample_account, serve_once};
-    use crate::vault::InMemoryVault;
+    use crate::vault::{AccountCredentials, InMemoryVault, VaultError};
     use tempfile::tempdir;
 
     #[tokio::test]
@@ -1542,6 +1522,71 @@ mod tests {
         drop(running);
         assert!(matches!(poll(&busy, true).await, PollOutcome::Fetched(_)));
         assert!(scheduler.begin_poll("busy").is_some());
+    }
+
+    /// A Credential Manager that refuses every call.
+    struct LockedVault;
+
+    impl CredentialVault for LockedVault {
+        fn put_credentials(
+            &self,
+            _: ProviderType,
+            _: &str,
+            _: &AccountCredentials,
+        ) -> Result<(), VaultError> {
+            Err(VaultError::Keyring("locked".to_string()))
+        }
+
+        fn get_credentials(&self, _: ProviderType, _: &str) -> Result<AccountCredentials, VaultError> {
+            Err(VaultError::Keyring("locked".to_string()))
+        }
+
+        fn delete_credentials(&self, _: ProviderType, _: &str) -> Result<(), VaultError> {
+            Err(VaultError::Keyring("locked".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn locked_credential_store_is_a_temporary_failure_and_a_missing_login_is_not() {
+        let state_dir = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let web = sample_account("web", ProviderType::Claude, "Web", AuthMethod::WebSession);
+        storage.upsert_account(web.clone()).unwrap();
+        // Not manual: a new scheduler has no cooldown, and an expired login would be skipped.
+        let poll = |vault: Box<dyn CredentialVault>| {
+            let account = storage.find_account("web").unwrap();
+            let storage = &storage;
+            async move {
+                QuotaScheduler::new()
+                    .poll_account_with_home(account, false, storage, vault.as_ref(), None)
+                    .await
+                    .into_snapshot()
+                    .expect("the card is updated")
+            }
+        };
+
+        let before = Utc::now();
+        let snapshot = poll(Box::new(LockedVault)).await;
+        assert_eq!(
+            snapshot.error_message.as_deref(),
+            Some("보안 저장소를 일시적으로 사용할 수 없음")
+        );
+        let saved = storage.find_account("web").unwrap();
+        assert_eq!(saved.auth_status, AuthStatus::Error);
+        let until = active_backoff(&saved, None, before).expect("retries on its own");
+        assert!((until - before).num_seconds() >= MIN_BACKOFF_SECONDS as i64);
+
+        storage
+            .record_account("web", |account| account.backoff_until = None)
+            .unwrap();
+        let snapshot = poll(Box::new(InMemoryVault::new())).await;
+        assert_eq!(
+            snapshot.error_message.as_deref(),
+            Some("암호화 저장소에 인증 정보가 없습니다.")
+        );
+        let saved = storage.find_account("web").unwrap();
+        assert_eq!(saved.auth_status, AuthStatus::AuthExpired);
+        assert_eq!(saved.backoff_until, None);
     }
 
     #[tokio::test]

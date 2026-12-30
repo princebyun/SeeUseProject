@@ -37,6 +37,9 @@ pub enum VaultError {
     Keyring(String),
     #[error("credential serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
+    /// The stored bytes are no text, so a later attempt can not read them either.
+    #[error("stored credential is damaged")]
+    Damaged,
 }
 
 pub fn make_vault_key(provider: ProviderType, account_id: &str) -> String {
@@ -117,6 +120,7 @@ impl CredentialVault for OsKeyringVault {
         match entry.get_password() {
             Ok(raw) => Ok(serde_json::from_str(&raw)?),
             Err(keyring::Error::NoEntry) => Err(VaultError::NotFound(account_id.to_string())),
+            Err(keyring::Error::BadEncoding(_)) => Err(VaultError::Damaged),
             Err(e) => Err(VaultError::Keyring(e.to_string())),
         }
     }

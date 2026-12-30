@@ -2,19 +2,20 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.6
-- **Current Task**: **IDLE** — awaiting next user instruction.
+- **Current Task**: **T29.2** (READY)
 - **Last Completed**: **T28.3** — Released `v0.2.15` (Android `versionCode = 17`) on 2026-12-30 with Phases 27–28. Verified `pnpm typecheck`, `pnpm test` (64/64), `cargo test --offline` (125 passed / 2 ignored), clippy, `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.15`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (73/73; APK signed with the own key `CN=UsagePulse`). A debug build of the same source opened both windows with an empty test profile: all start-up commands answered, no error and no content security policy violation. Packaged 3 Release-only artifacts and deleted the 3 `v0.2.14` files. The packaged Windows files and the shrunk APK themselves were not launched.
 - **Previous Release**: **T26.1** — `v0.2.14` (Android `versionCode = 16`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the T28.3 commit.
+- **Working Tree State**: clean after the T29.1 commit.
 - **Releases**: `releases/` holds only the 3 `v0.2.15` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.14` files (`UsagePulse_Android_Release_v0.2.14.apk`, `UsagePulse_Windows_Portable_v0.2.14.exe`, `UsagePulse_Windows_Setup_v0.2.14_x64.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
 
-## Phases 21–28 Work (2026-12-30 audit and v0.2.15, Claude Opus 5.6)
+## Phases 21–29 Work (2026-12-30 audit and v0.2.15, Claude Opus 5.6)
 - **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. Phases 21–25 were released as `v0.2.14` (T26.1), Phases 27–28 as `v0.2.15` (T28.3).
 - **Log**:
+  - **T29.1** — A Credential Manager that does not answer gives status error with the usual backoff and the cause '보안 저장소를 일시적으로 사용할 수 없음' instead of an expired login with its alert; a missing or damaged login still means expired. The organization list names the same causes. UI_DATA_SPEC 7.5 updated. cargo 126, clippy clean.
   - **T28.3** — Released v0.2.15 (Android versionCode 17) with Phases 27-28; details in Last Completed. README explains the one-time reinstall on Android (new signing key).
   - **T28.2** — README troubleshooting, the workstation note in HANDOFF.md and three phase briefs said that S1 VP blocks unsigned programs. It asks once per new program and the connection times out until the user answers; loopback is not affected. README also lists the addresses the app needs. Documents only.
   - **T28.1** — A dashboard card with the cause '네트워크 연결 실패' adds the advice to allow UsagePulse in the window of the security program (UI_DATA_SPEC 7.5, not for Antigravity); the diagnostic log gives the same advice instead of sending the user to the security admin. T25.1 had removed the hint from the card. Checked on the rendered dashboard with sample data at two widths. cargo 125, Vitest 64, clippy clean.

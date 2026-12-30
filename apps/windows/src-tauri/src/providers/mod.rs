@@ -6,6 +6,7 @@ pub mod scheduler;
 
 use crate::models::AuthStatus;
 use crate::net_diag::describe_reqwest_error;
+use crate::vault::VaultError;
 use chrono::{DateTime, Utc};
 use rand::Rng;
 use reqwest::header::HeaderMap;
@@ -35,6 +36,23 @@ pub enum ProviderFetchError {
     Parse(String),
     #[error("no Claude organization belongs to this login")]
     NoOrganization,
+    /// Only a new login helps.
+    #[error("no usable saved login: {0}")]
+    LoginMissing(VaultError),
+    /// The Credential Manager does not answer right now. The saved login is still there.
+    #[error("credential store unavailable: {0}")]
+    VaultUnavailable(VaultError),
+}
+
+impl From<VaultError> for ProviderFetchError {
+    fn from(err: VaultError) -> Self {
+        match err {
+            VaultError::Keyring(_) => Self::VaultUnavailable(err),
+            VaultError::NotFound(_) | VaultError::Serialization(_) | VaultError::Damaged => {
+                Self::LoginMissing(err)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +90,8 @@ impl ProviderFetchError {
             Self::Network(_) => "네트워크 연결 실패".to_string(),
             Self::Parse(_) => "응답 형식을 해석하지 못함".to_string(),
             Self::NoOrganization => "연결된 Claude 조직을 찾을 수 없음".to_string(),
+            Self::LoginMissing(_) => "암호화 저장소에 인증 정보가 없습니다.".to_string(),
+            Self::VaultUnavailable(_) => "보안 저장소를 일시적으로 사용할 수 없음".to_string(),
         }
     }
 
@@ -89,11 +109,12 @@ impl ProviderFetchError {
             | Self::UnexpectedStatus { .. }
             | Self::Network(_)
             | Self::Parse(_)
-            | Self::NoOrganization => ErrorDisposition::Backoff {
+            | Self::NoOrganization
+            | Self::VaultUnavailable(_) => ErrorDisposition::Backoff {
                 status: AuthStatus::Error,
                 retry_after_seconds: None,
             },
-            Self::AuthExpired(_) => ErrorDisposition::AuthExpired,
+            Self::AuthExpired(_) | Self::LoginMissing(_) => ErrorDisposition::AuthExpired,
             Self::SourceNotRunning(_) | Self::LocalUnauthorized(_) => {
                 ErrorDisposition::LocalSourceHint
             }

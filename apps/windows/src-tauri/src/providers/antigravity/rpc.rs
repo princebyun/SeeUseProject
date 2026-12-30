@@ -178,7 +178,10 @@ fn error_specificity(err: &ProviderFetchError) -> u8 {
         ProviderFetchError::ServerError(_) | ProviderFetchError::TemporarilyBlocked => 2,
         ProviderFetchError::RateLimited { .. } => 3,
         ProviderFetchError::AuthExpired(_) | ProviderFetchError::LocalUnauthorized(_) => 4,
-        ProviderFetchError::Parse(_) | ProviderFetchError::NoOrganization => 5,
+        ProviderFetchError::Parse(_)
+        | ProviderFetchError::NoOrganization
+        | ProviderFetchError::LoginMissing(_)
+        | ProviderFetchError::VaultUnavailable(_) => 5,
     }
 }
 

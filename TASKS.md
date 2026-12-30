@@ -210,7 +210,7 @@ Legend:
 ## Phase 21: Data Protection & Hang Prevention (audit stage 1)
 > User request (2026-12-30): work through the 2026-12-30 architecture audit in the recommended order (Phases 21–25). Audit IDs are in parentheses (`C` critical, `M` important, `N` recommended, `U`/`P`/`O` roadmap); each line is self-contained. No release task is registered: ask the user before releasing.
 - [x] **T21.1** (C1): Windows: create the Claude login window from an `async` command (a synchronous command deadlocks WebView2 on Windows, per the Tauri docs) and allow only one login window at a time + Rust tests.
-- [ ] **T21.2** (C2): Windows: single-instance guard (`tauri-plugin-single-instance`); a second launch only shows the existing dashboard, so two processes never overwrite each other's `accounts.json` / `settings.json`.
+- [x] **T21.2** (C2): Windows: single-instance guard (`tauri-plugin-single-instance`); a second launch only shows the existing dashboard, so two processes never overwrite each other's `accounts.json` / `settings.json`.
 - [ ] **T21.3** (M1): Windows: save only the changed settings (`patch_app_settings`, merged in Rust) and disable setting controls until the saved state is loaded, so defaults never overwrite saved settings + Rust & Vitest tests.
 - [ ] **T21.4** (M2): Windows: an unreadable `accounts.json` no longer ends the app silently — retry transient reads, keep readable accounts, preserve the original file, and show a native error dialog if startup still fails + Rust tests.
 - [ ] **T21.5** (M3): Android: isolate every polling cycle, post-refresh hook and widget update from exceptions, and handle a refused `startForeground` + JUnit tests.

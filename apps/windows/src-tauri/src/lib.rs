@@ -37,7 +37,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use storage::{AppStorage, StorageError};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{plugin::TauriPlugin, AppHandle, Manager, State, WindowEvent, Wry};
 use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
     build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics,
@@ -492,24 +492,36 @@ fn open_dashboard_window(app: AppHandle) {
     show_and_focus_dashboard(&app);
 }
 
+/// Loads `%APPDATA%` state and registers the shared services.
+///
+/// This is a plugin rather than code at the top of `run()` because plugins initialize in
+/// registration order, before any window exists: a second launch is already ended by the
+/// single-instance plugin when this runs, so it never opens the running app's data files.
+fn app_services_plugin() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("usagepulse-services")
+        .setup(|app, _api| {
+            app.manage(AppServices {
+                storage: Arc::new(AppStorage::from_default_appdata()?),
+                vault: Arc::new(OsKeyringVault::new()),
+                scheduler: Arc::new(QuotaScheduler::new()),
+                pricing_catalog: Arc::new(load_embedded_pricing_catalog()),
+                token_scan_cache: Arc::new(TokenScanCache::default()),
+            });
+            Ok(())
+        })
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let storage = Arc::new(
-        AppStorage::from_default_appdata().expect("failed to initialize %APPDATA% storage"),
-    );
-    let vault: Arc<dyn CredentialVault> = Arc::new(OsKeyringVault::new());
-    let scheduler = Arc::new(QuotaScheduler::new());
-    let pricing_catalog = Arc::new(load_embedded_pricing_catalog());
-
     tauri::Builder::default()
+        // Must stay the first plugin: a second process would keep its own copy of accounts.json /
+        // settings.json in memory and overwrite this one's changes.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_and_focus_dashboard(app);
+        }))
+        .plugin(app_services_plugin())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(AppServices {
-            storage: Arc::clone(&storage),
-            vault: Arc::clone(&vault),
-            scheduler: Arc::clone(&scheduler),
-            pricing_catalog,
-            token_scan_cache: Arc::new(TokenScanCache::default()),
-        })
         .on_window_event(|window, event| {
             if window.label() == WINDOW_DASHBOARD {
                 if let WindowEvent::CloseRequested { api, .. } = event {

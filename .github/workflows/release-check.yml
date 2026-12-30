@@ -12,6 +12,7 @@ on:
       - "apps/windows/src-tauri/Cargo.toml"
       - "apps/windows/src-tauri/Cargo.lock"
       - "apps/windows/src-tauri/tauri.conf.json"
+      - "apps/windows/src-tauri/windows/**"
       - "apps/android/gradle/**"
       - "apps/android/**/*.gradle.kts"
       - "apps/android/**/proguard-rules.pro"

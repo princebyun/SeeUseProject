@@ -96,6 +96,7 @@ seeUseProject/
 │   │   └── src-tauri/
 │   │       ├── Cargo.toml
 │   │       ├── tauri.conf.json
+│   │       ├── windows/          # Installer hook: the uninstaller removes the saved logins (T29.3)
 │   │       └── src/
 │   │           ├── models.rs     # Rust domain models
 │   │           ├── storage.rs    # %APPDATA% atomic JSON persistence

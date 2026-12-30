@@ -616,12 +616,19 @@ fn app_services_plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
+/// Argument of the uninstaller (`windows/installer-hooks.nsh`): delete the saved logins, open nothing.
+const FORGET_LOGINS_ARG: &str = "--forget-logins";
+
 fn is_tray_only(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == TRAY_ONLY_ARG)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::args().skip(1).any(|arg| arg == FORGET_LOGINS_ARG) {
+        let deleted = OsKeyringVault::new().delete_all();
+        std::process::exit(i32::from(deleted.is_err()));
+    }
     let result = tauri::Builder::default()
         // Must stay the first plugin: a second process would keep its own copy of accounts.json /
         // settings.json in memory and overwrite this one's changes.

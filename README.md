@@ -121,6 +121,7 @@ cd apps/android
 - Android 앱도 같은 방식으로 앱 전용 저장소에만 기록하며, 설정의 `진단 로그`에서 보고 복사할 수 있습니다.
 - Windows Antigravity 연동은 로컬 `127.0.0.1` 에이전트의 읽기 전용 `GetUserStatus` · `RetrieveUserQuotaSummary` 2종 메서드만 허용 목록(allowlist)으로 호출하며(`ClaimBankedQuotaReset` 등 상태 변경 RPC 차단), CSRF 토큰은 조회 시점에만 일시적으로 읽고 저장·출력하지 않습니다.
 - Windows Claude Code / Gemini CLI 연동은 `~/.claude/.credentials.json` · `~/.gemini/oauth_creds.json`을 읽기 전용으로만 읽으며, 토큰을 볼트에 복사하거나 앱에서 갱신하지 않습니다.
+- **Windows 앱을 지울 때**: 제거 프로그램에서 앱 데이터 삭제(`Delete the application data`)를 선택하면 `%APPDATA%\com.usagepulse.desktop` 폴더와 자격 증명 관리자에 저장된 Claude 로그인이 함께 삭제됩니다. 선택하지 않으면 다시 설치할 때 쓸 수 있도록 둘 다 남습니다. 포터블 버전은 제거 프로그램이 없으므로, 파일을 지우기 전에 계정 관리에서 계정을 삭제하세요.
 
 ## 문제 해결
 - **Windows에서 `네트워크 연결 실패`가 뜰 때**: 인터넷이 되는데도 계속 실패하면, 보안 프로그램(방화벽)이 UsagePulse의 연결을 허용할지 묻는 창(예: S1 VP의 `네트워크 연결 시도 탐지`)을 띄워 놓고 답을 기다리고 있을 수 있습니다. 답하기 전까지는 조회가 계속 시간 초과로 실패합니다.

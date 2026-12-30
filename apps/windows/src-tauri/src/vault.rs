@@ -2,9 +2,15 @@ use crate::models::{ProviderType, APP_IDENTIFIER};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use thiserror::Error;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::ERROR_NOT_FOUND;
+use windows::Win32::Security::Credentials::{
+    CredDeleteW, CredEnumerateW, CredFree, CREDENTIALW, CRED_TYPE_GENERIC,
+};
 
+const VAULT_KEY_PREFIX: &str = "usagepulse:";
 const DEFAULT_KEYRING_SERVICE: &str = APP_IDENTIFIER;
 
 /// What the Windows Credential Manager holds for an account. Logins of local tools are read from
@@ -43,7 +49,7 @@ pub enum VaultError {
 }
 
 pub fn make_vault_key(provider: ProviderType, account_id: &str) -> String {
-    format!("usagepulse:{}:{}", provider.as_str(), account_id)
+    format!("{VAULT_KEY_PREFIX}{}:{}", provider.as_str(), account_id)
 }
 
 pub trait CredentialVault: Send + Sync {
@@ -65,6 +71,15 @@ pub trait CredentialVault: Send + Sync {
         provider: ProviderType,
         account_id: &str,
     ) -> Result<(), VaultError>;
+}
+
+/// The Credential Manager loses changes that are made at the same time, even of different entries: a
+/// deleted login was there again, a saved one could not be read. Every access holds this lock.
+fn exclusive_access() -> MutexGuard<'static, ()> {
+    static ACCESS: Mutex<()> = Mutex::new(());
+    ACCESS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub struct OsKeyringVault {
@@ -89,6 +104,48 @@ impl OsKeyringVault {
         keyring::Entry::new(&self.service_name, &user_key)
             .map_err(|e| VaultError::Keyring(e.to_string()))
     }
+
+    /// Deletes every login of this app, also of accounts that are no longer in `accounts.json`, and
+    /// returns how many there were.
+    pub fn delete_all(&self) -> Result<usize, VaultError> {
+        let failed = |e: windows::core::Error| VaultError::Keyring(e.to_string());
+        let _access = exclusive_access();
+        let names = self.saved_names().map_err(failed)?;
+        for name in &names {
+            // SAFETY: the string outlives the call.
+            unsafe { CredDeleteW(&HSTRING::from(name), CRED_TYPE_GENERIC, None) }.map_err(failed)?;
+        }
+        Ok(names.len())
+    }
+
+    /// Names in the Credential Manager. `keyring` calls an entry `<user key>.<service name>`.
+    fn saved_names(&self) -> windows::core::Result<Vec<String>> {
+        let suffix = format!(".{}", self.service_name);
+        let filter = HSTRING::from(format!("{VAULT_KEY_PREFIX}*"));
+        let mut count = 0u32;
+        let mut entries: *mut *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: Windows fills both values, and they are only read after it reports success.
+        if let Err(err) = unsafe { CredEnumerateW(&filter, None, &mut count, &mut entries) } {
+            return if err.code() == ERROR_NOT_FOUND.to_hresult() {
+                Ok(Vec::new())
+            } else {
+                Err(err)
+            };
+        }
+        // SAFETY: `entries` points to `count` valid credentials until `CredFree`, and the names are
+        // copied before that.
+        let names = unsafe {
+            let names = std::slice::from_raw_parts(entries, count as usize)
+                .iter()
+                .filter(|entry| (***entry).Type == CRED_TYPE_GENERIC)
+                .filter_map(|entry| (**entry).TargetName.to_string().ok())
+                .filter(|name| name.starts_with(VAULT_KEY_PREFIX) && name.ends_with(&suffix))
+                .collect();
+            CredFree(entries.cast());
+            names
+        };
+        Ok(names)
+    }
 }
 
 impl Default for OsKeyringVault {
@@ -106,6 +163,7 @@ impl CredentialVault for OsKeyringVault {
     ) -> Result<(), VaultError> {
         let entry = self.entry(provider, account_id)?;
         let json = serde_json::to_string(creds)?;
+        let _access = exclusive_access();
         entry
             .set_password(&json)
             .map_err(|e| VaultError::Keyring(e.to_string()))
@@ -117,6 +175,7 @@ impl CredentialVault for OsKeyringVault {
         account_id: &str,
     ) -> Result<AccountCredentials, VaultError> {
         let entry = self.entry(provider, account_id)?;
+        let _access = exclusive_access();
         match entry.get_password() {
             Ok(raw) => Ok(serde_json::from_str(&raw)?),
             Err(keyring::Error::NoEntry) => Err(VaultError::NotFound(account_id.to_string())),
@@ -131,6 +190,7 @@ impl CredentialVault for OsKeyringVault {
         account_id: &str,
     ) -> Result<(), VaultError> {
         let entry = self.entry(provider, account_id)?;
+        let _access = exclusive_access();
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(VaultError::Keyring(e.to_string())),
@@ -286,6 +346,40 @@ mod tests {
 
         assert!(matches!(
             vault.get_credentials(ProviderType::Claude, &account_id),
+            Err(VaultError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn forgetting_all_logins_leaves_other_programs_alone() {
+        let service = format!("com.usagepulse.desktop.test.{}", Uuid::new_v4());
+        let vault = OsKeyringVault::with_service_name(service.clone());
+        // Another service whose name only begins the same way.
+        let other = OsKeyringVault::with_service_name(format!("{service}.other"));
+        let creds = AccountCredentials::ClaudeWebSession {
+            session_key: "mock-session-key".to_string(),
+        };
+        for account_id in ["one", "two"] {
+            vault
+                .put_credentials(ProviderType::Claude, account_id, &creds)
+                .unwrap();
+        }
+        other
+            .put_credentials(ProviderType::Claude, "one", &creds)
+            .unwrap();
+
+        let deleted = vault.delete_all();
+        let second_time = vault.delete_all();
+        let kept = other.get_credentials(ProviderType::Claude, "one");
+        other
+            .delete_credentials(ProviderType::Claude, "one")
+            .unwrap();
+
+        assert_eq!(deleted.unwrap(), 2);
+        assert_eq!(second_time.unwrap(), 0);
+        assert_eq!(kept.unwrap(), creds);
+        assert!(matches!(
+            vault.get_credentials(ProviderType::Claude, "two"),
             Err(VaultError::NotFound(_))
         ));
     }

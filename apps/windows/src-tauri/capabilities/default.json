@@ -1,22 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for UsagePulse dashboard and floating widget windows",
-  "windows": ["dashboard", "widget", "claude-login-*"],
+  "description": "Permissions of the dashboard and the floating widget. The claude.ai login window shows a remote page and must never be listed here.",
+  "windows": ["dashboard", "widget"],
   "permissions": [
     "core:default",
-    "core:window:default",
     "core:window:allow-start-dragging",
-    "core:window:allow-start-resize-dragging",
-    "core:window:allow-set-resizable",
-    "core:window:allow-set-ignore-cursor-events",
-    "core:window:allow-set-always-on-top",
-    "core:window:allow-set-size",
-    "core:window:allow-show",
-    "core:window:allow-hide",
-    "core:window:allow-set-focus",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister",
-    "global-shortcut:allow-is-registered"
+    "core:window:allow-start-resize-dragging"
   ]
 }

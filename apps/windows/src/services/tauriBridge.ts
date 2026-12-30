@@ -247,13 +247,16 @@ export function importGeminiCliAccount(
   return invokeTyped("import_gemini_cli_account", { alias });
 }
 
+/** With `accountId` the login renews the session of that account instead of adding one. */
 export function openClaudeWebviewLogin(
   alias: string,
   planPresetId?: string | null,
+  accountId?: string | null,
 ): Promise<void> {
   return invokeTyped("open_claude_webview_login", {
     alias,
     planPresetId: planPresetId ?? null,
+    accountId: accountId ?? null,
   });
 }
 

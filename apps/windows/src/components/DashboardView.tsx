@@ -14,7 +14,8 @@ import {
   MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
   POLLING_INTERVAL_OPTIONS,
 } from "../core/settingsLimits";
-import { setWidgetClickThrough } from "../services/tauriBridge";
+import { useAsyncAction } from "../hooks/useAsyncAction";
+import { openClaudeWebviewLogin, setWidgetClickThrough } from "../services/tauriBridge";
 import type { UsagePulseState } from "../hooks/useUsagePulseState";
 import type { ProviderAccount } from "../types/models";
 import { AccountManagerModal } from "./AccountManagerModal";
@@ -23,6 +24,7 @@ import { AlertSettingsModal } from "./AlertSettingsModal";
 import { DisplayModeToggle } from "./DisplayModeToggle";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
+import { NoticeBanner } from "./ui/NoticeBanner";
 
 interface DashboardViewProps {
   pulse: UsagePulseState;
@@ -58,6 +60,14 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     triggerRefreshAll,
     triggerRefreshAccount,
   } = pulse;
+
+  const { status: actionStatus, run: runAction } = useAsyncAction();
+
+  const relogin = (account: ProviderAccount) =>
+    void runAction(async () => {
+      await openClaudeWebviewLogin(account.alias, null, account.accountId);
+      return `'${account.alias}' 로그인 창이 열렸습니다. 로그인하면 이 계정이 바로 갱신됩니다.`;
+    });
 
   // UI_DATA_SPEC.md §7.2.5: name each source whose own floor overrides the selection
   // (e.g. `Claude Code 최소 1분`).
@@ -230,6 +240,16 @@ export function DashboardView({ pulse }: DashboardViewProps) {
           </div>
         </header>
 
+        {actionStatus && (
+          <NoticeBanner
+            tone={actionStatus.tone === "error" ? "rose" : "emerald"}
+            role={actionStatus.tone === "error" ? "alert" : "status"}
+            testId="dashboard-action-status"
+          >
+            {actionStatus.text}
+          </NoticeBanner>
+        )}
+
         {/* Multi-Account Real-Time Quota Section */}
         {accounts.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/60 p-8 text-center">
@@ -263,6 +283,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 pollStatus={pollStatuses[acct.accountId]}
                 isRefreshing={isRefreshing}
                 onRefreshAccount={(id) => void triggerRefreshAccount(id)}
+                onRelogin={relogin}
                 onEditAccount={(target) => {
                   setEditingAccount(target);
                   setAccountModalOpen(true);

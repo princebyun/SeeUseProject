@@ -186,6 +186,9 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
   - Existing `cli_oauth` accounts upgraded from earlier versions switch to direct file reading on their first poll and purge any legacy vault copy.
   - When `oauth_creds.json` is missing, unreadable, expired (`now >= expiry_date`), or rejected with `401`/`403`, retain the last snapshot (`isStale = true`), set `errorMessage = "Gemini CLI를 실행하면 갱신됩니다"`, keep `authStatus = "active"` (never `auth_expired`), and continue normal polling without exponential backoff.
 
+#### One Account per Local Source (T23.1)
+Each local source (Claude Code file, Gemini CLI file, Antigravity) holds one login, so it has at most one account. Connecting it again switches the existing account back on and keeps its alias, plan and any running `429` wait.
+
 #### Legacy `oauth_pkce` Accounts (Windows Backward Compatibility Only)
 - In-app browser Google OAuth login is removed; new `oauth_pkce` accounts are never created.
 - Existing `oauth_pkce` accounts remain deserializable so user state is never corrupted. Without token refresh, they cannot renew credentials; when expired or polled, retain the last snapshot (`isStale = true`), mark `authStatus = "auth_expired"`, pause auto-polling, and display `"더 이상 지원하지 않는 연결 방식입니다. 계정을 삭제해 주세요."`.

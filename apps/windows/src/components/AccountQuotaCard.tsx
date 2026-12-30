@@ -31,6 +31,7 @@ interface AccountQuotaCardProps {
   isRefreshing?: boolean;
   onRefreshAccount?: (accountId: string) => void;
   onEditAccount?: (account: ProviderAccount) => void;
+  onRelogin?: (account: ProviderAccount) => void;
   timeZone?: string;
   showPaceMarker?: boolean;
   pollStatus?: AccountPollStatus;
@@ -46,6 +47,7 @@ export function AccountQuotaCard({
   isRefreshing = false,
   onRefreshAccount,
   onEditAccount,
+  onRelogin,
   timeZone,
   showPaceMarker = true,
   pollStatus,
@@ -159,6 +161,18 @@ export function AccountQuotaCard({
           className="mb-3"
         >
           {banner.cardText}
+          {banner.kind === "auth_expired" &&
+            account.authMethod === "web_session" &&
+            onRelogin && (
+              <button
+                type="button"
+                data-testid={`relogin-${account.accountId}`}
+                onClick={() => onRelogin(account)}
+                className="ml-2 rounded-lg border border-rose-400/50 px-2 py-0.5 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/20"
+              >
+                다시 로그인
+              </button>
+            )}
           {banner.showClaudeCodeRateLimitTip && (
             <span
               data-testid={`rate-limit-tip-${account.accountId}`}

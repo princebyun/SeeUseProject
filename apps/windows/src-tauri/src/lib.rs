@@ -144,9 +144,19 @@ pub struct AppServices {
     pub token_scan_cache: Arc<TokenScanCache>,
 }
 
+impl AppServices {
+    /// Announces a new or renewed Claude session and makes the next background tick poll it.
+    pub fn on_session_registered(&self, app: &AppHandle, account: &ProviderAccount) {
+        self.scheduler.remove_account_runtime(&account.account_id);
+        emit_account_updated(app, account);
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AddClaudeSessionInput {
+    /// Existing web-session account whose session is replaced (`다시 로그인`); `None` adds an account.
+    pub account_id: Option<String>,
     pub alias: String,
     pub session_key: String,
     pub email_or_identifier: Option<String>,
@@ -231,8 +241,6 @@ async fn connect_antigravity_account(
     services: State<'_, AppServices>,
     alias: Option<String>,
 ) -> Result<ProviderAccount, CommandError> {
-    let chosen_alias = normalize_alias(alias.as_deref().unwrap_or(""), "Antigravity");
-
     // Maintain a single local Antigravity account (display metadata updates automatically on poll).
     let existing = services
         .storage
@@ -244,7 +252,6 @@ async fn connect_antigravity_account(
 
     let account = match existing {
         Some(mut acct) => {
-            acct.alias = chosen_alias;
             acct.enabled = true;
             acct.auth_status = AuthStatus::Active;
             acct.backoff_until = None;
@@ -257,7 +264,7 @@ async fn connect_antigravity_account(
             ProviderAccount::new_active(
                 Uuid::new_v4().to_string(),
                 ProviderType::Gemini,
-                chosen_alias,
+                normalize_alias(alias.as_deref().unwrap_or(""), "Antigravity"),
                 None,
                 None,
                 AuthMethod::AntigravityLocal,
@@ -323,17 +330,11 @@ fn import_gemini_cli_account(
 #[tauri::command]
 async fn open_claude_webview_login(
     app: AppHandle,
-    services: State<'_, AppServices>,
     alias: String,
     plan_preset_id: Option<String>,
+    account_id: Option<String>,
 ) -> Result<(), CommandError> {
-    launch_claude_webview_login(
-        app,
-        alias,
-        plan_preset_id,
-        Arc::clone(&services.storage),
-        Arc::clone(&services.vault),
-    )?;
+    launch_claude_webview_login(app, alias, plan_preset_id, account_id)?;
     Ok(())
 }
 
@@ -373,17 +374,8 @@ fn add_claude_session_account(
     services: State<'_, AppServices>,
     input: AddClaudeSessionInput,
 ) -> Result<ProviderAccount, CommandError> {
-    let saved = register_claude_web_session(
-        &input.alias,
-        &input.session_key,
-        input.email_or_identifier,
-        input.organization_id,
-        input.plan_label,
-        input.monthly_subscription_usd,
-        &services.storage,
-        services.vault.as_ref(),
-    )?;
-    emit_account_updated(&app, &saved);
+    let saved = register_claude_web_session(input, &services.storage, services.vault.as_ref())?;
+    services.on_session_registered(&app, &saved);
     Ok(saved)
 }
 

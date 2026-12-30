@@ -106,7 +106,7 @@ export function resolveAccountStatus(
     const deprecated = isDeprecatedAuthMethod(account.authMethod);
     const cardCore = deprecated
       ? "더 이상 지원하지 않는 연결 방식입니다. 계정 관리에서 삭제한 뒤 Antigravity 또는 Gemini CLI로 연결해 주세요."
-      : "인증 세션이 만료되었습니다. 계정 설정에서 다시 로그인해 주세요.";
+      : "인증 세션이 만료되었습니다. 다시 로그인해 주세요.";
     const widgetCore = deprecated
       ? "지원 종료 · 계정 삭제 필요"
       : "인증 만료 · 다시 로그인 필요";

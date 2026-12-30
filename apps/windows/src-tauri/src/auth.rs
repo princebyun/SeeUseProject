@@ -1,5 +1,4 @@
-use crate::events::emit_account_updated;
-use crate::models::{normalize_alias, AuthMethod, ProviderAccount, ProviderType};
+use crate::models::{normalize_alias, AuthMethod, AuthStatus, ProviderAccount, ProviderType};
 use crate::native_dialog;
 use crate::providers::cli_creds::{load_claude_cli, load_gemini_cli, CliCredsLoadError};
 use crate::storage::AppStorage;
@@ -8,6 +7,7 @@ use crate::tokens::pricing::{
     PRESET_CLAUDE_PRO, PRESET_CLAUDE_TEAM, PRESET_GEMINI_AI_PRO,
 };
 use crate::vault::{AccountCredentials, CredentialVault};
+use crate::{AddClaudeSessionInput, AppServices};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -159,6 +159,25 @@ fn map_cli_load_err(err: CliCredsLoadError) -> AuthError {
     }
 }
 
+/// Returns the account already connected to this CLI login file, switched back on. The file holds a
+/// single login, so a second account would only poll the same source twice. Alias, plan and a running
+/// `429` wait are kept.
+fn reuse_cli_account(
+    provider: ProviderType,
+    storage: &AppStorage,
+) -> Result<Option<ProviderAccount>, AuthError> {
+    let connected = storage
+        .list_accounts()
+        .into_iter()
+        .find(|a| a.provider == provider && a.auth_method == AuthMethod::CliOauth);
+    match connected {
+        Some(account) => storage
+            .update_account(&account.account_id, |existing| existing.enabled = true)
+            .map_err(|e| AuthError::Storage(e.to_string())),
+        None => Ok(None),
+    }
+}
+
 /// Connects a read-only Claude CLI account backed directly by `%USERPROFILE%\.claude\.credentials.json`.
 /// Never copies tokens into Windows Credential Manager and never refreshes OAuth tokens
 /// (refreshing rotates Claude Code's refresh token and logs the CLI out).
@@ -172,6 +191,10 @@ pub fn import_claude_cli_from_home(
         return Err(AuthError::InvalidFormat(
             "empty `accessToken` in .credentials.json".to_string(),
         ));
+    }
+
+    if let Some(connected) = reuse_cli_account(ProviderType::Claude, storage)? {
+        return Ok(connected);
     }
 
     let (plan_label, monthly_usd) = infer_claude_plan(
@@ -211,6 +234,10 @@ pub fn import_gemini_cli_from_home(
         ));
     }
 
+    if let Some(connected) = reuse_cli_account(ProviderType::Gemini, storage)? {
+        return Ok(connected);
+    }
+
     let normalized_alias = normalize_alias(alias, "Gemini CLI");
     let (plan_label, monthly_usd) =
         embedded_pricing_catalog().preset_label_and_usd(PRESET_GEMINI_AI_PRO);
@@ -234,28 +261,47 @@ pub fn import_gemini_cli_from_home(
 /// Shared registration helper for Claude `web_session` accounts (used by both WebView login and
 /// manual `sessionKey` entry). Without a chosen plan the account starts with the placeholder plan,
 /// which the first successful poll replaces with the detected one. Stores the secret in the vault and cleans it up if storage upsert fails.
-#[allow(clippy::too_many_arguments)]
+///
+/// With `account_id` the session replaces the one of that account (`다시 로그인`): its alias, plan and
+/// alert history stay. An unknown id (account deleted meanwhile) registers a new account.
 pub fn register_claude_web_session(
-    alias: &str,
-    session_key: &str,
-    email_or_identifier: Option<String>,
-    organization_id: Option<String>,
-    plan_label: Option<String>,
-    monthly_subscription_usd: Option<f64>,
+    input: AddClaudeSessionInput,
     storage: &AppStorage,
     vault: &dyn CredentialVault,
 ) -> Result<ProviderAccount, AuthError> {
-    let trimmed_key = session_key.trim();
+    let trimmed_key = input.session_key.trim();
     if trimmed_key.is_empty() {
         return Err(AuthError::InvalidFormat(
             "sessionKey cannot be empty".to_string(),
         ));
     }
 
-    let account_id = Uuid::new_v4().to_string();
     let creds = AccountCredentials::ClaudeWebSession {
         session_key: trimmed_key.to_string(),
     };
+
+    let relogin_target = input
+        .account_id
+        .as_deref()
+        .and_then(|id| storage.find_account(id))
+        .filter(|a| a.provider == ProviderType::Claude && a.auth_method == AuthMethod::WebSession);
+    if let Some(target) = relogin_target {
+        vault
+            .put_credentials(ProviderType::Claude, &target.account_id, &creds)
+            .map_err(|e| AuthError::Vault(e.to_string()))?;
+        return storage
+            .update_account(&target.account_id, |existing| {
+                existing.auth_status = AuthStatus::Active;
+                existing.backoff_until = None;
+            })
+            .map_err(|e| AuthError::Storage(e.to_string()))?
+            .ok_or_else(|| {
+                let _ = vault.delete_credentials(ProviderType::Claude, &target.account_id);
+                AuthError::Storage("로그인하는 동안 계정이 삭제되었습니다.".to_string())
+            });
+    }
+
+    let account_id = Uuid::new_v4().to_string();
     vault
         .put_credentials(ProviderType::Claude, &account_id, &creds)
         .map_err(|e| AuthError::Vault(e.to_string()))?;
@@ -265,12 +311,12 @@ pub fn register_claude_web_session(
     let account = ProviderAccount::new_active(
         account_id.clone(),
         ProviderType::Claude,
-        normalize_alias(alias, "Personal"),
-        email_or_identifier,
-        organization_id,
+        normalize_alias(&input.alias, "Personal"),
+        input.email_or_identifier,
+        input.organization_id,
         AuthMethod::WebSession,
-        plan_label.or(Some(default_label)),
-        monthly_subscription_usd.unwrap_or(default_usd),
+        input.plan_label.or(Some(default_label)),
+        input.monthly_subscription_usd.unwrap_or(default_usd),
     );
 
     match storage.upsert_account(account) {
@@ -308,8 +354,7 @@ pub fn launch_claude_webview_login(
     app: AppHandle,
     alias: String,
     plan_preset_id: Option<String>,
-    storage: std::sync::Arc<AppStorage>,
-    vault: std::sync::Arc<dyn CredentialVault>,
+    relogin_account_id: Option<String>,
 ) -> Result<(), AuthError> {
     let _creating = LOGIN_WINDOW_LOCK
         .lock()
@@ -362,17 +407,22 @@ pub fn launch_claude_webview_login(
                 .into_iter()
                 .find(|c| c.name() == "sessionKey" && !c.value().trim().is_empty())
             {
+                let services = app.state::<AppServices>();
+                let input = AddClaudeSessionInput {
+                    account_id: relogin_account_id.clone(),
+                    alias: alias.clone(),
+                    session_key: session_cookie.value().to_string(),
+                    email_or_identifier: Some("claude.ai Web Session".to_string()),
+                    organization_id: None,
+                    plan_label: selected_plan_label.clone(),
+                    monthly_subscription_usd: selected_monthly_usd,
+                };
                 match register_claude_web_session(
-                    &alias,
-                    session_cookie.value(),
-                    Some("claude.ai Web Session".to_string()),
-                    None,
-                    selected_plan_label.clone(),
-                    selected_monthly_usd,
-                    storage.as_ref(),
-                    vault.as_ref(),
+                    input,
+                    services.storage.as_ref(),
+                    services.vault.as_ref(),
                 ) {
-                    Ok(saved) => emit_account_updated(&app, &saved),
+                    Ok(saved) => services.on_session_registered(&app, &saved),
                     Err(err) => native_dialog::show_warning_in_background(format!(
                         "Claude 계정을 저장하지 못했습니다. 다시 로그인해 주세요.\n\n{err}"
                     )),
@@ -444,6 +494,88 @@ mod tests {
         let accounts_raw = fs::read_to_string(appdata.path().join("accounts.json")).unwrap();
         assert!(!accounts_raw.contains("mock-claude-oat-token"));
         assert!(!accounts_raw.contains("mock-gemini-access"));
+    }
+
+    #[test]
+    fn connecting_the_same_cli_login_again_reuses_its_account() {
+        let home = tempdir().unwrap();
+        write_claude_creds(home.path(), "tok", 1_890_000_000_000, Some("pro"), None);
+        write_gemini_creds(home.path(), "tok", 1_890_000_000_000);
+        let appdata = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(appdata.path().to_path_buf()).unwrap();
+
+        type Import = fn(&Path, &str, &AppStorage) -> Result<ProviderAccount, AuthError>;
+        for import in [
+            import_claude_cli_from_home as Import,
+            import_gemini_cli_from_home as Import,
+        ] {
+            let first = import(home.path(), "Mine", &storage).unwrap();
+            storage
+                .update_account(&first.account_id, |a| {
+                    a.enabled = false;
+                    a.backoff_until = Some("2030-01-01T00:00:00Z".to_string());
+                })
+                .unwrap();
+            let again = import(home.path(), "CLI", &storage).unwrap();
+            assert_eq!(again.account_id, first.account_id);
+            assert_eq!(again.alias, "Mine");
+            assert!(again.enabled);
+            assert!(again.backoff_until.is_some());
+        }
+        assert_eq!(storage.list_accounts().len(), 2);
+    }
+
+    #[test]
+    fn relogin_replaces_the_session_of_the_same_account() {
+        let appdata = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(appdata.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let register = |account_id: Option<&str>, key: &str| {
+            register_claude_web_session(
+                AddClaudeSessionInput {
+                    account_id: account_id.map(str::to_string),
+                    alias: "Typed".to_string(),
+                    session_key: key.to_string(),
+                    email_or_identifier: None,
+                    organization_id: None,
+                    plan_label: None,
+                    monthly_subscription_usd: None,
+                },
+                &storage,
+                &vault,
+            )
+        };
+
+        let first = register(None, "old-key").unwrap();
+        assert_eq!(first.plan_label.as_deref(), Some("Claude Pro / Max"));
+        storage
+            .update_account(&first.account_id, |a| {
+                a.alias = "Work".to_string();
+                a.plan_label = Some("Claude Team".to_string());
+                a.auth_status = AuthStatus::AuthExpired;
+            })
+            .unwrap();
+
+        let renewed = register(Some(&first.account_id), " new-key ").unwrap();
+        assert_eq!(renewed.account_id, first.account_id);
+        assert_eq!(renewed.alias, "Work");
+        assert_eq!(renewed.plan_label.as_deref(), Some("Claude Team"));
+        assert_eq!(renewed.auth_status, AuthStatus::Active);
+        assert_eq!(storage.list_accounts().len(), 1);
+        match vault
+            .get_credentials(ProviderType::Claude, &first.account_id)
+            .unwrap()
+        {
+            AccountCredentials::ClaudeWebSession { session_key } => {
+                assert_eq!(session_key, "new-key")
+            }
+            other => panic!("unexpected credentials: {other:?}"),
+        }
+
+        // The account was deleted while the login window was open: registered as a new one.
+        let fresh = register(Some("deleted-account"), "key").unwrap();
+        assert_ne!(fresh.account_id, "deleted-account");
+        assert_eq!(storage.list_accounts().len(), 2);
     }
 
     #[test]

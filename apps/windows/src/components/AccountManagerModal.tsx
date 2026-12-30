@@ -60,6 +60,8 @@ function AccountManagerModalContent({
     initialEditingAccount?.planLabel ?? "",
   );
 
+  const [renewedSessionKey, setRenewedSessionKey] = useState("");
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const presets = (catalog?.subscriptionPresets ?? []).filter(
@@ -311,6 +313,7 @@ function AccountManagerModalContent({
                             setEditId(null);
                           } else {
                             setEditId(acct.accountId);
+                            setRenewedSessionKey("");
                             setEditAlias(acct.alias);
                             setEditPlanLabel(acct.planLabel ?? "");
                             setEditMonthlyUsd(
@@ -424,6 +427,58 @@ function AccountManagerModalContent({
                         저장
                       </button>
                     </div>
+                  )}
+
+                  {isEditing && acct.authMethod === "web_session" && (
+                    <form
+                      data-testid={`account-relogin-row-${acct.accountId}`}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void runWithReload(async () => {
+                          await addClaudeSessionAccount({
+                            accountId: acct.accountId,
+                            alias: acct.alias,
+                            sessionKey: renewedSessionKey,
+                          });
+                          setRenewedSessionKey("");
+                          return `'${acct.alias}' 세션이 갱신되었습니다.`;
+                        });
+                      }}
+                      className="mt-2 flex flex-col gap-2 sm:flex-row"
+                    >
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            await openClaudeWebviewLogin(
+                              acct.alias,
+                              null,
+                              acct.accountId,
+                            );
+                            return `'${acct.alias}' 로그인 창이 열렸습니다. 로그인하면 이 계정이 바로 갱신됩니다.`;
+                          })
+                        }
+                        className="rounded-lg border border-orange-500/40 px-3 py-1.5 font-semibold text-orange-200 hover:bg-orange-500/15 disabled:opacity-50"
+                      >
+                        다시 로그인
+                      </button>
+                      <input
+                        type="password"
+                        aria-label="새 sessionKey"
+                        value={renewedSessionKey}
+                        onChange={(e) => setRenewedSessionKey(e.target.value)}
+                        placeholder="또는 새 sessionKey 입력"
+                        className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !renewedSessionKey.trim()}
+                        className="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                      >
+                        세션키 갱신
+                      </button>
+                    </form>
                   )}
                 </div>
               );

@@ -11,8 +11,9 @@ import {
 import type { AppSettings, ProviderAccount } from "../../types/models";
 import { AccountManagerModal } from "../AccountManagerModal";
 import { AlertSettingsModal } from "../AlertSettingsModal";
+import { DashboardView } from "../DashboardView";
 import { PricingSettingsModal } from "../PricingSettingsModal";
-import { mount } from "./testHelpers";
+import { makePulse, mount } from "./testHelpers";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(undefined),
@@ -267,6 +268,7 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     expect(invokeMock).toHaveBeenCalledWith("open_claude_webview_login", {
       alias: "Personal",
       planPresetId: null,
+      accountId: null,
     });
 
     // Pick `claude_team` and click WebView login -> forwards `{ alias, planPresetId: "claude_team" }`
@@ -287,7 +289,51 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     expect(invokeMock).toHaveBeenCalledWith("open_claude_webview_login", {
       alias: "Personal",
       planPresetId: "claude_team",
+      accountId: null,
     });
+
+    view.unmount();
+  });
+
+  it("an expired web account logs in again as the same account (T23.1)", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+    const expired: ProviderAccount = {
+      accountId: "acct-exp",
+      provider: "claude",
+      alias: "Work",
+      authMethod: "web_session",
+      planLabel: "Claude Pro",
+      monthlySubscriptionUsd: 20,
+      enabled: true,
+      authStatus: "auth_expired",
+      createdAt: "2026-12-08T00:00:00Z",
+    };
+    const view = mount(
+      <DashboardView
+        pulse={makePulse({
+          accounts: [expired, { ...expired, accountId: "ok", authStatus: "active" }],
+        })}
+      />,
+    );
+    expect(view.container.querySelector('[data-testid="relogin-ok"]')).toBeNull();
+    const relogin = view.container.querySelector(
+      '[data-testid="relogin-acct-exp"]',
+    ) as HTMLButtonElement;
+    await act(async () => relogin.click());
+    expect(invokeMock).toHaveBeenCalledWith("open_claude_webview_login", {
+      alias: "Work",
+      planPresetId: null,
+      accountId: "acct-exp",
+    });
+
+    // A failure (for example a login window that is already open) is shown, not swallowed.
+    invokeMock.mockRejectedValueOnce("이미 열려 있는 Claude 로그인 창이 있습니다.");
+    await act(async () => relogin.click());
+    expect(
+      view.container.querySelector('[data-testid="dashboard-action-status"]')
+        ?.textContent,
+    ).toContain("이미 열려 있는");
 
     view.unmount();
   });

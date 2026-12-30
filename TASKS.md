@@ -228,7 +228,7 @@ Legend:
 - [x] **T22.8** (M17): Windows: merging copies of one message recorded before and after the 5m/1h cache split never double counts cache-write tokens + Rust tests.
 
 ## Phase 23: Account Management (audit stage 3)
-- [ ] **T23.1** (M7): Windows & Android: `다시 로그인` on an expired account updates it in place; connecting the same CLI source twice reuses the existing account + tests.
+- [x] **T23.1** (M7): Windows & Android: `다시 로그인` on an expired account updates it in place; connecting the same CLI source twice reuses the existing account + tests.
 - [ ] **T23.2** (M8): Android & Windows: re-login clears the cached organization id and rediscovers it + tests.
 - [ ] **T23.3** (M9): Android: a re-login notification is consumed once, is ignored for deleted accounts, and is cancelled on account deletion + JUnit tests.
 - [ ] **T23.4** (M12): Windows: allow sign-in popups (https only) inside the isolated login session + Rust tests.

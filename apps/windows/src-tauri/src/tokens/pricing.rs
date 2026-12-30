@@ -243,7 +243,7 @@ fn continues_version(rest: &str) -> bool {
         && tail
             .as_bytes()
             .get(digits)
-            .map_or(true, |&b| is_boundary_char(b))
+            .is_none_or(|&b| is_boundary_char(b))
 }
 
 /// True when `model` names another version than the one `prefix` stands for: `claude-opus-5-7`

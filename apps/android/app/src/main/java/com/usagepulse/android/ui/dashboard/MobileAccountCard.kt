@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AccountStatusTone
+import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.RefreshStatusFormatter
@@ -42,6 +44,7 @@ internal fun MobileAccountCard(
     nowEpochMs: Long,
     showPaceMarker: Boolean,
     onRefresh: () -> Unit,
+    onRelogin: () -> Unit,
     onDelete: () -> Unit
 ) {
     val staleContext = StaleContext.of(account, snapshot)
@@ -137,6 +140,12 @@ internal fun MobileAccountCard(
                         AccountStatusTone.ERROR -> UsagePulseColors.ErrorText
                     }
                 )
+            }
+
+            if (account.authStatus == AuthStatus.AUTH_EXPIRED) {
+                Button(onClick = onRelogin) {
+                    Text("다시 로그인")
+                }
             }
 
             if (snapshot != null && snapshot.windows.isNotEmpty()) {

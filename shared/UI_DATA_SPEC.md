@@ -329,3 +329,4 @@ UsagePulse emits local notifications on both Android and Windows with identical 
    - **Never** fires for deprecated `oauth_pkce` accounts or read-only local/CLI sources (`antigravity_local`, `cli_oauth`).
    - Deduplicated per `accountId` (`auth_expired:<accountId>`) so it fires once and does not repeat on subsequent polls or restarts while still expired; clears and re-arms automatically when `authStatus` returns to `"active"` or when the account is deleted.
    - **Android** attaches a `"다시 로그인"` notification action that opens the Claude WebView login flow directly for that account; **Windows** sends a desktop toast directing the user to re-authenticate in Account Manager.
+   - **Re-login in place (T23.1)**: the card of an `auth_expired` `web_session` account shows a `"다시 로그인"` button on both platforms. A re-login replaces the stored session of that account and keeps its id, alias, plan and history; it never adds a second account.

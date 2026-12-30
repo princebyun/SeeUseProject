@@ -227,6 +227,7 @@ fun UsagePulseDashboardScreen(
                         nowEpochMs = nowMs,
                         showPaceMarker = settings.showPaceMarker,
                         onRefresh = { viewModel.refreshAccount(account.accountId) },
+                        onRelogin = { viewModel.requestRelogin(account.accountId) },
                         onDelete = { pendingDeleteAccountId = account.accountId }
                     )
                 }

@@ -72,6 +72,11 @@ export interface ModelPricingOverride {
   outputPerMillionUsd?: number | null;
 }
 
+export interface WidgetPosition {
+  x: number;
+  y: number;
+}
+
 export interface AppSettings {
   compactResetMode: CompactResetMode;
   customModelPricing: Record<string, ModelPricingOverride>;
@@ -90,6 +95,8 @@ export interface AppSettings {
   widgetExpandedHeight: number;
   widgetExpandedWidth: number;
   widgetOpacity: number;
+  widgetPosition?: WidgetPosition | null;
+  widgetVisible: boolean;
 }
 
 export interface AppSettingsPatch {
@@ -315,5 +322,7 @@ export interface TauriCommandMap {
   set_widget_click_through: { args: { enabled: boolean }; result: AppSettings };
   set_widget_expanded: { args: { expanded: boolean }; result: AppSettings };
   save_widget_size: { args: { width: number; height: number }; result: AppSettings };
+  get_autostart: { args: undefined; result: boolean };
+  set_autostart: { args: { enabled: boolean }; result: boolean };
   open_dashboard_window: { args: undefined; result: void };
 }

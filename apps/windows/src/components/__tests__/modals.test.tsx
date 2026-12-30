@@ -12,6 +12,7 @@ import {
 import type { AppSettings, ProviderAccount } from "../../types/models";
 import { AccountManagerModal } from "../AccountManagerModal";
 import { AlertSettingsModal } from "../AlertSettingsModal";
+import { AutostartButton } from "../AutostartButton";
 import { DashboardView } from "../DashboardView";
 import { PricingSettingsModal } from "../PricingSettingsModal";
 import { makePulse, mount } from "./testHelpers";
@@ -405,6 +406,49 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     expect(byTestId("organization-org-2")).toBeNull();
 
     view.unmount();
+  });
+
+  it("AutostartButton shows what Windows has registered and keeps it when a change fails", async () => {
+    const invokeMock = vi.mocked(invoke);
+    let registered = true;
+    let broken = false;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "set_autostart") {
+        if (broken) throw new Error("denied");
+        registered = (args as { enabled: boolean }).enabled;
+      }
+      return registered;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    const failures: string[] = [];
+    const view = mount(
+      <AutostartButton
+        runAction={async (fn) => {
+          await fn().catch((err: Error) => failures.push(err.message));
+        }}
+      />,
+    );
+    try {
+      const button = view.container.querySelector("button")!;
+      const click = () => act(async () => button.click());
+      expect(button.disabled).toBe(true);
+      await act(async () => {});
+      expect(button.disabled).toBe(false);
+      expect(button.textContent).toBe("자동 시작 켜짐");
+
+      await click();
+      expect(registered).toBe(false);
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+
+      broken = true;
+      await click();
+      expect(failures).toEqual(["denied"]);
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      view.unmount();
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      invokeMock.mockReset().mockResolvedValue(undefined);
+    }
   });
 
   it("AccountManagerModal deletes an account only after confirmation and blocks repeat clicks while busy (T20.2)", async () => {

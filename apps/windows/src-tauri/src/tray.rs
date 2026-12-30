@@ -345,7 +345,8 @@ pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
                 show_and_focus_dashboard(app_handle);
             }
             MENU_TOGGLE_WIDGET => {
-                toggle_widget_visibility(app_handle);
+                let svc = app_handle.state::<AppServices>();
+                toggle_widget_visibility(app_handle, svc.storage.as_ref());
             }
             MENU_TOGGLE_CLICK_THROUGH => {
                 let svc = app_handle.state::<AppServices>();

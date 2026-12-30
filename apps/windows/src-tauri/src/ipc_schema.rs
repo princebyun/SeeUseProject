@@ -12,7 +12,7 @@ use crate::models::{
     AccountPollStatus, AccountQuotaSnapshot, AppSettings, AppSettingsPatch, AuthMethod, AuthStatus,
     CompactResetMode, ModelPricingOverride, PersistedState, PollState, ProviderAccount,
     ProviderType, QuotaDisplayMode, QuotaWindow, RefreshReport, RefreshSkipReason, SkippedRefresh,
-    TokenBucket, WindowKind,
+    TokenBucket, WidgetPosition, WindowKind,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
     DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_OPACITY, DEFAULT_WIDGET_WIDTH,
     MAX_WIDGET_OPACITY, MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS, MIN_POLLING_INTERVAL_SECONDS,
@@ -247,6 +247,7 @@ pub fn generate_ipc_typescript() -> String {
     register_type::<AccountQuotaSnapshot>(&mut gen, &mut defs);
     register_type::<TokenBucket>(&mut gen, &mut defs);
     register_type::<ModelPricingOverride>(&mut gen, &mut defs);
+    register_type::<WidgetPosition>(&mut gen, &mut defs);
     register_type::<AppSettings>(&mut gen, &mut defs);
     register_type::<AppSettingsPatch>(&mut gen, &mut defs);
     register_type::<PersistedState>(&mut gen, &mut defs);
@@ -283,6 +284,7 @@ pub fn generate_ipc_typescript() -> String {
         "AccountQuotaSnapshot",
         "TokenBucket",
         "ModelPricingOverride",
+        "WidgetPosition",
         "AppSettings",
         "AppSettingsPatch",
         "PersistedState",
@@ -435,6 +437,8 @@ const TAURI_COMMAND_SPECS: &[(&str, &str)] = &[
     ("set_widget_click_through", "{ args: { enabled: boolean }; result: AppSettings }"),
     ("set_widget_expanded", "{ args: { expanded: boolean }; result: AppSettings }"),
     ("save_widget_size", "{ args: { width: number; height: number }; result: AppSettings }"),
+    ("get_autostart", "{ args: undefined; result: boolean }"),
+    ("set_autostart", "{ args: { enabled: boolean }; result: boolean }"),
     ("open_dashboard_window", "{ args: undefined; result: void }"),
 ];
 

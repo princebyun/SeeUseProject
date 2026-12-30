@@ -100,6 +100,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   widgetCompactHeight: DEFAULT_WIDGET_COMPACT_HEIGHT,
   widgetExpandedWidth: DEFAULT_WIDGET_WIDTH,
   widgetExpandedHeight: DEFAULT_WIDGET_EXPANDED_HEIGHT,
+  widgetVisible: true,
   showPaceMarker: true,
   thresholdAlertsEnabled: true,
   resetCompletedAlertsEnabled: true,
@@ -354,6 +355,15 @@ export function saveWidgetSize(
     }),
     { width, height },
   );
+}
+
+/** Whether the app starts with Windows. */
+export function getAutostart(): Promise<boolean> {
+  return invokeOr("get_autostart", () => false);
+}
+
+export function setAutostart(enabled: boolean): Promise<boolean> {
+  return invokeOr("set_autostart", () => enabled, { enabled });
 }
 
 export async function startWidgetResizeDragging(

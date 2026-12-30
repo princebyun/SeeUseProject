@@ -24,6 +24,7 @@ import type { ProviderAccount } from "../types/models";
 import { AccountManagerModal } from "./AccountManagerModal";
 import { AccountQuotaCard } from "./AccountQuotaCard";
 import { AlertSettingsModal } from "./AlertSettingsModal";
+import { AutostartButton } from "./AutostartButton";
 import { DisplayModeToggle } from "./DisplayModeToggle";
 import { OrganizationModal } from "./OrganizationModal";
 import { PricingSettingsModal } from "./PricingSettingsModal";
@@ -229,6 +230,8 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 </span>
               </button>
             </fieldset>
+
+            <AutostartButton runAction={runAction} />
 
             <button
               type="button"

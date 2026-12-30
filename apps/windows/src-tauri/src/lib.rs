@@ -1,5 +1,6 @@
 pub mod alerts;
 pub mod auth;
+mod autostart;
 pub mod events;
 #[cfg(test)]
 mod ipc_schema;
@@ -22,6 +23,7 @@ use auth::{
     launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir,
     sweep_leftover_login_profiles, AuthError, DetectedCliCredentials,
 };
+use autostart::{Autostart, TRAY_ONLY_ARG};
 use chrono::{Local, Utc};
 use events::{
     broadcast_state, emit_account_updated, emit_poll_status, emit_settings_updated,
@@ -30,6 +32,7 @@ use events::{
 use models::{
     normalize_alias, AccountPollStatus, AccountQuotaSnapshot, AppSettings, AppSettingsPatch, AuthMethod,
     AuthStatus, PersistedState, ProviderAccount, ProviderType, RefreshReport, WINDOW_DASHBOARD,
+    WINDOW_WIDGET,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::claude::{list_claude_organizations as fetch_organizations, ClaudeOrganizationOption};
@@ -50,8 +53,9 @@ use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault, VaultError};
 use widget::{
-    apply_widget_window_state, register_click_through_hotkey, set_click_through_state,
-    set_expanded_state, show_and_focus_dashboard,
+    apply_widget_window_state, register_click_through_hotkey, restore_widget,
+    set_click_through_state, set_expanded_state, set_widget_visible, show_and_focus_dashboard,
+    WidgetPositionSaver,
 };
 
 /// Uniform Tauri IPC error serialized as its Display string so UI error messages remain identical (C2).
@@ -534,6 +538,26 @@ fn save_widget_size(
     Ok(saved)
 }
 
+/// Whether the app starts with Windows.
+#[tauri::command]
+fn get_autostart() -> Result<bool, CommandError> {
+    Ok(current_autostart()?.is_enabled())
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<bool, CommandError> {
+    let autostart = current_autostart()?;
+    autostart
+        .set_enabled(enabled)
+        .map_err(|e| format!("자동 시작 설정을 바꾸지 못했습니다. ({})", e.message()))?;
+    Ok(autostart.is_enabled())
+}
+
+fn current_autostart() -> Result<Autostart, CommandError> {
+    Autostart::for_current_exe()
+        .map_err(|e| format!("프로그램 위치를 확인하지 못했습니다. ({e})").into())
+}
+
 #[tauri::command]
 fn open_dashboard_window(app: AppHandle) {
     show_and_focus_dashboard(&app);
@@ -563,31 +587,56 @@ fn app_services_plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
+fn is_tray_only(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| arg == TRAY_ONLY_ARG)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
         // Must stay the first plugin: a second process would keep its own copy of accounts.json /
         // settings.json in memory and overwrite this one's changes.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_and_focus_dashboard(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !is_tray_only(args) {
+                show_and_focus_dashboard(app);
+            }
         }))
         .plugin(app_services_plugin())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .on_window_event(|window, event| {
-            if window.label() == WINDOW_DASHBOARD {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+        .on_window_event(|window, event| match (window.label(), event) {
+            (WINDOW_DASHBOARD, WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            // Alt+F4 would destroy the widget until the next start.
+            (WINDOW_WIDGET, WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let app = window.app_handle();
+                let _ = set_widget_visible(app, &app.state::<AppServices>().storage, false);
+            }
+            (WINDOW_WIDGET, WindowEvent::Moved(position)) => {
+                if let Some(saver) = window.try_state::<WidgetPositionSaver>() {
+                    saver.moved_to(*position);
                 }
             }
+            _ => {}
         })
         .setup(move |app| {
             let handle = app.handle().clone();
             let svc = app.state::<AppServices>();
             let initial_settings = svc.storage.get_state_snapshot().settings;
-            apply_widget_window_state(&handle, &initial_settings);
+            restore_widget(&handle, &initial_settings);
+            // Managed after the widget was placed: only moves by the user are saved.
+            app.manage(WidgetPositionSaver::spawn(Arc::clone(&svc.storage)));
             register_click_through_hotkey(&handle, Arc::clone(&svc.storage));
             setup_system_tray(&handle)?;
+            if !is_tray_only(std::env::args()) {
+                show_and_focus_dashboard(&handle);
+            }
+            // A development build must not replace the installed app.
+            if !cfg!(debug_assertions) {
+                let _ = Autostart::for_current_exe().map(|autostart| autostart.repair());
+            }
             std::thread::spawn(|| sweep_leftover_login_profiles(&std::env::temp_dir()));
             spawn_background_polling_loop(handle);
             Ok(())
@@ -616,6 +665,8 @@ pub fn run() {
             set_widget_click_through,
             set_widget_expanded,
             save_widget_size,
+            get_autostart,
+            set_autostart,
             open_dashboard_window
         ])
         .run(tauri::generate_context!());

@@ -412,6 +412,15 @@ pub struct ModelPricingOverride {
     pub cache_read_per_million_usd: Option<f64>,
 }
 
+/// Top left corner in physical pixels of the virtual desktop (negative left of or above the main
+/// monitor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -433,6 +442,12 @@ pub struct AppSettings {
     pub widget_expanded_width: f64,
     #[serde(default = "default_widget_expanded_height")]
     pub widget_expanded_height: f64,
+    /// Hidden with the tray menu or by closing the widget; restored at the next start.
+    #[serde(default = "default_true")]
+    pub widget_visible: bool,
+    /// Last place of the widget; `None` until it was moved.
+    #[serde(default)]
+    pub widget_position: Option<WidgetPosition>,
     /// Global Pace Marker visibility toggle (UI_DATA_SPEC.md §4.3). Legacy
     /// `state.json` files without this key load as `true`.
     #[serde(default = "default_true")]
@@ -544,6 +559,8 @@ impl Default for AppSettings {
             widget_compact_height: DEFAULT_WIDGET_COMPACT_HEIGHT,
             widget_expanded_width: DEFAULT_WIDGET_WIDTH,
             widget_expanded_height: DEFAULT_WIDGET_EXPANDED_HEIGHT,
+            widget_visible: true,
+            widget_position: None,
             show_pace_marker: true,
             threshold_alerts_enabled: true,
             reset_completed_alerts_enabled: true,

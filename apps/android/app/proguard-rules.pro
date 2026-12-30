@@ -3,5 +3,3 @@
 -dontobfuscate
 -keepattributes *Annotation*,InnerClasses,Signature
 -dontwarn okio.**
-# Annotations that only the compiler of Tink (used by security-crypto) needs.
--dontwarn com.google.errorprone.annotations.**

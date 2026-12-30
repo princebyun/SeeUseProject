@@ -17,6 +17,7 @@ import com.usagepulse.android.data.QuotaFetchException
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
+import com.usagepulse.android.data.VaultUnavailableException
 import com.usagepulse.android.notification.NotificationAccess
 import com.usagepulse.android.notification.QuotaAlertEvaluator
 import com.usagepulse.android.notification.QuotaAlertManager
@@ -202,8 +203,6 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
         val existing = reloginAccountId?.let { id ->
             store.accountsFlow.value.find { it.accountId == id }
         }
-        // The new login may show other limits: a fresh snapshot schedules the alarms again.
-        existing?.let { cancelResetAlarms(it.accountId) }
         val account = existing?.withRenewedSession(alias) ?: ProviderAccount(
             accountId = UUID.randomUUID().toString(),
             provider = ProviderType.CLAUDE,
@@ -215,10 +214,19 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
             authStatus = AuthStatus.ACTIVE,
             createdAt = Instant.now().toString()
         )
-        store.upsertAccountWithCredential(
-            account = account,
-            credential = StoredCredential.ClaudeWebCredential(sessionKey = sessionKey)
-        )
+        try {
+            store.upsertAccountWithCredential(
+                account = account,
+                credential = StoredCredential.ClaudeWebCredential(sessionKey = sessionKey)
+            )
+        } catch (e: VaultUnavailableException) {
+            DiagnosticLog.failure(TAG, "Saving the login", e)
+            _statusBanner.value =
+                "보안 저장소를 사용할 수 없어 로그인을 저장하지 못했습니다. 잠시 후 다시 로그인해 주세요."
+            return
+        }
+        // The new login may show other limits: a fresh snapshot schedules the alarms again.
+        existing?.let { cancelResetAlarms(it.accountId) }
         store.clearAlertFired(QuotaAlertEvaluator.buildAuthExpiredDedupKey(account.accountId))
         QuotaAlertManager.cancelAuthExpiredNotification(appContext, account.accountId)
         _statusBanner.value = if (existing != null) {

@@ -74,11 +74,20 @@ class QuotaRepository(
         return snap
     }
 
-    suspend fun listOrganizations(account: ProviderAccount): List<ClaudeOrganizationOption> {
-        val credential = store.getCredential(account.provider, account.accountId)
-            as? StoredCredential.ClaudeWebCredential
-            ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
-        return claudeClient.listOrganizations(credential)
+    suspend fun listOrganizations(account: ProviderAccount): List<ClaudeOrganizationOption> =
+        claudeClient.listOrganizations(readCredential(account))
+
+    private fun readCredential(account: ProviderAccount): StoredCredential.ClaudeWebCredential {
+        val stored = try {
+            store.getCredential(account.provider, account.accountId)
+        } catch (e: VaultUnavailableException) {
+            throw QuotaFetchException.StorageUnavailable(e)
+        }
+        return stored as? StoredCredential.ClaudeWebCredential
+            ?: throw QuotaFetchException.AuthExpired(
+                "no saved credential",
+                "암호화 저장소에 인증 정보가 없습니다."
+            )
     }
 
     /**
@@ -163,22 +172,8 @@ class QuotaRepository(
         }
         meta.lastAttemptEpochMs = clock()
 
-        val cred = store.getCredential(account.provider, account.accountId)
-        if (cred == null) {
-            logPollResult(account.accountId, "no saved credential")
-            val updated = store.updateAccountIfPresent(account.accountId) { existing ->
-                existing.copy(authStatus = AuthStatus.AUTH_EXPIRED)
-            } ?: run {
-                runtimeMap.remove(account.accountId)
-                return null
-            }
-            return markStaleSnapshot(updated, "암호화 저장소에 인증 정보가 없습니다.")
-        }
-
         return try {
-            val webCred = cred as? StoredCredential.ClaudeWebCredential
-                ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
-            val res = claudeClient.fetchQuota(account, webCred)
+            val res = claudeClient.fetchQuota(account, readCredential(account))
             logPollResult(account.accountId, error = null)
             if (sourceChanged(account)) return null
             val snapshot = res.snapshot

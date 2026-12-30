@@ -266,7 +266,7 @@ class QuotaAlertEvaluatorTest {
 
     @Test
     fun alertIsRecordedOnlyAfterItWasReallyPosted() {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         val key = "c-1:five_hour:ts:70"
 
         // Notifications are off: nothing is recorded, so the alert is still due.

@@ -1,10 +1,6 @@
 package com.usagepulse.android.data
 
 import android.content.Context
-import android.content.SharedPreferences
-import android.security.keystore.KeyPermanentlyInvalidatedException
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.DiagnosticLog
@@ -15,199 +11,117 @@ import com.usagepulse.android.notification.AlertKeys
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.util.concurrent.ConcurrentHashMap
-import javax.crypto.AEADBadTagException
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 
-@Serializable
-sealed interface StoredCredential {
-
-    @Serializable
-    @SerialName("claude_web")
-    data class ClaudeWebCredential(
-        val sessionKey: String
-    ) : StoredCredential {
-        override fun toString(): String = "ClaudeWebCredential(sessionKey=[REDACTED])"
-    }
-}
-
-interface KeyValueBackend {
-    fun getString(key: String): String?
-    fun putString(key: String, value: String)
-    fun remove(key: String)
-    fun keys(): Set<String>
-    fun removeAll(keys: Collection<String>)
-}
-
-class SharedPrefsBackend(private val prefs: SharedPreferences) : KeyValueBackend {
-    override fun getString(key: String): String? = prefs.getString(key, null)
-
-    override fun putString(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
-    }
-
-    override fun remove(key: String) {
-        prefs.edit().remove(key).apply()
-    }
-
-    override fun keys(): Set<String> = prefs.all.keys.toSet()
-
-    override fun removeAll(keys: Collection<String>) {
-        val editor = prefs.edit()
-        keys.forEach(editor::remove)
-        editor.apply()
-    }
-}
-
-class InMemoryKeyValueBackend : KeyValueBackend {
-    private val map = ConcurrentHashMap<String, String>()
-    override fun getString(key: String): String? = map[key]
-    override fun putString(key: String, value: String) {
-        map[key] = value
-    }
-    override fun remove(key: String) {
-        map.remove(key)
-    }
-    override fun keys(): Set<String> = map.keys.toSet()
-    override fun removeAll(keys: Collection<String>) {
-        keys.forEach(map::remove)
-    }
-}
-
+/** Accounts, their logins and last values, the settings and which alerts were already shown. */
 class SecureAccountStore(
-    private val secretVault: KeyValueBackend,
-    private val metadataStore: KeyValueBackend
+    private val files: StoreFiles,
+    vaultKeys: VaultKeySource = AndroidKeystoreKey
 ) {
+    private val vault = CredentialVault(files.credentials, vaultKeys)
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
-    private val _accountsFlow = MutableStateFlow(readJson<List<ProviderAccount>>(KEY_ACCOUNTS, emptyList()))
+    private val _accountsFlow = MutableStateFlow(loadAccounts())
     val accountsFlow: StateFlow<List<ProviderAccount>> = _accountsFlow.asStateFlow()
 
-    private val _snapshotsFlow = MutableStateFlow(
-        readJson<Map<String, AccountQuotaSnapshot>>(KEY_SNAPSHOTS, emptyMap())
-    )
+    private val _snapshotsFlow = MutableStateFlow(loadSnapshots())
     val snapshotsFlow: StateFlow<Map<String, AccountQuotaSnapshot>> = _snapshotsFlow.asStateFlow()
 
-    private val _settingsFlow = MutableStateFlow(loadSettingsFromDisk())
+    private val _settingsFlow = MutableStateFlow(loadSettings())
     val settingsFlow: StateFlow<AndroidAppSettings> = _settingsFlow.asStateFlow()
 
     init {
-        migrateLegacyGeminiDataOnce()
         pruneAlertKeys(System.currentTimeMillis())
     }
 
-    /**
-     * Drops alert markers of cycles that ended more than a day ago, and rewrites markers saved
-     * before T22.9 with one key per poll, so the metadata file stops growing.
-     */
+    /** Drops alert markers of cycles that ended more than a day ago, so the file stops growing. */
     internal fun pruneAlertKeys(nowEpochMs: Long) {
-        val obsolete = metadataStore.keys().filter { storedKey ->
-            if (!storedKey.startsWith(ALERT_KEY_PREFIX)) return@filter false
-            val key = storedKey.removePrefix(ALERT_KEY_PREFIX)
+        val finished = files.alerts.keys().filter { key ->
             val resetMs = ResetTimeFormatter.parseIsoInstant(AlertKeys.resetTimeOf(key))
-                ?.toEpochMilli() ?: return@filter false
-            val normalized = AlertKeys.normalize(key)
-            when {
-                resetMs < nowEpochMs - ALERT_KEY_RETENTION_MS -> true
-                normalized != key -> {
-                    if (!hasAlertFired(normalized)) markAlertFired(normalized)
-                    true
-                }
-                else -> false
-            }
+                ?.toEpochMilli()
+            resetMs != null && resetMs < nowEpochMs - ALERT_KEY_RETENTION_MS
         }
-        if (obsolete.isNotEmpty()) metadataStore.removeAll(obsolete)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun migrateLegacyGeminiDataOnce() {
-        val accounts = _accountsFlow.value
-        val geminiAccountIds = accounts
-            .filter { it.provider == ProviderType.GEMINI }
-            .map { it.accountId }
-            .toSet()
-
-        val snapshots = _snapshotsFlow.value
-        val geminiSnapshotIds = snapshots
-            .filter { (id, snap) -> snap.provider == ProviderType.GEMINI || id in geminiAccountIds }
-            .keys
-
-        val idsToPurge = geminiAccountIds + geminiSnapshotIds
-        if (idsToPurge.isNotEmpty()) {
-            // Delete legacy Gemini credentials directly by vault key without decoding gemini_pkce blobs.
-            for (accountId in idsToPurge) {
-                secretVault.remove(vaultKey(ProviderType.GEMINI, accountId))
-            }
-        }
-
-        if (geminiAccountIds.isNotEmpty()) {
-            persistAccounts(accounts.filterNot { it.provider == ProviderType.GEMINI })
-        }
-
-        if (geminiSnapshotIds.isNotEmpty()) {
-            persistSnapshots(snapshots.filterKeys { it !in geminiSnapshotIds })
-        }
+        if (finished.isNotEmpty()) files.alerts.removeAll(finished)
     }
 
     private fun vaultKey(provider: ProviderType, accountId: String): String =
         "usagepulse:${provider.name.lowercase()}:$accountId"
 
     private fun persistAccounts(accounts: List<ProviderAccount>) {
-        metadataStore.putString(KEY_ACCOUNTS, json.encodeToString(accounts))
+        files.accounts.putString(KEY_ACCOUNTS, json.encodeToString(accounts))
         _accountsFlow.value = accounts
     }
 
     private fun persistSnapshots(snapshots: Map<String, AccountQuotaSnapshot>) {
-        metadataStore.putString(KEY_SNAPSHOTS, json.encodeToString(snapshots))
+        files.snapshots.putString(KEY_SNAPSHOTS, json.encodeToString(snapshots))
         _snapshotsFlow.value = snapshots
     }
 
-    private fun persistSettings(settings: AndroidAppSettings) {
-        metadataStore.putString(KEY_SETTINGS, json.encodeToString(settings))
-        _settingsFlow.value = settings
+    /** Accounts that can not be read are left out, and the saved text is kept as a copy. */
+    private fun loadAccounts(): List<ProviderAccount> {
+        val raw = files.accounts.getString(KEY_ACCOUNTS) ?: return emptyList()
+        val saved = try {
+            json.parseToJsonElement(raw).jsonArray
+        } catch (_: IllegalArgumentException) {
+            keepUnreadable(files.accounts, KEY_ACCOUNTS, raw)
+            return emptyList()
+        }
+        val accounts = saved.mapNotNull { element ->
+            try {
+                json.decodeFromJsonElement<ProviderAccount>(element)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+        if (accounts.size < saved.size) keepUnreadable(files.accounts, KEY_ACCOUNTS, raw)
+        return accounts
     }
 
-    private inline fun <reified T> readJson(key: String, default: T): T {
-        val raw = metadataStore.getString(key) ?: return default
+    /** Unreadable snapshots need no copy: the next poll brings new ones. */
+    private fun loadSnapshots(): Map<String, AccountQuotaSnapshot> {
+        val raw = files.snapshots.getString(KEY_SNAPSHOTS) ?: return emptyMap()
         return try {
-            json.decodeFromString<T>(raw)
-        } catch (_: Exception) {
-            default
+            json.decodeFromString(raw)
+        } catch (_: IllegalArgumentException) {
+            emptyMap()
         }
     }
 
+    private fun loadSettings(): AndroidAppSettings {
+        val raw = files.settings.getString(KEY_SETTINGS) ?: return AndroidAppSettings()
+        return try {
+            json.decodeFromString<AndroidAppSettings>(raw).normalized()
+        } catch (_: IllegalArgumentException) {
+            keepUnreadable(files.settings, KEY_SETTINGS, raw)
+            AndroidAppSettings()
+        }
+    }
+
+    /** The next change overwrites the original. */
+    private fun keepUnreadable(file: KeyValueBackend, key: String, raw: String) {
+        file.putString(key + UNREADABLE_SUFFIX, raw)
+        DiagnosticLog.log("$key could not be read completely; a copy was kept")
+    }
+
+    /** Throws [VaultUnavailableException] without saving anything. */
     @Synchronized
     fun upsertAccountWithCredential(
         account: ProviderAccount,
         credential: StoredCredential
     ): ProviderAccount {
-        secretVault.putString(
-            vaultKey(account.provider, account.accountId),
-            json.encodeToString(credential)
-        )
+        vault.put(vaultKey(account.provider, account.accountId), credential)
         return upsertAccountMetadata(account)
     }
 
-    @Synchronized
-    fun updateCredential(provider: ProviderType, accountId: String, credential: StoredCredential) {
-        secretVault.putString(vaultKey(provider, accountId), json.encodeToString(credential))
-    }
-
-    fun getCredential(provider: ProviderType, accountId: String): StoredCredential? {
-        return try {
-            // EncryptedSharedPreferences throws SecurityException for a value it cannot decrypt.
-            val raw = secretVault.getString(vaultKey(provider, accountId)) ?: return null
-            json.decodeFromString<StoredCredential>(raw)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    /** See [CredentialVault.get]. */
+    fun getCredential(provider: ProviderType, accountId: String): StoredCredential? =
+        vault.get(vaultKey(provider, accountId))
 
     @Synchronized
     fun upsertAccountMetadata(account: ProviderAccount): ProviderAccount {
@@ -245,7 +159,7 @@ class SecureAccountStore(
     fun deleteAccount(accountId: String): Boolean {
         val current = _accountsFlow.value.toMutableList()
         val target = current.find { it.accountId == accountId } ?: return false
-        secretVault.remove(vaultKey(target.provider, accountId))
+        vault.remove(vaultKey(target.provider, accountId))
         current.removeAll { it.accountId == accountId }
         persistAccounts(current)
 
@@ -282,19 +196,20 @@ class SecureAccountStore(
     @Synchronized
     fun updateSettings(settings: AndroidAppSettings): AndroidAppSettings {
         val safe = settings.normalized()
-        persistSettings(safe)
+        files.settings.putString(KEY_SETTINGS, json.encodeToString(safe))
+        _settingsFlow.value = safe
         return safe
     }
 
     fun hasAlertFired(dedupKey: String): Boolean =
-        metadataStore.getString(ALERT_KEY_PREFIX + dedupKey) == "1"
+        files.alerts.getString(dedupKey) != null
 
     fun markAlertFired(dedupKey: String) {
-        metadataStore.putString(ALERT_KEY_PREFIX + dedupKey, "1")
+        files.alerts.putString(dedupKey, "1")
     }
 
     fun clearAlertFired(dedupKey: String) {
-        metadataStore.remove(ALERT_KEY_PREFIX + dedupKey)
+        files.alerts.remove(dedupKey)
     }
 
     /**
@@ -323,102 +238,22 @@ class SecureAccountStore(
         return posted
     }
 
-    private fun loadSettingsFromDisk(): AndroidAppSettings {
-        val raw = metadataStore.getString(KEY_SETTINGS) ?: return AndroidAppSettings()
-        return try {
-            val decoded = json.decodeFromString<AndroidAppSettings>(raw)
-            val normalized = decoded.normalized()
-            if (normalized.statusBarMode != decoded.statusBarMode) {
-                metadataStore.putString(KEY_SETTINGS, json.encodeToString(normalized))
-            }
-            normalized
-        } catch (_: Exception) {
-            AndroidAppSettings()
-        }
-    }
-
     companion object {
-        private const val VAULT_PREFS_NAME = "usagepulse_encrypted_credentials"
-        private const val MAX_CAUSE_DEPTH = 10
-        private const val ALERT_KEY_PREFIX = "alert:"
         private const val ALERT_KEY_RETENTION_MS = 24 * 60 * 60_000L
         private const val KEY_ACCOUNTS = "accounts_v1"
         private const val KEY_SNAPSHOTS = "snapshots_v1"
         private const val KEY_SETTINGS = "settings_v1"
+        private const val UNREADABLE_SUFFIX = ".unreadable"
 
         @Volatile
         private var instance: SecureAccountStore? = null
 
         fun getInstance(context: Context): SecureAccountStore {
             return instance ?: synchronized(this) {
-                instance ?: createAndroidKeystoreInstance(context.applicationContext).also {
+                instance ?: SecureAccountStore(StoreFiles.open(context.applicationContext)).also {
                     instance = it
                 }
             }
         }
-
-        private fun createAndroidKeystoreInstance(appContext: Context): SecureAccountStore {
-            val secretVault = openVaultOrFallback(
-                open = { openEncryptedVault(appContext) },
-                reset = { appContext.deleteSharedPreferences(VAULT_PREFS_NAME) }
-            )
-            val metadataPrefs = appContext.getSharedPreferences(
-                "usagepulse_metadata_store",
-                Context.MODE_PRIVATE
-            )
-            return SecureAccountStore(
-                secretVault = secretVault,
-                metadataStore = SharedPrefsBackend(metadataPrefs)
-            )
-        }
-
-        private fun openEncryptedVault(appContext: Context): KeyValueBackend {
-            val masterKey = MasterKey.Builder(appContext)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            return SharedPrefsBackend(
-                EncryptedSharedPreferences.create(
-                    appContext,
-                    VAULT_PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
-            )
-        }
-
-        /**
-         * Opens the credential vault without ever crashing the app (XS-2):
-         * - Undecryptable vault (its Keystore key is gone): [reset] it once, so the accounts stay
-         *   listed and only ask for a new login.
-         * - Any other failure (e.g. Keystore temporarily unavailable): keep the file untouched and
-         *   use an in-memory vault until the next app start.
-         */
-        internal fun openVaultOrFallback(
-            open: () -> KeyValueBackend,
-            reset: () -> Unit
-        ): KeyValueBackend {
-            try {
-                return open()
-            } catch (e: Exception) {
-                DiagnosticLog.log("credential vault could not be opened: ${e.javaClass.simpleName}")
-                if (!isUndecryptable(e)) return InMemoryKeyValueBackend()
-            }
-            return try {
-                reset()
-                open()
-            } catch (e: Exception) {
-                DiagnosticLog.log("credential vault reset failed: ${e.javaClass.simpleName}")
-                InMemoryKeyValueBackend()
-            }
-        }
-
-        private fun isUndecryptable(error: Throwable): Boolean =
-            generateSequence(error) { it.cause }.take(MAX_CAUSE_DEPTH).any {
-                it is AEADBadTagException ||
-                    it is KeyPermanentlyInvalidatedException ||
-                    // Shaded protobuf class inside Tink: the stored keyset itself is corrupt.
-                    it.javaClass.simpleName == "InvalidProtocolBufferException"
-            }
     }
 }

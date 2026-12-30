@@ -99,7 +99,7 @@ class ClaudeQuotaClientTest {
 
     @Test
     fun answerOfThePreviousOrganizationIsDiscarded() = runTest {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         store.upsertAccountWithCredential(
             TestFixtures.sampleAccount(organizationId = "old-org"),
             StoredCredential.ClaudeWebCredential(sessionKey = "key")

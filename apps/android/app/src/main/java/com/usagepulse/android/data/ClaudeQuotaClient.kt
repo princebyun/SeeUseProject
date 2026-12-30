@@ -27,7 +27,14 @@ import java.util.concurrent.TimeUnit
 sealed class QuotaFetchException(message: String, val userMessage: String) : Exception(message) {
     class RateLimited(val retryAfterSeconds: Long?) :
         QuotaFetchException("HTTP 429 Rate Limited", "요청 제한 (HTTP 429)")
-    class AuthExpired(msg: String) : QuotaFetchException(msg, "로그인 만료 ($msg)")
+    class AuthExpired(msg: String, userMessage: String = "로그인 만료 ($msg)") :
+        QuotaFetchException(msg, userMessage)
+
+    /** The login is stored but can not be decrypted right now; it did not expire. */
+    class StorageUnavailable(cause: VaultUnavailableException) : QuotaFetchException(
+        cause.message.orEmpty(),
+        "보안 저장소를 일시적으로 사용할 수 없음"
+    )
 
     /** A web firewall in front of claude.ai refused the request, not claude.ai itself. */
     class TemporarilyBlocked : QuotaFetchException(

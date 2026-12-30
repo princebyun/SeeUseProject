@@ -132,7 +132,7 @@ class QuotaParsingAndBackoffTest {
 
     @Test
     fun repositoryDoesNotResurrectAccountDeletedMidPollAndCatchesUnexpectedErrors() = runBlocking {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         val acct = TestFixtures.sampleAccount(accountId = "c-del", organizationId = "org-1")
         store.upsertAccountWithCredential(acct, StoredCredential.ClaudeWebCredential("sk-ant-sid"))
 
@@ -173,7 +173,7 @@ class QuotaParsingAndBackoffTest {
 
     @Test
     fun postResetImmediateSyncBypassesPollingIntervalGate() = runBlocking {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         val acct = TestFixtures.sampleAccount(accountId = "c-reset", organizationId = "org-1")
         store.upsertAccountWithCredential(acct, StoredCredential.ClaudeWebCredential("sk-ant-sid"))
 
@@ -219,7 +219,7 @@ class QuotaParsingAndBackoffTest {
 
     @Test
     fun failingPostRefreshHookDoesNotLoseTheRefreshedQuota() = runBlocking {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         store.upsertAccountWithCredential(
             TestFixtures.sampleAccount(accountId = "c-hook", organizationId = "org-1"),
             StoredCredential.ClaudeWebCredential("sk-ant-sid")

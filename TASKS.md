@@ -266,4 +266,4 @@ Legend:
 - [x] **T27.6** (N10, N13, N14): Windows: remove unused dependencies and OAuth credential formats, reload once after an account change, cache the Gemini plan lookup + tests.
 - [x] **T27.7**: Android: login screen with progress, error and retry; keeps its state on rotation; only sign-in hosts are allowed and the web session is cleared on close + tests.
 - [x] **T27.8** (O4, N4): Android: own release signing key (kept outside the repository) and code shrinking. Installed apps must be reinstalled once.
-- [ ] **T27.9** (P5, N4): Android: separate storage for accounts, snapshots, settings and alert keys; replace the discontinued `security-crypto` library with Android Keystore AES-GCM + tests.
+- [x] **T27.9** (P5, N4): Android: separate storage for accounts, snapshots, settings and alert keys; replace the discontinued `security-crypto` library with Android Keystore AES-GCM + tests.

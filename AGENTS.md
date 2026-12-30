@@ -40,7 +40,7 @@ Never batch multiple micro-tasks into a single commit. For **every single micro-
    - Multiple accounts per provider are supported with user-defined aliases (e.g., `Personal`, `Work`, `Client A`).
    - Credentials/cookies/OAuth tokens are encrypted per `accountId` inside the OS native secure enclave:
      - **Windows**: Windows Credential Manager (`CredWriteW` / `CredReadW` via Rust `keyring` crate or `windows-sys`) — only non-sensitive account metadata lives in `%APPDATA%/com.usagepulse.desktop/accounts.json`.
-     - **Android**: Android Keystore + `EncryptedSharedPreferences` (`androidx.security:security-crypto`) keyed per `accountId`.
+     - **Android**: AES-256-GCM with a key inside the Android Keystore (`data/CredentialVault.kt`, T27.9), one entry per `accountId`. A Keystore that does not answer is a temporary failure, never an expired login.
    - **Never** log raw session cookies, `sessionKey`, `accessToken`, or `refreshToken` to stdout, files, or crash logs.
    - Record failures only through the local diagnostic log (Windows `diagnostics.rs` -> `%APPDATA%/com.usagepulse.desktop/diagnostics.log`; Android `core/DiagnosticLog.kt` -> private app storage). It hides tokens, ids, e-mail addresses and the home folder, keeps at most two 256 KB files and is never sent anywhere (T25.8, T25.9). Both use the same redaction rules.
 3. **Shared Core Parity + Ecosystem-Specific Extensions**:

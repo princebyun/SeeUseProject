@@ -6,8 +6,44 @@ import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
-import com.usagepulse.android.data.InMemoryKeyValueBackend
+import com.usagepulse.android.data.KeyValueBackend
 import com.usagepulse.android.data.SecureAccountStore
+import com.usagepulse.android.data.StoreFiles
+import com.usagepulse.android.data.VaultKeySource
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+
+class InMemoryKeyValueBackend : KeyValueBackend {
+    private val map = ConcurrentHashMap<String, String>()
+    override fun getString(key: String): String? = map[key]
+    override fun putString(key: String, value: String) {
+        map[key] = value
+    }
+    override fun remove(key: String) {
+        map.remove(key)
+    }
+    override fun keys(): Set<String> = map.keys.toSet()
+    override fun removeAll(keys: Collection<String>) {
+        keys.forEach(map::remove)
+    }
+}
+
+/** Stands for the Android Keystore; [failure] makes it unavailable. */
+class TestVaultKeys : VaultKeySource {
+    var key: SecretKey? = null
+    var failure: Exception? = null
+
+    override fun find(): SecretKey? {
+        failure?.let { throw it }
+        return key
+    }
+
+    override fun create(): SecretKey {
+        failure?.let { throw it }
+        return KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+    }
+}
 
 object TestFixtures {
     fun sampleAccount(
@@ -50,22 +86,22 @@ object TestFixtures {
     )
 
     data class TestStoreHandle(
-        val secretBackend: InMemoryKeyValueBackend,
-        val metadataBackend: InMemoryKeyValueBackend,
+        val files: StoreFiles,
+        val vaultKeys: TestVaultKeys,
         val store: SecureAccountStore
     )
 
-    fun createStore(
-        seed: (secret: InMemoryKeyValueBackend, metadata: InMemoryKeyValueBackend) -> Unit = { _, _ -> }
-    ): TestStoreHandle {
-        val secret = InMemoryKeyValueBackend()
-        val metadata = InMemoryKeyValueBackend()
-        seed(secret, metadata)
-        return TestStoreHandle(
-            secretBackend = secret,
-            metadataBackend = metadata,
-            store = SecureAccountStore(secret, metadata)
+    fun createStore(seed: (StoreFiles) -> Unit = {}): TestStoreHandle {
+        val files = StoreFiles(
+            credentials = InMemoryKeyValueBackend(),
+            accounts = InMemoryKeyValueBackend(),
+            snapshots = InMemoryKeyValueBackend(),
+            settings = InMemoryKeyValueBackend(),
+            alerts = InMemoryKeyValueBackend()
         )
+        seed(files)
+        val vaultKeys = TestVaultKeys()
+        return TestStoreHandle(files, vaultKeys, SecureAccountStore(files, vaultKeys))
     }
 
     fun legacySettingsJson(

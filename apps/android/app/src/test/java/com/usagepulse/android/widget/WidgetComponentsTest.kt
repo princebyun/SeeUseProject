@@ -181,7 +181,7 @@ class WidgetComponentsTest {
 
     @Test
     fun `markAlertFiredIfNew fires once and MonthlyExtra is excluded from peak`() {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         assertTrue(store.markAlertFiredIfNew("acct:5h:ts:70"))
         assertFalse(store.markAlertFiredIfNew("acct:5h:ts:70"))
         assertTrue(store.hasAlertFired("acct:5h:ts:70"))
@@ -199,7 +199,7 @@ class WidgetComponentsTest {
 
     @Test
     fun `WidgetState fromValues filters disabled accounts and mirrors live store flows`() {
-        val (_, _, store) = TestFixtures.createStore()
+        val store = TestFixtures.createStore().store
         val enabledAcct = TestFixtures.sampleAccount(accountId = "a-on", alias = "Personal", enabled = true)
         val disabledAcct = TestFixtures.sampleAccount(accountId = "a-off", alias = "Work", enabled = false)
         store.upsertAccountMetadata(enabledAcct)

@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import java.security.ProviderException
 import java.time.Instant
 
 /** Transitions between the account states of `PROVIDER_SPECS.md` §3, driven by a fake clock. */
@@ -29,7 +30,8 @@ class QuotaRepositoryStateTest {
     private var retryAfter: String? = null
 
     private var contentType = "application/json"
-    private val store = TestFixtures.createStore().store
+    private val handle = TestFixtures.createStore()
+    private val store = handle.store
     private val repository = QuotaRepository(
         store = store,
         claudeClient = ClaudeQuotaClient(
@@ -118,6 +120,24 @@ class QuotaRepositoryStateTest {
         contentType = "application/json"
         assertTrue(poll(isManual = false, afterSeconds = 120))
         assertEquals(AuthStatus.AUTH_EXPIRED, account.authStatus)
+    }
+
+    @Test
+    fun unavailableKeystoreIsATemporaryFailureAndAMissingLoginIsNot() = runTest {
+        handle.vaultKeys.failure = ProviderException("Keystore busy")
+        assertFalse(poll(isManual = false))
+        assertEquals(AuthStatus.ERROR, account.authStatus)
+        assertTrue(backoffSeconds() in 60..75)
+        assertEquals("보안 저장소를 일시적으로 사용할 수 없음", snapshot.errorMessage)
+
+        handle.vaultKeys.failure = null
+        assertTrue(poll(isManual = false, afterSeconds = 120))
+        assertEquals(AuthStatus.ACTIVE, account.authStatus)
+
+        handle.vaultKeys.key = null
+        assertFalse(poll(isManual = false))
+        assertEquals(AuthStatus.AUTH_EXPIRED, account.authStatus)
+        assertEquals("암호화 저장소에 인증 정보가 없습니다.", snapshot.errorMessage)
     }
 
     @Test

@@ -103,6 +103,16 @@ async fn post_allowed_loopback_rpc(
     read_text(resp, Some(csrf_token)).await
 }
 
+/// True when this Antigravity build does not offer the RPC at all (Connect `unimplemented` is sent
+/// as `501`, older servers answer `404`). Timeouts and other failures are temporary.
+fn is_rpc_unavailable(err: &ProviderFetchError) -> bool {
+    matches!(
+        err,
+        ProviderFetchError::ServerError(501)
+            | ProviderFetchError::UnexpectedStatus { code: 404, .. }
+    )
+}
+
 pub(super) async fn fetch_antigravity_from_origin(
     client: &reqwest::Client,
     account_id: &str,
@@ -130,9 +140,11 @@ pub(super) async fn fetch_antigravity_from_origin(
         parse_antigravity_user_status(account_id, &raw_status, &now_iso, ls_version)?;
 
     // Second read-only call: RetrieveUserQuotaSummary (body `{}`, never forceRefresh).
-    // If unavailable, unimplemented, or missing Gemini groups, fall back cleanly to GetUserStatus pools.
+    // If the RPC does not exist, cannot be parsed, or has no Gemini group, fall back cleanly to the
+    // GetUserStatus pools. A temporary failure is an error instead: the pools cover fewer limits
+    // under other window ids, so falling back would drop the 5h/weekly bars and fire alerts again.
     let summary_body = json!({});
-    if let Ok(raw_summary) = post_allowed_loopback_rpc(
+    let raw_summary = match post_allowed_loopback_rpc(
         client,
         base_origin,
         RETRIEVE_USER_QUOTA_SUMMARY_PATH,
@@ -141,14 +153,16 @@ pub(super) async fn fetch_antigravity_from_origin(
     )
     .await
     {
-        if let Ok(summary_windows) =
-            parse_antigravity_quota_summary(&raw_summary, &now_iso, ls_version)
-        {
-            if !summary_windows.is_empty() {
-                outcome.snapshot.peak_used_percent =
-                    AccountQuotaSnapshot::compute_peak_used(&summary_windows);
-                outcome.snapshot.windows = summary_windows;
-            }
+        Ok(raw) => raw,
+        Err(err) if is_rpc_unavailable(&err) => return Ok(outcome),
+        Err(err) => return Err(err),
+    };
+    if let Ok(summary_windows) = parse_antigravity_quota_summary(&raw_summary, &now_iso, ls_version)
+    {
+        if !summary_windows.is_empty() {
+            outcome.snapshot.peak_used_percent =
+                AccountQuotaSnapshot::compute_peak_used(&summary_windows);
+            outcome.snapshot.windows = summary_windows;
         }
     }
 
@@ -158,7 +172,7 @@ pub(super) async fn fetch_antigravity_from_origin(
 fn error_specificity(err: &ProviderFetchError) -> u8 {
     match err {
         ProviderFetchError::SourceNotRunning(_) => 0,
-        ProviderFetchError::Network(_) => 1,
+        ProviderFetchError::Network(_) | ProviderFetchError::UnexpectedStatus { .. } => 1,
         ProviderFetchError::ServerError(_) => 2,
         ProviderFetchError::RateLimited { .. } => 3,
         ProviderFetchError::AuthExpired(_) | ProviderFetchError::LocalUnauthorized(_) => 4,

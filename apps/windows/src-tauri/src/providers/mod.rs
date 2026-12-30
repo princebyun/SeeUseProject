@@ -23,6 +23,9 @@ pub enum ProviderFetchError {
     LocalUnauthorized(String),
     #[error("provider server error (HTTP {0})")]
     ServerError(u16),
+    /// Any other unsuccessful status (`4xx`), kept typed so callers can tell `404` apart.
+    #[error("network request error: {message}")]
+    UnexpectedStatus { code: u16, message: String },
     #[error("network request error: {0}")]
     Network(String),
     #[error("response parse error: {0}")]
@@ -66,6 +69,7 @@ impl ProviderFetchError {
                 self.to_string(),
             ),
             ProviderFetchError::ServerError(_)
+            | ProviderFetchError::UnexpectedStatus { .. }
             | ProviderFetchError::Network(_)
             | ProviderFetchError::Parse(_) => (
                 ErrorDisposition::Backoff {
@@ -212,11 +216,11 @@ pub async fn send_checked(
     if code >= 500 {
         return Err(ProviderFetchError::ServerError(code));
     }
-    let msg = match policy.error_prefix {
+    let message = match policy.error_prefix {
         Some(prefix) => format!("{prefix} HTTP {code}"),
         None => format!("HTTP {code}"),
     };
-    Err(ProviderFetchError::Network(msg))
+    Err(ProviderFetchError::UnexpectedStatus { code, message })
 }
 
 /// Reads the response body as text with optional secret redaction on transport errors.

@@ -137,7 +137,8 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
      {}
      ```
      - Never set `forceRefresh: true`.
-     - If `RetrieveUserQuotaSummary` fails (`501` / `unimplemented` / parse error) or contains no Gemini group, fall back cleanly to the `GetUserStatus` Gemini pools.
+     - If `RetrieveUserQuotaSummary` does not exist (`404` / `501` / `unimplemented`), cannot be parsed, or contains no Gemini group, fall back cleanly to the `GetUserStatus` Gemini pools.
+     - Any other failure (timeout, `5xx`, `429`, `401`) fails the poll, so the last 5h/weekly windows stay on screen as stale. Never replace them with pools: the pools use other window ids, which removes the weekly bar and fires alerts again (T22.4).
    - Without a valid CSRF token, the agent responds `401 {"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}`. On `401`, re-read the hub file on the next poll.
    - Prefer plain HTTP on `httpPort` (no TLS bypass). Fall back to `httpsPort` with self-signed cert bypass **only** on a dedicated `127.0.0.1`-only HTTP client (`.no_proxy()`, short timeout). When all ports/hubs fail, preserve the most specific error (`Parse` > `LocalUnauthorized` > `ServerError` > `Network` > `SourceNotRunning`) so a fallback connect/TLS failure never masks a concrete HTTP response error.
 3. **Response Fields & Gemini-Only Pool/Window Normalization**:

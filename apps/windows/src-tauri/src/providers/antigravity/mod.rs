@@ -503,6 +503,37 @@ mod tests {
         assert!(!err.to_string().contains(token));
     }
 
+    #[tokio::test]
+    async fn summary_falls_back_only_when_the_rpc_is_missing() {
+        let client = build_plain_loopback_client().unwrap();
+        let fetch = |status_line: &'static str| {
+            let client = client.clone();
+            async move {
+                let (origin, server) = serve_sequence(vec![
+                    ("HTTP/1.1 200 OK", REDACTED_USER_STATUS_FIXTURE),
+                    (status_line, "{}"),
+                ])
+                .await;
+                let result =
+                    fetch_antigravity_from_origin(&client, "acct-1", &origin, "tok", None).await;
+                server.await.unwrap();
+                result
+            }
+        };
+
+        let missing = fetch("HTTP/1.1 404 Not Found").await.unwrap();
+        assert_eq!(missing.snapshot.windows[0].window_id, "antigravity_gemini_pool_1");
+
+        // Temporary failures keep the last 5h/weekly windows (stale) instead of replacing them.
+        let unavailable = fetch("HTTP/1.1 503 Service Unavailable").await.unwrap_err();
+        assert!(matches!(unavailable, ProviderFetchError::ServerError(503)));
+        let throttled = fetch("HTTP/1.1 429 Too Many Requests").await.unwrap_err();
+        assert!(matches!(
+            throttled,
+            ProviderFetchError::UnexpectedStatus { code: 429, .. }
+        ));
+    }
+
     #[test]
     fn is_agy_image_path_accepts_live_and_updater_renamed_binaries_in_gemini_bin_only() {
         let home = Path::new(r"C:\Users\tester");

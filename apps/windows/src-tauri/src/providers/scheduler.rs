@@ -15,7 +15,7 @@ use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
 use crate::vault::CredentialVault;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -224,6 +224,22 @@ struct AccountRuntimePollState {
 pub struct QuotaScheduler {
     http: reqwest::Client,
     runtime: Mutex<HashMap<String, AccountRuntimePollState>>,
+    in_flight: Mutex<HashSet<String>>,
+}
+
+/// Marks one account as being polled; dropping it (also on cancellation) releases the account.
+struct InFlightPoll<'a> {
+    in_flight: &'a Mutex<HashSet<String>>,
+    account_id: String,
+}
+
+impl Drop for InFlightPoll<'_> {
+    fn drop(&mut self) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.account_id);
+    }
 }
 
 impl QuotaScheduler {
@@ -235,7 +251,21 @@ impl QuotaScheduler {
         Self {
             http,
             runtime: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Claims `account_id` for one poll, or `None` while another poll of it is running (RS-5).
+    fn begin_poll(&self, account_id: &str) -> Option<InFlightPoll<'_>> {
+        let claimed = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(account_id.to_string());
+        claimed.then(|| InFlightPoll {
+            in_flight: &self.in_flight,
+            account_id: account_id.to_string(),
+        })
     }
 
     /// Drops in-memory polling timestamps for a deleted account (RS-1).
@@ -311,6 +341,13 @@ impl QuotaScheduler {
                 }
             }
         }
+
+        // A manual refresh and the automatic poll never request the same account concurrently.
+        // Checked before the cooldown so a skipped click does not consume it; the running poll
+        // broadcasts its own result.
+        let Some(_in_flight) = self.begin_poll(&account.account_id) else {
+            return PollOutcome::Skipped;
+        };
 
         // Enforce the per-account manual refresh cooldown (5s; 60s for Claude Code `cli_oauth`).
         {
@@ -1076,6 +1113,49 @@ mod tests {
         apply_discovered_metadata(&mut acct, None, Some("Claude Pro".to_string()), None);
         assert_eq!(acct.plan_label.as_deref(), Some("Company Custom"));
         assert_eq!(acct.monthly_subscription_usd, 45.0);
+    }
+
+    #[tokio::test]
+    async fn poll_is_skipped_while_the_same_account_is_already_being_polled() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+        let [busy, other] = ["busy", "other"].map(|id| {
+            let acct = sample_account(
+                id,
+                ProviderType::Gemini,
+                id,
+                AuthMethod::AntigravityLocal,
+            );
+            storage.upsert_account(acct.clone()).unwrap();
+            acct
+        });
+        let poll = |acct: &ProviderAccount, is_manual: bool| {
+            scheduler.poll_account_with_home(
+                acct.clone(),
+                is_manual,
+                &storage,
+                &vault,
+                Some(fake_home.path()),
+            )
+        };
+
+        let running = scheduler.begin_poll("busy").expect("first poll claims the account");
+        for is_manual in [true, false] {
+            assert!(matches!(poll(&busy, is_manual).await, PollOutcome::Skipped));
+        }
+        assert!(
+            !scheduler.runtime.lock().unwrap().contains_key("busy"),
+            "a skipped poll must not record an attempt or start the manual cooldown"
+        );
+        assert!(matches!(poll(&other, true).await, PollOutcome::Fetched(_)));
+
+        // Released when the running poll ends, and again after a normal poll.
+        drop(running);
+        assert!(matches!(poll(&busy, true).await, PollOutcome::Fetched(_)));
+        assert!(scheduler.begin_poll("busy").is_some());
     }
 
     #[tokio::test]

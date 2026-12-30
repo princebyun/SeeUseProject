@@ -277,6 +277,66 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     view.unmount();
   });
 
+  it("AccountManagerModal deletes an account only after confirmation and blocks repeat clicks while busy (T20.2)", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+    const account: ProviderAccount = {
+      accountId: "acct-del",
+      provider: "claude",
+      alias: "Work",
+      authMethod: "web_session",
+      planLabel: "Claude Pro",
+      monthlySubscriptionUsd: 20,
+      enabled: true,
+      authStatus: "active",
+      createdAt: "2026-12-08T00:00:00Z",
+    };
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    const view = mount(
+      <AccountManagerModal
+        open
+        accounts={[account]}
+        detectedCli={{ ...EMPTY_DETECTED_CLI }}
+        antigravityDetection={{ ...EMPTY_ANTIGRAVITY_DETECTION }}
+        catalog={MOCK_CATALOG}
+        initialEditingAccount={null}
+        onChanged={onChanged}
+        onClose={() => {}}
+      />,
+    );
+    const button = (testId: string) =>
+      view.container.querySelector(
+        `[data-testid="${testId}"]`,
+      ) as HTMLButtonElement;
+
+    // Trash button only asks; cancel leaves the account alone
+    act(() => button("delete-account-acct-del").click());
+    expect(button("confirm-delete-row-acct-del").textContent).toContain("Work");
+    act(() => button("confirm-delete-cancel").click());
+    expect(button("confirm-delete-row-acct-del")).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    // Confirm deletes once; buttons stay disabled until the request settles
+    let finishDelete!: () => void;
+    invokeMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    act(() => button("delete-account-acct-del").click());
+    act(() => button("confirm-delete-submit").click());
+    expect(button("confirm-delete-submit").disabled).toBe(true);
+    expect(button("delete-account-acct-del").disabled).toBe(true);
+    act(() => button("confirm-delete-submit").click());
+
+    await act(async () => finishDelete());
+    expect(invokeMock.mock.calls).toEqual([
+      ["delete_account", { accountId: "acct-del" }],
+    ]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(button("confirm-delete-row-acct-del")).toBeNull();
+
+    view.unmount();
+  });
+
   it("AlertSettingsModal toggles threshold & reset alerts and normalizeSettings defaults missing legacy flags to true (T19.2)", async () => {
     const legacy = normalizeSettings({ pollingIntervalSeconds: 30 });
     expect(legacy.thresholdAlertsEnabled).toBe(true);

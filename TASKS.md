@@ -198,7 +198,7 @@ Legend:
 ## Phase 20: Remaining Audit Defects
 > User request (2026-12-30): register the 6 audit defects re-verified as still present at `2d22424` and work them in order, starting with RT-3. Audit brief: [`docs/IMPROVEMENT_AUDIT_HANDOFF.md`](docs/IMPROVEMENT_AUDIT_HANDOFF.md). No release task is registered (ask the user).
 - [x] **T20.1**: Windows token analytics (`RT-3`): count a Claude message once when resumed/forked sessions re-write the same `message.id` into several JSONL files (cross-file max-merge at aggregation, earliest date wins, file-local `offset:` ids never merged) + `shared/PROVIDER_SPECS.md` §4.1 + Rust tests.
-- [ ] **T20.2**: Account deletion confirmation (`AD-9`, `WC-5`): ask before deleting an account on Windows (`AccountManagerModal`, with a busy guard) and Android (dashboard) + tests.
+- [x] **T20.2**: Account deletion confirmation (`AD-9`, `WC-5`): ask before deleting an account on Windows (`AccountManagerModal`, with a busy guard) and Android (dashboard) + tests.
 - [ ] **T20.3**: Android (`AD-8`): restore the status bar foreground service after device boot and app update when it is enabled in settings + JUnit tests.
 - [ ] **T20.4**: Android (`XS-2`): guard `EncryptedSharedPreferences` creation so an unreadable vault no longer crashes the app on launch + JUnit tests.
 - [ ] **T20.5**: Windows scheduler (`RS-5`): per-account in-flight guard so a manual refresh and the automatic poll never request the same account concurrently + Rust tests.

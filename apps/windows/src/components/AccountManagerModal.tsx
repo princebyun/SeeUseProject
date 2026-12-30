@@ -57,6 +57,8 @@ function AccountManagerModalContent({
     initialEditingAccount?.planLabel ?? "",
   );
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const presets = (catalog?.subscriptionPresets ?? []).filter(
     (p) => p.provider === "claude" && !p.isPlaceholder,
   );
@@ -319,18 +321,54 @@ function AccountManagerModalContent({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          void runWithReload(async () => {
-                            await deleteAccount(acct.accountId);
-                          })
-                        }
+                        data-testid={`delete-account-${acct.accountId}`}
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteId(acct.accountId)}
                         title="계정 및 암호화된 인증 정보 삭제"
-                        className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
+                        className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15 disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
+
+                  {confirmDeleteId === acct.accountId && (
+                    <div
+                      role="alert"
+                      data-testid={`confirm-delete-row-${acct.accountId}`}
+                      className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2"
+                    >
+                      <span className="text-rose-200">
+                        &lsquo;{acct.alias}&rsquo; 계정을 삭제할까요? 저장된 인증
+                        정보도 함께 삭제되며 되돌릴 수 없습니다.
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="confirm-delete-cancel"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          취소
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="confirm-delete-submit"
+                          disabled={busy}
+                          onClick={() =>
+                            void runWithReload(async () => {
+                              await deleteAccount(acct.accountId);
+                              setConfirmDeleteId(null);
+                            })
+                          }
+                          className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {isEditing && (
                     <div

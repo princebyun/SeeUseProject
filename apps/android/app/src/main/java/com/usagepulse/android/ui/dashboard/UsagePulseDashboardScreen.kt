@@ -62,6 +62,7 @@ fun UsagePulseDashboardScreen(
     var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
     var pendingAlias by rememberSaveable { mutableStateOf(DEFAULT_ACCOUNT_ALIAS) }
     var pendingReloginAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteAccountId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(reloginAccountId) {
         val targetId = reloginAccountId ?: return@LaunchedEffect
@@ -205,11 +206,22 @@ fun UsagePulseDashboardScreen(
                         nowEpochMs = nowMs,
                         showPaceMarker = settings.showPaceMarker,
                         onRefresh = { viewModel.refreshAccount(account.accountId) },
-                        onDelete = { viewModel.deleteAccount(account.accountId) }
+                        onDelete = { pendingDeleteAccountId = account.accountId }
                     )
                 }
             }
         }
+    }
+
+    accounts.find { it.accountId == pendingDeleteAccountId }?.let { target ->
+        DeleteAccountDialog(
+            alias = target.alias,
+            onDismiss = { pendingDeleteAccountId = null },
+            onConfirm = {
+                pendingDeleteAccountId = null
+                viewModel.deleteAccount(target.accountId)
+            }
+        )
     }
 
     if (showAddDialog) {

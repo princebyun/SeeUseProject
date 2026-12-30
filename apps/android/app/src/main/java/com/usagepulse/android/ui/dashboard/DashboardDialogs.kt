@@ -83,6 +83,29 @@ internal fun AddAccountDialog(
 }
 
 @Composable
+internal fun DeleteAccountDialog(
+    alias: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("계정 삭제") },
+        text = {
+            Text("‘$alias’ 계정을 삭제할까요? 저장된 인증 정보도 함께 삭제되며 되돌릴 수 없습니다.")
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("삭제", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        }
+    )
+}
+
+@Composable
 internal fun MobileSettingsDialog(
     settings: AndroidAppSettings,
     onUpdate: (AndroidAppSettings) -> Unit,

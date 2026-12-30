@@ -27,7 +27,18 @@ export interface AccountStatusBanner {
   widgetBadgeClass: string;
   widgetBannerText: string;
   showClaudeCodeRateLimitTip: boolean;
+  showConnectionFailureTip: boolean;
 }
+
+/** Cause of a failed poll that got no connection or no answer in time (`UI_DATA_SPEC.md` §7.5). */
+export const CONNECTION_FAILURE_CAUSE = "네트워크 연결 실패";
+
+/**
+ * §7.5: extra line under the banner with that cause. A firewall that asks before it lets a new
+ * program connect only causes a timeout, so the app cannot tell it from a lost connection.
+ */
+export const CONNECTION_FAILURE_TIP =
+  "인터넷이 되는데도 계속 실패하면, 보안 프로그램이 띄운 연결 허용 창에서 UsagePulse를 허용하세요. 새 버전은 처음 켤 때 다시 물어볼 수 있습니다.";
 
 export interface ResolvedAccountStatus {
   isNonFresh: boolean;
@@ -114,6 +125,7 @@ export function resolveAccountStatus(
       widgetBadgeClass: "border-slate-600 bg-slate-800 text-slate-300",
       widgetBannerText: "일시 중지됨",
       showClaudeCodeRateLimitTip: false,
+      showConnectionFailureTip: false,
     };
   } else if (account.authStatus === "auth_expired") {
     const deprecated = isDeprecatedAuthMethod(account.authMethod);
@@ -135,6 +147,7 @@ export function resolveAccountStatus(
         ? `${widgetCore} · 마지막 ${lastSuccessText}`
         : widgetCore,
       showClaudeCodeRateLimitTip: false,
+      showConnectionFailureTip: false,
     };
   } else if (account.authStatus === "rate_limited") {
     const cardParts = [
@@ -153,6 +166,7 @@ export function resolveAccountStatus(
       widgetBadgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-300",
       widgetBannerText: `429 요청 제한 · ${widgetParts.join(" · ")}`,
       showClaudeCodeRateLimitTip: isClaudeCodeConnection(account),
+      showConnectionFailureTip: false,
     };
   } else if (account.authStatus === "error") {
     const cause = snapshot?.errorMessage || null;
@@ -176,6 +190,10 @@ export function resolveAccountStatus(
       widgetBadgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
       widgetBannerText: `조회 오류 · ${widgetParts.join(" · ")}`,
       showClaudeCodeRateLimitTip: false,
+      // Antigravity is asked inside this PC, which no firewall interrupts.
+      showConnectionFailureTip:
+        cause === CONNECTION_FAILURE_CAUSE &&
+        account.authMethod !== "antigravity_local",
     };
   } else if (snapshot?.isStale) {
     const baseMsg = snapshot.errorMessage || "이전 스냅샷 표시 중";
@@ -193,6 +211,7 @@ export function resolveAccountStatus(
         ? `${baseMsg} · 마지막 ${lastSuccessText}`
         : baseMsg,
       showClaudeCodeRateLimitTip: false,
+      showConnectionFailureTip: false,
     };
   }
 

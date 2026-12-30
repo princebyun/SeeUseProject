@@ -11,6 +11,7 @@ import {
 import {
   CLAUDE_CODE_RATE_LIMIT_TIP,
   computeEffectivePeakUsed,
+  CONNECTION_FAILURE_TIP,
   formatManualRefreshHint,
   getThresholdStyle,
   MANUAL_REFRESH_COOLDOWN_SECONDS,
@@ -220,6 +221,14 @@ export function AccountQuotaCard({
               className="mt-1 block text-[11px] text-amber-200/80"
             >
               {CLAUDE_CODE_RATE_LIMIT_TIP}
+            </span>
+          )}
+          {banner.showConnectionFailureTip && (
+            <span
+              data-testid={`connection-tip-${account.accountId}`}
+              className="mt-1 block text-[11px] text-rose-200/80"
+            >
+              {CONNECTION_FAILURE_TIP}
             </span>
           )}
         </NoticeBanner>

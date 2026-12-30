@@ -5,14 +5,14 @@
 //! (`operation timed out`, DNS failure, refused connection, TLS error) in
 //! `Error::source()`. These helpers keep the whole cause chain so the UI shows
 //! *why* a request failed, and add a hint for connection failures: the typical
-//! symptom of being offline or of an endpoint firewall that blocks the app.
+//! symptom of being offline or of an endpoint firewall that waits for the user
+//! to allow the app.
 
 use std::error::Error as StdError;
 
 /// Appended to errors where the request timed out or no connection could be established.
-pub const CONNECTION_FAILURE_HINT: &str = "네트워크 연결 실패: 인터넷 연결을 확인하세요. \
-회사 PC라면 보안 프로그램(방화벽)이 UsagePulse의 인터넷 연결을 차단하고 있을 수 있으니 \
-보안 담당자에게 허용을 요청하세요.";
+pub const CONNECTION_FAILURE_HINT: &str = "네트워크 연결 실패: 인터넷이 되는데도 계속 실패하면, \
+보안 프로그램(방화벽)이 띄운 연결 허용 창에서 UsagePulse를 허용하세요.";
 
 /// Joins an error with all of its `source()` causes: `outer: cause: root cause`.
 ///

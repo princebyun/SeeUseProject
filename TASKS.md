@@ -267,3 +267,9 @@ Legend:
 - [x] **T27.7**: Android: login screen with progress, error and retry; keeps its state on rotation; only sign-in hosts are allowed and the web session is cleared on close + tests.
 - [x] **T27.8** (O4, N4): Android: own release signing key (kept outside the repository) and code shrinking. Installed apps must be reinstalled once.
 - [x] **T27.9** (P5, N4): Android: separate storage for accounts, snapshots, settings and alert keys; replace the discontinued `security-crypto` library with Android Keystore AES-GCM + tests.
+
+## Phase 28: Connection Guidance & v0.2.15 Release
+> User request (2026-12-30): say on the card that a security program may be waiting for permission, correct the documents that blamed the missing code signature, then release `v0.2.15`.
+- [x] **T28.1**: Windows: below a `네트워크 연결 실패` banner, say that a security program may be asking whether UsagePulse is allowed to connect; same advice in the diagnostic log + spec + Vitest tests.
+- [ ] **T28.2**: Docs: correct the description of the `S1 VP` firewall (it asks once per new program and does not judge by signature) in `README.md`, `HANDOFF.md` and the phase briefs.
+- [ ] **T28.3**: Release `v0.2.15` (Android `versionCode = 17`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.14` files per Release Cleanup Rule, and report them.

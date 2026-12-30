@@ -219,6 +219,38 @@ describe("AccountQuotaCard refresh status line (UI_DATA_SPEC.md §7.2)", () => {
     web.unmount();
   });
 
+  it("points to the security program only below a connection failure of a remote account", () => {
+    const tipOf = (target: ProviderAccount, errorMessage: string) => {
+      const view = mount(
+        <AccountQuotaCard
+          account={{ ...target, authStatus: "error" }}
+          snapshot={{ ...snapshot, isStale: true, errorMessage }}
+          displayMode="used"
+          compactResetMode="datetime"
+          onToggleCompactResetMode={() => {}}
+          nowMs={Date.parse(NOW)}
+          timeZone="Asia/Seoul"
+        />,
+      );
+      const text = view.container.querySelector(
+        `[data-testid="connection-tip-${target.accountId}"]`,
+      )?.textContent;
+      view.unmount();
+      return text;
+    };
+
+    expect(tipOf(cliAccount, "네트워크 연결 실패")).toBe(
+      "인터넷이 되는데도 계속 실패하면, 보안 프로그램이 띄운 연결 허용 창에서 UsagePulse를 허용하세요. 새 버전은 처음 켤 때 다시 물어볼 수 있습니다.",
+    );
+    expect(tipOf(cliAccount, "서버 오류 (HTTP 503)")).toBeUndefined();
+    expect(
+      tipOf(
+        { ...account, provider: "gemini", authMethod: "antigravity_local" },
+        "네트워크 연결 실패",
+      ),
+    ).toBeUndefined();
+  });
+
   it("still shows the last refreshed time when no poll status is available", () => {
     const view = mount(renderCard(undefined));
     const text =

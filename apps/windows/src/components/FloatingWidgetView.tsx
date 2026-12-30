@@ -40,22 +40,42 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     snapshots,
     settings,
     settingsReady,
+    accountsReady,
+    loadError,
+    actionStatus,
+    runAction,
+    reloadAll,
     tokenAnalytics,
     pollStatuses,
     isRefreshing,
     nowMs,
     applySettingsFromBackend,
-    updateSettings,
+    changeSettings,
     toggleCompactResetMode,
     toggleQuotaDisplayMode,
     triggerRefreshAll,
   } = pulse;
 
   const enabledAccounts = accounts.filter((a) => a.enabled);
-  const emptyText =
-    accounts.length > 0
-      ? "모든 계정이 일시 중지되었습니다"
-      : "대시보드에서 Claude · Gemini 계정을 연결하세요";
+  const emptyNotice = loadError ? (
+    <button
+      type="button"
+      data-testid="widget-load-retry"
+      title={loadError}
+      onClick={() => void reloadAll()}
+      className="text-[11px] text-rose-300 underline"
+    >
+      불러오지 못했습니다 · 다시 시도
+    </button>
+  ) : (
+    <span className="text-[11px] text-slate-500">
+      {!accountsReady
+        ? "한도를 불러오는 중입니다..."
+        : accounts.length > 0
+          ? "모든 계정이 일시 중지되었습니다"
+          : "대시보드에서 Claude · Gemini 계정을 연결하세요"}
+    </span>
+  );
   const expanded = settings.widgetExpanded;
   const isLocked = settings.widgetClickThrough;
   const opacity = Math.min(
@@ -99,15 +119,15 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     };
   }, [isLocked, settingsReady, applySettingsFromBackend]);
 
-  const handleToggleExpand = async () => {
-    const saved = await setWidgetExpanded(!expanded);
-    applySettingsFromBackend(saved);
-  };
+  const handleToggleExpand = () =>
+    void runAction(async () => {
+      applySettingsFromBackend(await setWidgetExpanded(!expanded));
+    });
 
-  const handleToggleClickThrough = async () => {
-    const saved = await setWidgetClickThrough(!isLocked);
-    applySettingsFromBackend(saved);
-  };
+  const handleToggleClickThrough = () =>
+    void runAction(async () => {
+      applySettingsFromBackend(await setWidgetClickThrough(!isLocked));
+    });
 
   return (
     <div
@@ -139,17 +159,34 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <span className="mr-1 text-[11px] tabular-nums text-slate-400">
-              오늘 {formatTokenCount(tokenAnalytics?.today.tokens.totalTokens ?? 0)} ·{" "}
-              <span className="font-semibold text-emerald-400">
-                {formatUsd(tokenAnalytics?.today.costUsd ?? 0)}
+            {actionStatus?.tone === "error" && (
+              <span
+                role="alert"
+                data-testid="widget-action-error"
+                title={actionStatus.text}
+                className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300"
+              >
+                오류
               </span>
+            )}
+            <span className="mr-1 text-[11px] tabular-nums text-slate-400">
+              오늘{" "}
+              {tokenAnalytics ? (
+                <>
+                  {formatTokenCount(tokenAnalytics.today.tokens.totalTokens)} ·{" "}
+                  <span className="font-semibold text-emerald-400">
+                    {formatUsd(tokenAnalytics.today.costUsd)}
+                  </span>
+                </>
+              ) : (
+                "—"
+              )}
             </span>
 
             <IconButton
               size="sm"
               disabled={!settingsReady}
-              onClick={() => void handleToggleClickThrough()}
+              onClick={handleToggleClickThrough}
               title="위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
             >
               {isLocked ? (
@@ -170,7 +207,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             <IconButton
               size="sm"
               disabled={!settingsReady}
-              onClick={() => void handleToggleExpand()}
+              onClick={handleToggleExpand}
               title={expanded ? "컴팩트 바로 접기" : "상세 카드로 펼치기"}
             >
               {expanded ? (
@@ -189,9 +226,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
             className="mt-1 flex items-center gap-2 overflow-x-auto pb-0.5"
           >
             {enabledAccounts.length === 0 ? (
-              <span className="text-[11px] text-slate-500">
-                {emptyText}
-              </span>
+              emptyNotice
             ) : (
               enabledAccounts.map((acct) => (
                 <WidgetCompactRow
@@ -212,7 +247,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
           <div className="mt-2 flex flex-1 flex-col justify-between overflow-hidden">
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
               {enabledAccounts.length === 0 && (
-                <p className="py-4 text-center text-[11px] text-slate-500">{emptyText}</p>
+                <div className="py-4 text-center">{emptyNotice}</div>
               )}
               {enabledAccounts.map((acct) => (
                 <WidgetExpandedCard
@@ -237,11 +272,9 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
               quotaDisplayMode={settings.quotaDisplayMode}
               isRefreshing={isRefreshing}
               disabled={!settingsReady}
-              onChangeOpacity={(next) =>
-                void updateSettings({ widgetOpacity: next })
-              }
+              onChangeOpacity={(next) => changeSettings({ widgetOpacity: next })}
               onToggleQuotaDisplayMode={toggleQuotaDisplayMode}
-              onRefreshAll={() => void triggerRefreshAll()}
+              onRefreshAll={() => void runAction(triggerRefreshAll)}
             />
           </div>
         )}

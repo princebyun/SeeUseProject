@@ -39,9 +39,9 @@ export function WidgetExpandedFooter({
         <span>
           {currentMonthLabel} 누적 API 환산:{" "}
           <strong className="text-white">
-            {formatUsd(currentMonthSummary?.costUsd ?? 0)}
-          </strong>{" "}
-          ({formatKrw(currentMonthSummary?.costKrw ?? 0)})
+            {currentMonthSummary ? formatUsd(currentMonthSummary.costUsd) : "—"}
+          </strong>
+          {currentMonthSummary && ` (${formatKrw(currentMonthSummary.costKrw)})`}
         </span>
         {currentMonthRoi != null && (
           <span className="font-semibold text-emerald-400">

@@ -39,6 +39,13 @@ export function makePulse(
     snapshots: {},
     settings: { ...DEFAULT_SETTINGS },
     settingsReady: true,
+    accountsReady: true,
+    loadError: null,
+    actionStatus: null,
+    runAction: async (fn) => {
+      await fn();
+    },
+    refreshTokenAnalytics: async () => null,
     tokenAnalytics: null,
     tokenAnalyticsError: null,
     selectedTokenMonth: null,
@@ -52,6 +59,7 @@ export function makePulse(
     reloadAll: async () => {},
     applySettingsFromBackend: (saved) => saved,
     updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
+    changeSettings: () => {},
     toggleCompactResetMode: () => {},
     toggleQuotaDisplayMode: () => {},
     triggerRefreshAll: async () => {},

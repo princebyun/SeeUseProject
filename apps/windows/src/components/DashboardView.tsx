@@ -14,7 +14,6 @@ import {
   MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
   POLLING_INTERVAL_OPTIONS,
 } from "../core/settingsLimits";
-import { useAsyncAction } from "../hooks/useAsyncAction";
 import {
   openClaudeWebviewLogin,
   setAccountEnabled,
@@ -29,7 +28,9 @@ import { DisplayModeToggle } from "./DisplayModeToggle";
 import { OrganizationModal } from "./OrganizationModal";
 import { PricingSettingsModal } from "./PricingSettingsModal";
 import { TokenAnalyticsPanel } from "./TokenAnalyticsPanel";
+import { ActionNotice } from "./ui/ActionNotice";
 import { NoticeBanner } from "./ui/NoticeBanner";
+import { RetryButton } from "./ui/RetryButton";
 
 interface DashboardViewProps {
   pulse: UsagePulseState;
@@ -50,6 +51,11 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     snapshots,
     settings,
     settingsReady,
+    accountsReady,
+    loadError,
+    actionStatus,
+    runAction,
+    refreshTokenAnalytics,
     tokenAnalytics,
     tokenAnalyticsError,
     selectedTokenMonth,
@@ -63,12 +69,11 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     reloadAll,
     applySettingsFromBackend,
     updateSettings,
+    changeSettings,
     toggleCompactResetMode,
     triggerRefreshAll,
     triggerRefreshAccount,
   } = pulse;
-
-  const { status: actionStatus, run: runAction } = useAsyncAction();
 
   const relogin = (account: ProviderAccount) =>
     void runAction(async () => {
@@ -77,19 +82,18 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     });
 
   const toggleEnabled = (account: ProviderAccount) =>
-    void runAction(async () => {
-      await setAccountEnabled(account.accountId, !account.enabled);
-    });
+    void runAction(() => setAccountEnabled(account.accountId, !account.enabled));
 
   // UI_DATA_SPEC.md §7.2.5: name each source whose own floor overrides the selection
   // (e.g. `Claude Code 최소 1분`).
   const floorHints = describeIntervalFloors(accounts, pollStatuses);
 
-  const togglePositionLock = async () => {
-    const next = !settings.widgetClickThrough;
-    const saved = await setWidgetClickThrough(next);
-    applySettingsFromBackend(saved);
-  };
+  const togglePositionLock = () =>
+    void runAction(async () => {
+      applySettingsFromBackend(
+        await setWidgetClickThrough(!settings.widgetClickThrough),
+      );
+    });
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -120,15 +124,15 @@ export function DashboardView({ pulse }: DashboardViewProps) {
               <DisplayModeToggle
                 quotaDisplayMode={settings.quotaDisplayMode}
                 onChangeQuotaMode={(mode) =>
-                  void updateSettings({ quotaDisplayMode: mode })
+                  changeSettings({ quotaDisplayMode: mode })
                 }
                 compactResetMode={settings.compactResetMode}
                 onChangeCompactResetMode={(mode) =>
-                  void updateSettings({ compactResetMode: mode })
+                  changeSettings({ compactResetMode: mode })
                 }
                 showPaceMarker={settings.showPaceMarker}
                 onChangeShowPaceMarker={(show) =>
-                  void updateSettings({ showPaceMarker: show })
+                  changeSettings({ showPaceMarker: show })
                 }
               />
 
@@ -143,7 +147,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                   data-testid="polling-interval-select"
                   value={settings.pollingIntervalSeconds}
                   onChange={(e) =>
-                    void updateSettings({
+                    changeSettings({
                       pollingIntervalSeconds: Number(e.target.value),
                       pollingIntervalCustomized: true,
                     })
@@ -207,7 +211,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 type="button"
                 data-testid="widget-position-lock-button"
                 aria-pressed={settings.widgetClickThrough}
-                onClick={() => void togglePositionLock()}
+                onClick={togglePositionLock}
                 title="플로팅 위젯 위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                   settings.widgetClickThrough
@@ -228,7 +232,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
 
             <button
               type="button"
-              onClick={() => void triggerRefreshAll()}
+              onClick={() => void runAction(triggerRefreshAll)}
               disabled={isRefreshing}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:opacity-50"
             >
@@ -252,18 +256,27 @@ export function DashboardView({ pulse }: DashboardViewProps) {
           </div>
         </header>
 
-        {actionStatus && (
-          <NoticeBanner
-            tone={actionStatus.tone === "error" ? "rose" : "emerald"}
-            role={actionStatus.tone === "error" ? "alert" : "status"}
-            testId="dashboard-action-status"
-          >
-            {actionStatus.text}
+        <ActionNotice status={actionStatus} testId="dashboard-action-status" />
+
+        {loadError && (
+          <NoticeBanner tone="rose" role="alert" testId="dashboard-load-error">
+            계정과 한도를 불러오지 못했습니다. ({loadError})
+            <RetryButton onClick={() => void reloadAll()} />
           </NoticeBanner>
         )}
 
         {/* Multi-Account Real-Time Quota Section */}
-        {accounts.length === 0 ? (
+        {!accountsReady ? (
+          !loadError && (
+            <div
+              role="status"
+              data-testid="dashboard-loading"
+              className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400"
+            >
+              계정과 한도를 불러오는 중입니다...
+            </div>
+          )
+        ) : accounts.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/60 p-8 text-center">
             <h2 className="text-base font-semibold text-white">
               연결된 AI 계정이 없습니다
@@ -294,7 +307,9 @@ export function DashboardView({ pulse }: DashboardViewProps) {
                 showPaceMarker={settings.showPaceMarker}
                 pollStatus={pollStatuses[acct.accountId]}
                 isRefreshing={isRefreshing}
-                onRefreshAccount={(id) => void triggerRefreshAccount(id)}
+                onRefreshAccount={(id) =>
+                  void runAction(() => triggerRefreshAccount(id))
+                }
                 onRelogin={relogin}
                 onSelectOrganization={setOrganizationAccount}
                 onToggleEnabled={toggleEnabled}
@@ -313,6 +328,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
           errorMessage={tokenAnalyticsError}
           selectedMonthKey={selectedTokenMonth}
           onSelectMonth={selectTokenMonth}
+          onRetry={() => void refreshTokenAnalytics()}
           usdToKrwRate={settings.usdToKrwRate}
           onOpenPricingModal={() => setPricingModalOpen(true)}
         />

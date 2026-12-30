@@ -10,13 +10,14 @@ export function useAsyncAction() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ActionStatus | null>(null);
 
-  const run = useCallback(async (fn: () => Promise<string | void>) => {
+  /** Never rejects: a failure becomes the error status, a returned text the success status. */
+  const run = useCallback(async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setStatus(null);
     try {
-      const successText = await fn();
-      if (successText) {
-        setStatus({ tone: "success", text: successText });
+      const result = await fn();
+      if (typeof result === "string" && result) {
+        setStatus({ tone: "success", text: result });
       }
     } catch (err) {
       setStatus({ tone: "error", text: toErrorMessage(err) });

@@ -1,12 +1,14 @@
 import { RotateCcw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { DEFAULT_USD_TO_KRW_RATE, MIN_USD_TO_KRW_RATE } from "../core/settingsLimits";
+import { useAsyncAction } from "../hooks/useAsyncAction";
 import type { PricingCatalogPayload } from "../services/tauriBridge";
 import type {
   AppSettings,
   SettingsPatch,
   ModelPricingOverride,
 } from "../types/models";
+import { ActionNotice } from "./ui/ActionNotice";
 import { Modal } from "./ui/Modal";
 
 interface PricingSettingsModalProps {
@@ -37,6 +39,7 @@ function PricingSettingsForm({
   onSave,
   onClose,
 }: Omit<PricingSettingsModalProps, "open">) {
+  const { busy, status, run } = useAsyncAction();
   const defaultKrw =
     catalog?.currencyDefaults.usdToKrw ?? DEFAULT_USD_TO_KRW_RATE;
   const [krwRate, setKrwRate] = useState<string>(
@@ -63,17 +66,16 @@ function PricingSettingsForm({
     }));
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const nextKrw = Math.max(
       MIN_USD_TO_KRW_RATE,
       Number(krwRate) || defaultKrw,
     );
-    await onSave({
-      usdToKrwRate: nextKrw,
-      customModelPricing: overrides,
+    void run(async () => {
+      await onSave({ usdToKrwRate: nextKrw, customModelPricing: overrides });
+      onClose();
     });
-    onClose();
   };
 
   return (
@@ -95,7 +97,8 @@ function PricingSettingsForm({
           </button>
           <button
             type="submit"
-            className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            disabled={busy}
+            className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
           >
             저장 및 즉시 재계산
           </button>
@@ -103,6 +106,7 @@ function PricingSettingsForm({
       }
     >
       <div className="space-y-4 overflow-y-auto p-5">
+        <ActionNotice status={status} testId="pricing-settings-status" />
         <label className="block max-w-xs space-y-1">
           <span className="text-xs font-medium text-slate-300">
             USD → KRW 적용 환율 (₩)

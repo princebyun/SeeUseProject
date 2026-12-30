@@ -77,6 +77,48 @@ describe("useUsagePulseState settings", () => {
     expect(pulse.settingsReady).toBe(false);
   });
 
+  it("reports a failed load and recovers on retry without waiting for optional parts", async () => {
+    let broken = true;
+    mockBackend({
+      get_persisted_state: () => {
+        if (broken) throw new Error("state locked");
+        return { accounts: [], snapshots: {}, settings: SAVED };
+      },
+      get_pricing_catalog: pending,
+      detect_antigravity: pending,
+    });
+    await renderHook();
+    expect(pulse.accountsReady).toBe(false);
+    expect(pulse.loadError).toContain("state locked");
+
+    broken = false;
+    await act(async () => pulse.reloadAll());
+    expect(pulse.accountsReady).toBe(true);
+    expect(pulse.loadError).toBeNull();
+  });
+
+  it("shows why a control without its own error text failed", async () => {
+    mockBackend({
+      patch_app_settings: () => {
+        throw new Error("disk full");
+      },
+      refresh_all_quotas: () => {
+        throw new Error("backend stopped");
+      },
+    });
+    await renderHook();
+    await act(async () => pulse.toggleQuotaDisplayMode());
+    expect(pulse.actionStatus).toEqual({
+      tone: "error",
+      text: "설정을 저장하지 못했습니다. (disk full)",
+    });
+    expect(pulse.settings.quotaDisplayMode).toBe("remaining");
+
+    await act(async () => pulse.runAction(pulse.triggerRefreshAll));
+    expect(pulse.actionStatus?.text).toBe("backend stopped");
+    expect(pulse.isRefreshing).toBe(false);
+  });
+
   it("sends only the changed fields and keeps the backend's merged result", async () => {
     const patches: unknown[] = [];
     mockBackend({

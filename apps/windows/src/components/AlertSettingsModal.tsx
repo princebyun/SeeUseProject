@@ -1,4 +1,6 @@
+import { useAsyncAction } from "../hooks/useAsyncAction";
 import type { AppSettings, SettingsPatch } from "../types/models";
+import { ActionNotice } from "./ui/ActionNotice";
 import { Modal } from "./ui/Modal";
 
 interface AlertSettingsModalProps {
@@ -57,6 +59,7 @@ export function AlertSettingsModal({
   onUpdate,
   onClose,
 }: AlertSettingsModalProps) {
+  const { status, run } = useAsyncAction();
   return (
     <Modal
       open={open}
@@ -76,19 +79,20 @@ export function AlertSettingsModal({
       }
     >
       <div className="space-y-3 p-5">
+        <ActionNotice status={status} testId="alert-settings-status" />
         <AlertSwitchRow
           testId="toggle-threshold-alerts"
           label="70% · 85% 한도 도달 알림"
           description="사용량이 주의(70%) 또는 경고(85%) 구간에 도달하면 주기당 1회 Windows 알림을 보냅니다."
           checked={settings.thresholdAlertsEnabled}
-          onChange={(next) => void onUpdate({ thresholdAlertsEnabled: next })}
+          onChange={(next) => void run(() => onUpdate({ thresholdAlertsEnabled: next }))}
         />
         <AlertSwitchRow
           testId="toggle-reset-alerts"
           label="한도 리셋 완료 알림"
           description="70% 이상 사용한 한도의 주기가 초기화되면 알림을 보냅니다. 주간(7d) 한도가 100%일 때는 5h 알림을 자동으로 억제합니다."
           checked={settings.resetCompletedAlertsEnabled}
-          onChange={(next) => void onUpdate({ resetCompletedAlertsEnabled: next })}
+          onChange={(next) => void run(() => onUpdate({ resetCompletedAlertsEnabled: next }))}
         />
       </div>
     </Modal>

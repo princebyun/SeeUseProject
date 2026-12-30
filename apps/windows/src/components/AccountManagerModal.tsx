@@ -15,8 +15,8 @@ import {
   type PricingCatalogPayload,
 } from "../services/tauriBridge";
 import type { ProviderAccount } from "../types/models";
+import { ActionNotice } from "./ui/ActionNotice";
 import { Modal } from "./ui/Modal";
-import { NoticeBanner } from "./ui/NoticeBanner";
 import { isDeprecatedAuth } from "./ui/ProviderMeta";
 
 /** Select value for "let the first successful poll find the plan". */
@@ -99,15 +99,7 @@ function AccountManagerModalContent({
       subtitle="Claude와 Gemini 계정은 완전히 독립 분리되며 Personal · Work 등 복수 계정을 등록할 수 있습니다."
     >
       <div className="space-y-5 overflow-y-auto p-5">
-        {status && (
-          <NoticeBanner
-            tone={status.tone === "error" ? "rose" : "emerald"}
-            testId="account-modal-status"
-            className="px-3.5 py-2.5"
-          >
-            {status.text}
-          </NoticeBanner>
-        )}
+        <ActionNotice status={status} testId="account-modal-status" />
 
         {/* 1. Local CLI & Antigravity Auto-Discovery */}
         {(antigravityDetection.installed ||

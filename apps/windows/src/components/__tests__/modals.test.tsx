@@ -1,6 +1,7 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { useAsyncAction } from "../../hooks/useAsyncAction";
 import {
   DEFAULT_SETTINGS,
   EMPTY_ANTIGRAVITY_DETECTION,
@@ -309,13 +310,16 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
       authStatus: "auth_expired",
       createdAt: "2026-12-08T00:00:00Z",
     };
-    const view = mount(
-      <DashboardView
-        pulse={makePulse({
-          accounts: [expired, { ...expired, accountId: "ok", authStatus: "active" }],
-        })}
-      />,
-    );
+    const pulse = makePulse({
+      accounts: [expired, { ...expired, accountId: "ok", authStatus: "active" }],
+    });
+    function Dashboard() {
+      const { status, run } = useAsyncAction();
+      return (
+        <DashboardView pulse={{ ...pulse, actionStatus: status, runAction: run }} />
+      );
+    }
+    const view = mount(<Dashboard />);
     expect(view.container.querySelector('[data-testid="relogin-ok"]')).toBeNull();
     const relogin = view.container.querySelector(
       '[data-testid="relogin-acct-exp"]',

@@ -360,14 +360,65 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     view.unmount();
   });
 
+  it("tells loading, failure and an empty account list apart (T23.6)", () => {
+    const NO_ACCOUNTS = "연결된 AI 계정이 없습니다";
+    const reloadAll = vi.fn().mockResolvedValue(undefined);
+    const view = mount(
+      <DashboardView pulse={makePulse({ accountsReady: false })} />,
+    );
+    const text = () => view.container.textContent ?? "";
+    expect(text()).toContain("계정과 한도를 불러오는 중입니다");
+    expect(text()).not.toContain(NO_ACCOUNTS);
+    // Tokens are still being counted: no "$0.00" that looks like a result.
+    expect(text()).toContain("로컬 토큰을 집계하는 중입니다");
+    expect(text()).not.toContain("$0.00");
+
+    const failed = { accountsReady: false, loadError: "disk error", reloadAll };
+    view.rerender(<DashboardView pulse={makePulse(failed)} />);
+    expect(text()).toContain("계정과 한도를 불러오지 못했습니다. (disk error)");
+    expect(text()).not.toContain(NO_ACCOUNTS);
+    const retry = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="dashboard-load-error"] button',
+    );
+    act(() => retry?.click());
+    expect(reloadAll).toHaveBeenCalledTimes(1);
+
+    view.rerender(<DashboardView pulse={makePulse()} />);
+    expect(text()).toContain(NO_ACCOUNTS);
+
+    view.rerender(<FloatingWidgetView pulse={makePulse({ accountsReady: false })} />);
+    expect(text()).toContain("한도를 불러오는 중입니다");
+    view.rerender(<FloatingWidgetView pulse={makePulse(failed)} />);
+    act(() =>
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="widget-load-retry"]')
+        ?.click(),
+    );
+    expect(reloadAll).toHaveBeenCalledTimes(2);
+    view.rerender(
+      <FloatingWidgetView
+        pulse={makePulse({
+          accounts: [{ ...mockAccount, enabled: false }],
+          actionStatus: { tone: "error", text: "설정을 저장하지 못했습니다." },
+        })}
+      />,
+    );
+    expect(text()).toContain("모든 계정이 일시 중지되었습니다");
+    expect(
+      view.container.querySelector('[data-testid="widget-action-error"]')
+        ?.getAttribute("title"),
+    ).toContain("저장하지 못했습니다");
+
+    view.unmount();
+  });
+
   it("renders dashboard polling interval selector with 30s default and saves customized selection", () => {
     const updates: SettingsPatch[] = [];
     const pulse = makePulse({
       accounts: [mockAccount],
       snapshots: { [mockAccount.accountId]: mockSnapshot },
-      updateSettings: async (patch) => {
+      changeSettings: (patch) => {
         updates.push(patch);
-        return { ...DEFAULT_SETTINGS, ...patch };
       },
     });
 

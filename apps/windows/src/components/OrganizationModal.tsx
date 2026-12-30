@@ -7,6 +7,7 @@ import {
 import type { ClaudeOrganizationOption, ProviderAccount } from "../types/models";
 import { Modal } from "./ui/Modal";
 import { NoticeBanner } from "./ui/NoticeBanner";
+import { RetryButton } from "./ui/RetryButton";
 
 interface OrganizationModalProps {
   account: ProviderAccount;
@@ -59,13 +60,7 @@ export function OrganizationModal({ account, onClose }: OrganizationModalProps) 
           <NoticeBanner tone="rose" role="alert" testId="organization-error">
             {error}
             {!organizations && (
-              <button
-                type="button"
-                onClick={() => void load()}
-                className="ml-2 rounded-lg border border-rose-400/50 px-2 py-0.5 font-semibold hover:bg-rose-500/20"
-              >
-                다시 시도
-              </button>
+              <RetryButton onClick={() => void load()} />
             )}
           </NoticeBanner>
         )}

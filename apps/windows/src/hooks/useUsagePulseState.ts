@@ -22,6 +22,7 @@ import {
   type PersistedStatePayload,
   type PricingCatalogPayload,
 } from "../services/tauriBridge";
+import { useAsyncAction } from "./useAsyncAction";
 import {
   TAURI_EVENTS,
   type AccountPollStatus,
@@ -79,6 +80,10 @@ export function useUsagePulseState() {
   settingsRef.current = settings;
   /** `false` while `settings` still holds the built-in defaults instead of the saved values. */
   const [settingsReady, setSettingsReady] = useState(false);
+  /** `false` while `accounts` is empty only because the saved state has not arrived yet. */
+  const [accountsReady, setAccountsReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { status: actionStatus, run: runAction } = useAsyncAction();
 
   const [tokenAnalytics, setTokenAnalytics] =
     useState<LocalTokenAnalytics | null>(null);
@@ -125,6 +130,8 @@ export function useUsagePulseState() {
     ) => {
       setAccounts(payload.accounts);
       setSnapshots(payload.snapshots);
+      setAccountsReady(true);
+      setLoadError(null);
       if (options.includeSettings) {
         applySettingsFromBackend(payload.settings);
       }
@@ -177,22 +184,29 @@ export function useUsagePulseState() {
   );
 
   const reloadAll = useCallback(async () => {
-    // Show the saved state as soon as it arrives instead of after the slow local token scan.
-    const persistedApplied = fetchPersistedState().then((persisted) =>
-      applyPersistedState(persisted, { includeSettings: true, bumpNow: false }),
+    // Each part is shown as soon as it arrives. Nothing waits for the slow local token scan, and
+    // the quotas do not depend on the optional parts.
+    void refreshTokenAnalytics();
+    void fetchPricingCatalog().then(setPricingCatalog, () => {});
+    void detectCliCredentials().then(setDetectedCli, () =>
+      setDetectedCli(EMPTY_DETECTED_CLI),
     );
-    const [catalog, cli, agy, polls] = await Promise.all([
-      fetchPricingCatalog(),
-      detectCliCredentials().catch(() => EMPTY_DETECTED_CLI),
-      detectAntigravity().catch(() => EMPTY_ANTIGRAVITY_DETECTION),
-      fetchPollStatus().catch(() => [] as AccountPollStatus[]),
-      persistedApplied,
-      refreshTokenAnalytics(),
-    ]);
-    setPricingCatalog(catalog);
-    setDetectedCli(cli);
-    setAntigravityDetection(agy);
-    setPollStatuses(indexPollStatuses(polls));
+    void detectAntigravity().then(setAntigravityDetection, () =>
+      setAntigravityDetection(EMPTY_ANTIGRAVITY_DETECTION),
+    );
+    void fetchPollStatus().then(
+      (polls) => setPollStatuses(indexPollStatuses(polls)),
+      () => setPollStatuses({}),
+    );
+    setLoadError(null);
+    try {
+      applyPersistedState(await fetchPersistedState(), {
+        includeSettings: true,
+        bumpNow: false,
+      });
+    } catch (err) {
+      setLoadError(toErrorMessage(err));
+    }
   }, [applyPersistedState, refreshTokenAnalytics]);
 
   useEffect(() => {
@@ -248,27 +262,33 @@ export function useUsagePulseState() {
         return applySettingsFromBackend(await patchAppSettings(patch));
       } catch (err) {
         applySettings(previous);
-        throw err;
+        throw new Error(`설정을 저장하지 못했습니다. (${toErrorMessage(err)})`);
       }
     },
     [applySettings, applySettingsFromBackend],
   );
 
+  /** `updateSettings` for controls without their own error text: a failure sets `actionStatus`. */
+  const changeSettings = useCallback(
+    (patch: SettingsPatch) => void runAction(() => updateSettings(patch)),
+    [runAction, updateSettings],
+  );
+
   const toggleCompactResetMode = useCallback(() => {
-    void updateSettings({
+    changeSettings({
       compactResetMode:
         settingsRef.current.compactResetMode === "datetime"
           ? "countdown"
           : "datetime",
     });
-  }, [updateSettings]);
+  }, [changeSettings]);
 
   const toggleQuotaDisplayMode = useCallback(() => {
-    void updateSettings({
+    changeSettings({
       quotaDisplayMode:
         settingsRef.current.quotaDisplayMode === "used" ? "remaining" : "used",
     });
-  }, [updateSettings]);
+  }, [changeSettings]);
 
   const triggerRefreshAll = useCallback(
     () =>
@@ -297,6 +317,11 @@ export function useUsagePulseState() {
     snapshots,
     settings,
     settingsReady,
+    accountsReady,
+    loadError,
+    actionStatus,
+    runAction,
+    refreshTokenAnalytics,
     tokenAnalytics,
     tokenAnalyticsError,
     selectedTokenMonth,
@@ -310,6 +335,7 @@ export function useUsagePulseState() {
     reloadAll,
     applySettingsFromBackend,
     updateSettings,
+    changeSettings,
     toggleCompactResetMode,
     toggleQuotaDisplayMode,
     triggerRefreshAll,

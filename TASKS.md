@@ -233,7 +233,7 @@ Legend:
 - [x] **T23.3** (M9): Android: a re-login notification is consumed once, is ignored for deleted accounts, and is cancelled on account deletion + JUnit tests.
 - [x] **T23.4** (M12): Windows: allow sign-in popups (https only) inside the isolated login session + Rust tests.
 - [x] **T23.5** (U1): account card actions: organization selection and per-account pause.
-- [ ] **T23.6** (U2): Windows: staged loading (quota first, tokens later), loading / error / empty states and a retry button + Vitest tests.
+- [x] **T23.6** (U2): Windows: staged loading (quota first, tokens later), loading / error / empty states and a retry button + Vitest tests.
 
 ## Phase 24: Foundation (audit stage 4)
 - [ ] **T24.1** (O2): tests for failure paths: `useUsagePulseState` hook, `QuotaRepository` state machine, provider error mapping.

@@ -12,6 +12,7 @@ import {
 } from "../core";
 import type { LocalTokenAnalytics, PeriodCostSummary } from "../types/models";
 import { NoticeBanner } from "./ui/NoticeBanner";
+import { RetryButton } from "./ui/RetryButton";
 import { PROVIDER_META, ProviderDot } from "./ui/ProviderMeta";
 
 interface TokenAnalyticsPanelProps {
@@ -19,6 +20,7 @@ interface TokenAnalyticsPanelProps {
   errorMessage?: string | null;
   selectedMonthKey?: string | null;
   onSelectMonth?: (monthKey: string | null) => void;
+  onRetry?: () => void;
   usdToKrwRate: number;
   onOpenPricingModal: () => void;
 }
@@ -29,6 +31,9 @@ interface PeriodCostCardProps {
   summary?: PeriodCostSummary;
   footer?: ReactNode;
 }
+
+/** Not known yet. `$0.00` would read as "nothing used". */
+const NO_VALUE = "—";
 
 function PeriodCostCard({
   title,
@@ -42,26 +47,27 @@ function PeriodCostCard({
       <div className="flex items-center justify-between text-xs text-slate-400">
         <span>{title}</span>
         <span className={`font-medium tabular-nums ${accentClass}`}>
-          {formatTokenCount(tokens?.totalTokens ?? 0)} tok
+          {tokens ? `${formatTokenCount(tokens.totalTokens)} tok` : NO_VALUE}
         </span>
       </div>
       <div className="mt-1.5 flex items-baseline justify-between gap-2">
         <span className="text-lg font-bold tabular-nums text-white">
-          {formatUsd(summary?.costUsd ?? 0)}
+          {summary ? formatUsd(summary.costUsd) : NO_VALUE}
         </span>
         <span className="text-xs font-medium tabular-nums text-slate-400">
-          {formatKrw(summary?.costKrw ?? 0)}
+          {summary && formatKrw(summary.costKrw)}
         </span>
       </div>
       <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
-        {footer ?? (
-          <>
-            <span>In {formatTokenCount(tokens?.inputTokens ?? 0)}</span>
-            <span>Out {formatTokenCount(tokens?.outputTokens ?? 0)}</span>
-            <span>Think {formatTokenCount(tokens?.thinkingTokens ?? 0)}</span>
-            <span>Cache {formatTokenCount(tokens?.cacheReadTokens ?? 0)}</span>
-          </>
-        )}
+        {tokens &&
+          (footer ?? (
+            <>
+              <span>In {formatTokenCount(tokens.inputTokens)}</span>
+              <span>Out {formatTokenCount(tokens.outputTokens)}</span>
+              <span>Think {formatTokenCount(tokens.thinkingTokens)}</span>
+              <span>Cache {formatTokenCount(tokens.cacheReadTokens)}</span>
+            </>
+          ))}
       </div>
     </div>
   );
@@ -72,6 +78,7 @@ export function TokenAnalyticsPanel({
   errorMessage,
   selectedMonthKey,
   onSelectMonth,
+  onRetry,
   usdToKrwRate,
   onOpenPricingModal,
 }: TokenAnalyticsPanelProps) {
@@ -169,7 +176,7 @@ export function TokenAnalyticsPanel({
         </div>
       </div>
 
-      {errorMessage && analytics && analytics.byModel30d.length > 0 && (
+      {errorMessage && (
         <NoticeBanner
           tone="rose"
           role="alert"
@@ -177,6 +184,7 @@ export function TokenAnalyticsPanel({
           className="px-3.5"
         >
           로컬 토큰 집계 실패: {errorMessage}
+          {onRetry && <RetryButton onClick={onRetry} />}
         </NoticeBanner>
       )}
 
@@ -327,20 +335,15 @@ export function TokenAnalyticsPanel({
                 </div>
               ))}
             </div>
-          ) : errorMessage ? (
-            <NoticeBanner
-              tone="rose"
-              role="alert"
-              testId="token-analytics-error"
-              className="flex h-32 items-center justify-center rounded-lg px-4 text-center"
-            >
-              로컬 토큰 집계 실패: {errorMessage}
-            </NoticeBanner>
           ) : (
             <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
-              {isCurrentMonth
-                ? "아직 감지된 로컬 Claude Code / Gemini CLI 토큰 로그가 없습니다."
-                : `${selectedYearMonthLabel}에 기록된 로컬 토큰 로그가 없습니다.`}
+              {!analytics
+                ? errorMessage
+                  ? "집계 결과가 없습니다."
+                  : "로컬 토큰을 집계하는 중입니다. 처음에는 시간이 걸릴 수 있습니다..."
+                : isCurrentMonth
+                  ? "아직 감지된 로컬 Claude Code / Gemini CLI 토큰 로그가 없습니다."
+                  : `${selectedYearMonthLabel}에 기록된 로컬 토큰 로그가 없습니다.`}
             </div>
           )}
         </div>

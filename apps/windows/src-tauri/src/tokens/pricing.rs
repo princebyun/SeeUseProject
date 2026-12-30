@@ -658,8 +658,10 @@ mod tests {
         paused.enabled = false;
         let accounts = vec![paused];
 
-        let mut settings = AppSettings::default();
-        settings.usd_to_krw_rate = 1400.0;
+        let settings = AppSettings {
+            usd_to_krw_rate: 1400.0,
+            ..Default::default()
+        };
         let analytics =
             build_local_token_analytics(usage.clone(), &accounts, &settings, &catalog, None);
         assert_eq!(analytics.current_month_key, "2026-12");

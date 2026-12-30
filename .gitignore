@@ -22,7 +22,7 @@ coverage/
 target/
 Cargo.lock
 !apps/windows/src-tauri/Cargo.lock
-gen/schemas/
+**/gen/schemas/
 
 # Android / Gradle (apps/android)
 .gradle/

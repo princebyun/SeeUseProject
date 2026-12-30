@@ -82,14 +82,11 @@ pub fn render_tray_badge_rgba(used_percent: Option<f64>, display_mode: QuotaDisp
     let bg = [15, 23, 42, 245]; // #0F172A
     let track = [30, 41, 59, 255]; // #1E293B
 
-    // Draw rounded squircle background
+    // Draw rounded squircle background: a pixel near two edges is a corner.
+    let near_edge = |v: usize| v <= 2 || v >= ICON_SIZE - 3;
     for y in 1..(ICON_SIZE - 1) {
         for x in 1..(ICON_SIZE - 1) {
-            let corner = (x <= 2 && y <= 2)
-                || (x >= ICON_SIZE - 3 && y <= 2)
-                || (x <= 2 && y >= ICON_SIZE - 3)
-                || (x >= ICON_SIZE - 3 && y >= ICON_SIZE - 3);
-            if !corner {
+            if !(near_edge(x) && near_edge(y)) {
                 set_px(&mut buf, x, y, bg);
             }
         }
@@ -412,8 +409,10 @@ mod tests {
         );
 
         // Stale-empty snapshots (both empty fetched_at and legacy stamped ones) must be ignored (RS-2).
-        let mut stale_only = PersistedState::default();
-        stale_only.accounts = vec![sample_account("s1", ProviderType::Claude, "S1", AuthMethod::WebSession)];
+        let mut stale_only = PersistedState {
+            accounts: vec![sample_account("s1", ProviderType::Claude, "S1", AuthMethod::WebSession)],
+            ..Default::default()
+        };
         stale_only.snapshots.insert(
             "s1".to_string(),
             AccountQuotaSnapshot::stale_empty("s1", ProviderType::Claude, "err".to_string()),
@@ -452,8 +451,10 @@ mod tests {
         let mut acct = sample_account("c1", ProviderType::Claude, "Personal", AuthMethod::WebSession);
         acct.auth_status = AuthStatus::RateLimited;
 
-        let mut state = PersistedState::default();
-        state.accounts = vec![acct];
+        let mut state = PersistedState {
+            accounts: vec![acct],
+            ..Default::default()
+        };
         state.snapshots.insert(
             "c1".to_string(),
             AccountQuotaSnapshot {

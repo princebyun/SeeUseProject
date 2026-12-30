@@ -55,7 +55,7 @@ SeeUseProject/
 │   └── android/            # Kotlin + Jetpack Compose + Jetpack Glance (Claude 전용)
 │       └── app/src/main/java/com/usagepulse/android/
 │                           # core, data, auth, service, widget, notification, ui
-├── .github/workflows/      # GitHub Actions CI (Windows TS/Rust + Android JUnit)
+├── .github/workflows/      # GitHub Actions: CI on every push, release-check (audits + release builds)
 ├── scripts/                # 버전 동기화 스크립트 (bump-version.ps1)
 ├── docs/                   # Phase별 작업계획서 및 인수인계 문서
 ├── shared/

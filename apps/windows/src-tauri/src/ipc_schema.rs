@@ -84,10 +84,10 @@ fn schema_to_ts(schema: &Schema) -> (String, bool) {
     }
 
     if let Some(ref sub) = obj.subschemas {
-        if let Some(ref variants) = sub.any_of.as_ref().or(sub.one_of.as_ref()) {
+        if let Some(variants) = sub.any_of.as_ref().or(sub.one_of.as_ref()) {
             let mut nullable = false;
             let mut parts = Vec::new();
-            for v in *variants {
+            for v in variants {
                 if is_null_schema(v) {
                     nullable = true;
                 } else {

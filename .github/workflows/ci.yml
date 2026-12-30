@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -16,21 +19,29 @@ jobs:
     name: Windows (TS + Rust)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - name: Check that all version numbers match
+        shell: pwsh
+        run: ./scripts/bump-version.ps1 -Check
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/windows/pnpm-lock.yaml
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Same version as `rust-version` in Cargo.toml, so new lints do not break an unrelated push.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.91"
+          components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/windows/src-tauri
 
@@ -43,21 +54,24 @@ jobs:
       - name: Test Windows frontend
         run: pnpm --dir apps/windows test
 
+      - name: Lint Windows Rust backend
+        run: cargo clippy --manifest-path apps/windows/src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
       - name: Test Windows Rust backend & IPC bindings
-        run: cargo test --manifest-path apps/windows/src-tauri/Cargo.toml
+        run: cargo test --manifest-path apps/windows/src-tauri/Cargo.toml --locked
 
   android:
     name: Android (Kotlin + JUnit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-home-cache-cleanup: true
 

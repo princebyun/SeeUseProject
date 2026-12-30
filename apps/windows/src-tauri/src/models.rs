@@ -296,7 +296,8 @@ impl AccountQuotaSnapshot {
     /// `true` only when `fetched_at` records a real successful fetch (excludes never-succeeded
     /// `stale_empty` snapshots, including legacy ones persisted before T17.6).
     pub fn has_successful_fetch(&self) -> bool {
-        !self.fetched_at.is_empty() && !(self.is_stale && self.windows.is_empty())
+        let is_placeholder = self.is_stale && self.windows.is_empty();
+        !self.fetched_at.is_empty() && !is_placeholder
     }
 }
 

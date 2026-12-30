@@ -617,8 +617,10 @@ mod tests {
     }
 
     fn make_state(accounts: Vec<ProviderAccount>, snapshots: Vec<AccountQuotaSnapshot>) -> PersistedState {
-        let mut state = PersistedState::default();
-        state.accounts = accounts;
+        let mut state = PersistedState {
+            accounts,
+            ..Default::default()
+        };
         for snap in snapshots {
             state.snapshots.insert(snap.account_id.clone(), snap);
         }

@@ -15,7 +15,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.time.DateTimeException
+import java.time.Duration
 import java.time.Instant
+import java.time.format.DateTimeFormatter
 
 sealed class QuotaFetchException(message: String) : Exception(message) {
     class RateLimited(val retryAfterSeconds: Long?) : QuotaFetchException("HTTP 429 Rate Limited")
@@ -124,9 +127,16 @@ class ClaudeQuotaClient(
     companion object {
         private val parserJson = Json { ignoreUnknownKeys = true }
 
-        fun parseRetryAfterSeconds(rawHeader: String?): Long? {
+        /** Accepts both `Retry-After` forms, seconds and HTTP-date (Windows parity, AD-4). */
+        fun parseRetryAfterSeconds(rawHeader: String?, now: Instant = Instant.now()): Long? {
             val trimmed = rawHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            return trimmed.toLongOrNull()
+            trimmed.toLongOrNull()?.let { return it }
+            return try {
+                val until = Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(trimmed))
+                Duration.between(now, until).seconds.coerceAtLeast(0L)
+            } catch (_: DateTimeException) {
+                null
+            }
         }
 
         fun parseUsageResponse(

@@ -49,6 +49,20 @@ class QuotaParsingAndBackoffTest {
     }
 
     @Test
+    fun retryAfterAcceptsSecondsAndHttpDate() {
+        val now = java.time.Instant.parse("2026-12-07T05:00:00Z")
+        fun parse(raw: String?) = ClaudeQuotaClient.parseRetryAfterSeconds(raw, now)
+
+        assertEquals(120L, parse(" 120 "))
+        assertEquals(0L, parse("0"))
+        assertEquals(300L, parse("Mon, 07 Dec 2026 05:05:00 GMT"))
+        assertEquals(0L, parse("Mon, 07 Dec 2026 04:59:00 GMT"))
+        for (invalid in listOf(null, "", "soon", "2026-12-07T05:05:00Z")) {
+            assertEquals(null, parse(invalid))
+        }
+    }
+
+    @Test
     fun backoffRespectsRetryAfter() {
         val dRetry = QuotaRepository.computeBackoffSeconds(150L)
         assertTrue(dRetry in 150L..165L)

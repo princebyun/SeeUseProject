@@ -21,6 +21,7 @@ import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
 
 /** [userMessage] names the cause for the user (UI_DATA_SPEC.md §7.5); `message` has the details. */
 sealed class QuotaFetchException(message: String, val userMessage: String) : Exception(message) {
@@ -47,7 +48,7 @@ data class ClaudeFetchResult(
 
 /** Reads claude.ai usage with the web session of one account. */
 class ClaudeQuotaClient(
-    private val httpClient: OkHttpClient = OkHttpClient()
+    private val httpClient: OkHttpClient = defaultHttpClient()
 ) {
     /**
      * Polls the saved organization, or looks it up first. When the saved one is refused (`403`) or
@@ -165,6 +166,16 @@ class ClaudeQuotaClient(
 
     companion object {
         private val parserJson = Json { ignoreUnknownKeys = true }
+
+        /**
+         * claude.ai never answers these requests with a redirect. OkHttp would send the session
+         * cookie along to whatever host a redirect names.
+         */
+        internal fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
 
         /** Accepts both `Retry-After` forms, seconds and HTTP-date (Windows parity, AD-4). */
         fun parseRetryAfterSeconds(rawHeader: String?, now: Instant = Instant.now()): Long? {

@@ -344,7 +344,12 @@ impl Drop for InFlightPoll<'_> {
 /// Client for provider requests. It follows the Windows proxy settings and trusts the certificates
 /// of the Windows store besides the bundled ones, because company networks often need both (T27.1).
 fn build_provider_client() -> reqwest::Client {
-    let builder = || reqwest::Client::builder().timeout(Duration::from_secs(20));
+    // No provider answers with a redirect. Following one could send a session to another host.
+    let builder = || {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+    };
     builder()
         .build()
         .or_else(|err| {
@@ -769,7 +774,7 @@ mod tests {
     use crate::models::{QuotaWindow, WindowKind};
     use crate::providers::antigravity::ANTIGRAVITY_NOT_RUNNING_HINT;
     use crate::providers::claude::CLAUDE_CLI_REFRESH_HINT;
-    use crate::test_support::sample_account;
+    use crate::test_support::{sample_account, serve_once};
     use crate::vault::InMemoryVault;
     use tempfile::tempdir;
 
@@ -1345,6 +1350,15 @@ mod tests {
             discover(&mut web, "Claude Pro"),
             ("Claude Max (5x)".to_string(), 100.0)
         );
+    }
+
+    #[tokio::test]
+    async fn provider_requests_do_not_follow_redirects() {
+        let status = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere";
+        let (url, server) = serve_once("/usage", status, "").await;
+        let answer = build_provider_client().get(url).send().await.unwrap();
+        assert_eq!(answer.status().as_u16(), 302);
+        server.await.unwrap();
     }
 
     #[tokio::test]

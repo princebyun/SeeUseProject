@@ -259,7 +259,7 @@ Legend:
 ## Phase 27: Remaining Audit Items
 > User request (2026-12-30): continue with the remaining items of the 2026-12-30 audit in the recommended order. No release task is registered: ask the user before releasing.
 - [x] **T27.1** (M11): Windows: use the Windows proxy settings and certificate store for provider requests.
-- [ ] **T27.2** (N2, N3): Windows & Android: never send the session cookie to another host (no redirects), check the `sessionKey` format before saving, hide the typed key on Android + tests.
+- [x] **T27.2** (N2, N3): Windows & Android: never send the session cookie to another host (no redirects), check the `sessionKey` format before saving, hide the typed key on Android + tests.
 - [ ] **T27.3** (N1): Windows: content security policy, and no app permissions for the remote login window.
 - [ ] **T27.4** (N6): Windows & Android + spec: a temporary block (`403` with an HTML challenge page) retries with backoff instead of counting as an expired login + tests.
 - [ ] **T27.5** (N7): Windows & Android + spec: clock changes neither stop polling nor extend a backoff, and an extreme `Retry-After` is limited + tests.

@@ -10,6 +10,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +40,13 @@ class ClaudeQuotaClientTest {
         TestFixtures.sampleAccount(organizationId = savedOrgId),
         StoredCredential.ClaudeWebCredential(sessionKey = "key")
     )
+
+    @Test
+    fun sessionCookieIsNeverSentToTheTargetOfARedirect() {
+        val http = ClaudeQuotaClient.defaultHttpClient()
+        assertFalse(http.followRedirects)
+        assertFalse(http.followSslRedirects)
+    }
 
     @Test
     fun refusedSavedOrganizationIsLookedUpAgainOnce() = runTest {

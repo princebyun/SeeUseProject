@@ -18,4 +18,18 @@ object ClaudeCookieParser {
         }
         return null
     }
+
+    /**
+     * Reads a `sessionKey` typed or pasted by the user: the value itself or a whole `Cookie`
+     * header (`PROVIDER_SPECS.md` §1.1). `null` when it could not be sent as this cookie.
+     */
+    fun parseTypedSessionKey(raw: String): String? {
+        val value = (extractSessionKey(raw) ?: raw).trim()
+        val isCookieValue = value.all { it in '!'..'~' && it !in "\",;\\" }
+        return value.takeIf {
+            it.startsWith("sk-ant-") && it.length >= MIN_SESSION_KEY_CHARS && isCookieValue
+        }
+    }
+
+    private const val MIN_SESSION_KEY_CHARS = 20
 }

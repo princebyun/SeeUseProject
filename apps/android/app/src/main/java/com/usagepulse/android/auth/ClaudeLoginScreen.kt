@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -100,6 +103,7 @@ fun ClaudeLoginScreen(
                 }
 
                 if (showManualPaste) {
+                    val typedKey = ClaudeCookieParser.parseTypedSessionKey(manualKey)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -111,15 +115,21 @@ fun ClaudeLoginScreen(
                             onValueChange = { manualKey = it },
                             label = { Text("claude.ai sessionKey 쿠키") },
                             singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            isError = manualKey.isNotBlank() && typedKey == null,
+                            supportingText = { Text("sk-ant-로 시작하는 값을 붙여 넣어 주세요.") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
-                            enabled = manualKey.isNotBlank(),
+                            enabled = typedKey != null,
                             onClick = {
-                                onSessionCaptured(
-                                    currentAlias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
-                                    manualKey.trim()
-                                )
+                                typedKey?.let { key ->
+                                    onSessionCaptured(
+                                        currentAlias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
+                                        key
+                                    )
+                                }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {

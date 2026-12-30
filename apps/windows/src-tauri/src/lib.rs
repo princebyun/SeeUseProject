@@ -21,7 +21,7 @@ pub mod widget;
 
 use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
-    launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir,
+    launch_claude_webview_login, parse_typed_session_key, register_claude_web_session, resolve_user_home_dir,
     sweep_leftover_login_profiles, AuthError, DetectedCliCredentials,
 };
 use autostart::{Autostart, TRAY_ONLY_ARG};
@@ -357,8 +357,9 @@ async fn refresh_account_quota(
 fn add_claude_session_account(
     app: AppHandle,
     services: State<'_, AppServices>,
-    input: AddClaudeSessionInput,
+    mut input: AddClaudeSessionInput,
 ) -> Result<ProviderAccount, CommandError> {
+    input.session_key = parse_typed_session_key(&input.session_key)?;
     let saved = register_claude_web_session(input, &services.storage, services.vault.as_ref())?;
     services.on_session_registered(&app, &saved);
     Ok(saved)

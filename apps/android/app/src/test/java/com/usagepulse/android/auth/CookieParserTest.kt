@@ -16,4 +16,16 @@ class CookieParserTest {
         assertNull(ClaudeCookieParser.extractSessionKey("theme=dark; foo=bar"))
         assertNull(ClaudeCookieParser.extractSessionKey(null))
     }
+
+    /** Same cases as `typed_session_key_must_look_like_the_cookie` on Windows. */
+    @Test
+    fun typedSessionKeyMustLookLikeTheCookie() {
+        val key = "sk-ant-sid01-testVALUE_99"
+        for (raw in listOf(key, "  $key\n", "sessionKey=$key", "a=1; sessionKey=$key; b=2")) {
+            assertEquals(raw, key, ClaudeCookieParser.parseTypedSessionKey(raw))
+        }
+        for (raw in listOf("", "sk-ant-", "user@example.com and more", "\"$key\"", "$key x", "${key}가")) {
+            assertNull(raw, ClaudeCookieParser.parseTypedSessionKey(raw))
+        }
+    }
 }

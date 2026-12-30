@@ -19,6 +19,8 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+const MIN_SESSION_KEY_CHARS: usize = 20;
+
 #[derive(Debug, Error)]
 pub enum AuthError {
     #[error("home directory could not be resolved")]
@@ -27,6 +29,8 @@ pub enum AuthError {
     CliFileNotFound(String),
     #[error("invalid credential file format: {0}")]
     InvalidFormat(String),
+    #[error("sessionKey 형식이 아닙니다. claude.ai 쿠키에서 sk-ant-로 시작하는 값을 붙여 넣어 주세요.")]
+    SessionKeyFormat,
     #[error("storage error: {0}")]
     Storage(String),
     #[error("vault error: {0}")]
@@ -259,6 +263,24 @@ pub fn import_gemini_cli_from_home(
         .map_err(|e| AuthError::Storage(e.to_string()))
 }
 
+/// Reads a `sessionKey` typed or pasted by the user: the value itself or a whole `Cookie` header
+/// (`PROVIDER_SPECS.md` §1.1). Refuses anything that could not be sent as this cookie.
+pub fn parse_typed_session_key(raw: &str) -> Result<String, AuthError> {
+    let value = raw
+        .split(';')
+        .find_map(|cookie| cookie.trim().strip_prefix("sessionKey="))
+        .unwrap_or(raw)
+        .trim();
+    let is_cookie_value = value
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && !b"\",;\\".contains(&b));
+    if value.starts_with("sk-ant-") && value.len() >= MIN_SESSION_KEY_CHARS && is_cookie_value {
+        Ok(value.to_string())
+    } else {
+        Err(AuthError::SessionKeyFormat)
+    }
+}
+
 /// Shared registration helper for Claude `web_session` accounts (used by both WebView login and
 /// manual `sessionKey` entry). Without a chosen plan the account starts with the placeholder plan,
 /// which the first successful poll replaces with the detected one. Stores the secret in the vault and cleans it up if storage upsert fails.
@@ -461,6 +483,30 @@ mod tests {
     use crate::vault::{InMemoryVault, VaultError};
     use std::fs;
     use tempfile::tempdir;
+
+    /// Same cases as `typedSessionKeyMustLookLikeTheCookie` on Android.
+    #[test]
+    fn typed_session_key_must_look_like_the_cookie() {
+        let key = "sk-ant-sid01-testVALUE_99";
+        for raw in [
+            key.to_string(),
+            format!("  {key}\n"),
+            format!("sessionKey={key}"),
+            format!("a=1; sessionKey={key}; b=2"),
+        ] {
+            assert_eq!(parse_typed_session_key(&raw).unwrap(), key, "{raw}");
+        }
+        for raw in [
+            String::new(),
+            "sk-ant-".to_string(),
+            "user@example.com and more".to_string(),
+            format!("\"{key}\""),
+            format!("{key} x"),
+            format!("{key}가"),
+        ] {
+            assert!(parse_typed_session_key(&raw).is_err(), "{raw}");
+        }
+    }
 
     #[test]
     fn detects_and_imports_mock_claude_and_read_only_gemini_cli_credentials() {

@@ -30,6 +30,8 @@ Prevents OAuth `429` throttling by querying the first-party web usage endpoint w
      ```
    - Selection rule: Prefer the organization containing `"claude_max"` / `"claude_pro"` / `"chat"` capability (or user-selected `organizationId` if multiple paid orgs exist).
    - Plan (T23.2): taken from `rate_limit_tier` (`20x`, `5x` / `max`, `team`, `pro`), else from the `claude_max` / `claude_pro` capability. When neither names a plan, keep the placeholder instead of guessing.
+   - The session cookie is sent only to `claude.ai`: redirects are never followed, on both platforms (T27.2).
+   - A `sessionKey` typed by the user may be the value or a whole `Cookie` header. It must start with `sk-ant-`, have at least 20 characters and contain only characters allowed in a cookie value; otherwise it is not saved (T27.2).
    - The chosen id is cached per account. A re-login clears it. When usage of the cached organization answers `403` / `404`, list the organizations once more: while the login still belongs to the cached one, report the original refusal; otherwise continue with the best remaining one (T23.2, T23.5).
    - The user can choose another organization on the account card (web sessions only). The choice replaces the cached id and, unless the user edited it, the plan; the previous values and armed reset alerts are dropped and the account is polled at once (T23.5).
    - An answer that arrives after the login or organization of the account changed is discarded (T23.5).

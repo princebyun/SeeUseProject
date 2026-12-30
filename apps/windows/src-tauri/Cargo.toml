@@ -22,7 +22,7 @@ serde_json = "1.0"
 schemars = "0.8"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "cookies"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "system-proxy", "cookies"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.12", features = ["v4", "serde"] }
 keyring = { version = "3.6", features = ["windows-native"] }

@@ -341,14 +341,23 @@ impl Drop for InFlightPoll<'_> {
     }
 }
 
+/// Client for provider requests. It follows the Windows proxy settings and trusts the certificates
+/// of the Windows store besides the bundled ones, because company networks often need both (T27.1).
+fn build_provider_client() -> reqwest::Client {
+    let builder = || reqwest::Client::builder().timeout(Duration::from_secs(20));
+    builder()
+        .build()
+        .or_else(|err| {
+            diagnostics::log(format_args!("Windows certificates not used: {err}"));
+            builder().tls_built_in_native_certs(false).build()
+        })
+        .expect("failed to build reqwest client")
+}
+
 impl QuotaScheduler {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .expect("failed to build reqwest client");
         Self {
-            http,
+            http: build_provider_client(),
             runtime: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashSet::new()),
         }

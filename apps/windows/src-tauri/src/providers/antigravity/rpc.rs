@@ -40,6 +40,7 @@ static HTTPS_LOOPBACK_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLo
 /// Standard loopback HTTP client (no TLS bypass) preferred for Antigravity `httpPort`.
 pub fn build_plain_loopback_client() -> Result<reqwest::Client, ProviderFetchError> {
     reqwest::Client::builder()
+        .tls_built_in_root_certs(false)
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
@@ -51,6 +52,7 @@ pub fn build_plain_loopback_client() -> Result<reqwest::Client, ProviderFetchErr
 pub fn build_https_loopback_client() -> Result<reqwest::Client, ProviderFetchError> {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
+        .tls_built_in_root_certs(false)
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()

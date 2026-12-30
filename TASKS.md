@@ -255,3 +255,15 @@ Legend:
 ## Phase 26: v0.2.14 Release
 > The user approved this release on 2026-12-30.
 - [x] **T26.1**: Release `v0.2.14` (Android `versionCode = 16`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.13` files per Release Cleanup Rule, and report them.
+
+## Phase 27: Remaining Audit Items
+> User request (2026-12-30): continue with the remaining items of the 2026-12-30 audit in the recommended order. No release task is registered: ask the user before releasing.
+- [x] **T27.1** (M11): Windows: use the Windows proxy settings and certificate store for provider requests.
+- [ ] **T27.2** (N2, N3): Windows & Android: never send the session cookie to another host (no redirects), check the `sessionKey` format before saving, hide the typed key on Android + tests.
+- [ ] **T27.3** (N1): Windows: content security policy, and no app permissions for the remote login window.
+- [ ] **T27.4** (N6): Windows & Android + spec: a temporary block (`403` with an HTML challenge page) retries with backoff instead of counting as an expired login + tests.
+- [ ] **T27.5** (N7): Windows & Android + spec: clock changes neither stop polling nor extend a backoff, and an extreme `Retry-After` is limited + tests.
+- [ ] **T27.6** (N10, N13, N14): Windows: remove unused dependencies and OAuth credential formats, reload once after an account change, cache the Gemini plan lookup + tests.
+- [ ] **T27.7**: Android: login screen with progress, error and retry; keeps its state on rotation; only sign-in hosts are allowed and the web session is cleared on close + tests.
+- [ ] **T27.8** (O4, N4): Android: own release signing key (kept outside the repository) and code shrinking. Installed apps must be reinstalled once.
+- [ ] **T27.9** (P5, N4): Android: separate storage for accounts, snapshots, settings and alert keys; replace the discontinued `security-crypto` library with Android Keystore AES-GCM + tests.

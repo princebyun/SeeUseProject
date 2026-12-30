@@ -239,7 +239,96 @@ pub async fn read_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::serve_once;
     use reqwest::header::{HeaderValue, RETRY_AFTER};
+
+    const REMOTE: StatusPolicy = StatusPolicy {
+        unauthorized: UnauthorizedAction::AuthExpired,
+        honor_429: true,
+        error_prefix: None,
+        connect_as_not_running: None,
+    };
+    const LOCAL: StatusPolicy = StatusPolicy {
+        unauthorized: UnauthorizedAction::SourceNotRunning("run the CLI"),
+        honor_429: false,
+        error_prefix: Some("local"),
+        connect_as_not_running: Some("not running"),
+    };
+
+    fn no_proxy_client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    /// Error of one request answered with `status_line`, and the state it puts the account in.
+    async fn failure(
+        policy: &StatusPolicy,
+        status_line: &'static str,
+    ) -> (ProviderFetchError, ErrorDisposition) {
+        let (url, server) = serve_once("/", status_line, "{}").await;
+        let err = send_checked(no_proxy_client().get(url), policy, None)
+            .await
+            .expect_err(status_line);
+        server.await.unwrap();
+        let disposition = err.disposition().0;
+        (err, disposition)
+    }
+
+    fn backoff(status: AuthStatus, retry_after_seconds: Option<u64>) -> ErrorDisposition {
+        ErrorDisposition::Backoff {
+            status,
+            retry_after_seconds,
+        }
+    }
+
+    #[tokio::test]
+    async fn every_http_failure_maps_to_one_account_state() {
+        let error = backoff(AuthStatus::Error, None);
+        let limited = |after| backoff(AuthStatus::RateLimited, after);
+        for (status_line, expected) in [
+            ("HTTP/1.1 401 Unauthorized", ErrorDisposition::AuthExpired),
+            ("HTTP/1.1 403 Forbidden", ErrorDisposition::AuthExpired),
+            ("HTTP/1.1 404 Not Found", error),
+            ("HTTP/1.1 429 Too Many Requests", limited(None)),
+            ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120", limited(Some(120))),
+            // The server's own errors never use `Retry-After`.
+            ("HTTP/1.1 500 Internal Server Error", error),
+            ("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 900", error),
+        ] {
+            assert_eq!(failure(&REMOTE, status_line).await.1, expected, "{status_line}");
+        }
+
+        // A local source refuses its own token: the user has to start the tool, not log in again.
+        let (err, disposition) = failure(&LOCAL, "HTTP/1.1 401 Unauthorized").await;
+        assert_eq!(disposition, ErrorDisposition::LocalSourceHint);
+        assert_eq!(err.disposition().1, "run the CLI");
+        let (err, _) = failure(&LOCAL, "HTTP/1.1 429 Too Many Requests").await;
+        assert!(matches!(
+            err,
+            ProviderFetchError::UnexpectedStatus { code: 429, .. }
+        ));
+        assert!(err.to_string().contains("local HTTP 429"));
+    }
+
+    #[tokio::test]
+    async fn refused_connection_is_a_hint_for_local_sources_and_never_shows_the_secret() {
+        // A port that was free a moment ago: nothing listens on it any more.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/?key=top-secret", listener.local_addr().unwrap());
+        drop(listener);
+        let http = no_proxy_client();
+
+        let err = send_checked(http.get(&url), &LOCAL, None).await.unwrap_err();
+        assert_eq!(
+            err.disposition(),
+            (ErrorDisposition::LocalSourceHint, "not running".to_string())
+        );
+
+        let err = send_checked(http.get(&url), &REMOTE, Some("top-secret"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.disposition().0, backoff(AuthStatus::Error, None));
+        assert!(!err.to_string().contains("top-secret"), "{err}");
+    }
 
     #[test]
     fn parses_retry_after_and_computes_bounded_backoff() {

@@ -1,0 +1,144 @@
+package com.usagepulse.android.data
+
+import com.usagepulse.android.TestFixtures
+import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.ProviderAccount
+import com.usagepulse.android.core.ResetTimeFormatter
+import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.IOException
+import java.time.Instant
+
+/** Transitions between the account states of `PROVIDER_SPECS.md` §3, driven by a fake clock. */
+class QuotaRepositoryStateTest {
+    private var nowMs = Instant.parse("2026-12-10T01:00:00Z").toEpochMilli()
+    private var requests = 0
+
+    /** Answer of the next requests: a status code, or `null` for a broken connection. */
+    private var answer: Int? = 200
+    private var retryAfter: String? = null
+
+    private val store = TestFixtures.createStore().store
+    private val repository = QuotaRepository(
+        store = store,
+        claudeClient = ClaudeQuotaClient(
+            OkHttpClient.Builder().addInterceptor { chain ->
+                requests += 1
+                val code = answer ?: throw IOException("connection reset")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("test")
+                    .apply { retryAfter?.let { header("Retry-After", it) } }
+                    .body(USAGE.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }.build()
+        ),
+        clock = { nowMs }
+    )
+
+    private val account: ProviderAccount get() = store.accountsFlow.value.single()
+    private val snapshot get() = store.snapshotsFlow.value.getValue(account.accountId)
+
+    @Before
+    fun connectAccount() {
+        store.upsertAccountWithCredential(
+            TestFixtures.sampleAccount(organizationId = "org-1"),
+            StoredCredential.ClaudeWebCredential("key")
+        )
+    }
+
+    /** Returns whether a request was sent. The polling interval is left out: only the state decides. */
+    private suspend fun poll(isManual: Boolean, afterSeconds: Long = 60): Boolean {
+        nowMs += afterSeconds * 1000
+        val before = requests
+        repository.refreshAll(isManual, bypassIntervalGate = true)
+        return requests > before
+    }
+
+    private fun backoffSeconds(): Long =
+        (ResetTimeFormatter.parseIsoInstant(account.backoffUntil)!!.toEpochMilli() - nowMs) / 1000
+
+    @Test
+    fun serverErrorKeepsTheLastValuesAndRetriesAfterAFixedDelay() = runTest {
+        assertTrue(poll(isManual = false))
+        assertEquals(AuthStatus.ACTIVE, account.authStatus)
+
+        for (failure in listOf(500, 404, null)) {
+            answer = failure
+            retryAfter = "3600" // Only honored for 429.
+            assertTrue("$failure", poll(isManual = false, afterSeconds = 120))
+            assertEquals(AuthStatus.ERROR, account.authStatus)
+            assertTrue("$failure", backoffSeconds() in 60..75)
+            assertTrue(snapshot.isStale)
+            assertEquals(20.0, snapshot.windows.single().usedPercent, 0.01)
+
+            // The automatic poll waits for the backoff.
+            assertFalse(poll(isManual = false, afterSeconds = 30))
+        }
+
+        // A manual refresh does not wait, and success clears every trace of the failure.
+        answer = 200
+        assertTrue(poll(isManual = true, afterSeconds = 1))
+        assertEquals(AuthStatus.ACTIVE, account.authStatus)
+        assertNull(account.backoffUntil)
+        assertFalse(snapshot.isStale)
+        assertNull(snapshot.errorMessage)
+    }
+
+    @Test
+    fun rateLimitHoldsBackManualRefreshesToo() = runTest {
+        answer = 429
+        retryAfter = "300"
+        assertTrue(poll(isManual = false))
+        assertEquals(AuthStatus.RATE_LIMITED, account.authStatus)
+        assertTrue(backoffSeconds() in 300..315)
+
+        answer = 200
+        assertFalse(poll(isManual = true, afterSeconds = 200))
+        assertFalse(poll(isManual = false, afterSeconds = 60))
+        assertEquals(AuthStatus.RATE_LIMITED, account.authStatus)
+        assertTrue(poll(isManual = false, afterSeconds = 60))
+        assertEquals(AuthStatus.ACTIVE, account.authStatus)
+    }
+
+    @Test
+    fun expiredLoginStopsAutomaticPollsUntilAManualRefreshSucceeds() = runTest {
+        answer = 401
+        assertTrue(poll(isManual = false))
+        assertEquals(AuthStatus.AUTH_EXPIRED, account.authStatus)
+        assertNull(account.backoffUntil)
+
+        answer = 200
+        assertFalse(poll(isManual = false, afterSeconds = 3600))
+        assertTrue(poll(isManual = true))
+        assertEquals(AuthStatus.ACTIVE, account.authStatus)
+    }
+
+    @Test
+    fun manualRefreshHasACooldownAndPausedAccountsAreNeverPolled() = runTest {
+        assertTrue(poll(isManual = true))
+        assertFalse(poll(isManual = true, afterSeconds = 14))
+        assertTrue(poll(isManual = true, afterSeconds = 1))
+
+        store.updateAccountIfPresent(account.accountId) { it.copy(enabled = false) }
+        assertFalse(poll(isManual = true))
+        assertFalse(poll(isManual = false))
+    }
+
+    private companion object {
+        const val USAGE =
+            """{"five_hour":{"utilization":20.0,"resets_at":"2026-12-10T10:00:00Z"}}"""
+    }
+}

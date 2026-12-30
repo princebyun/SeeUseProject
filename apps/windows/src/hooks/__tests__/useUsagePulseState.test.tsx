@@ -1,9 +1,10 @@
 import { act } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, type MountedHarness } from "../../components/__tests__/testHelpers";
 import { DEFAULT_SETTINGS } from "../../services/tauriBridge";
-import type { AppSettings } from "../../types/models";
+import { TAURI_EVENTS, type AppSettings } from "../../types/models";
 import { useUsagePulseState, type UsagePulseState } from "../useUsagePulseState";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -117,6 +118,48 @@ describe("useUsagePulseState settings", () => {
     await act(async () => pulse.runAction(pulse.triggerRefreshAll));
     expect(pulse.actionStatus?.text).toBe("backend stopped");
     expect(pulse.isRefreshing).toBe(false);
+  });
+
+  it("applies events of the backend and keeps token values when a later scan fails", async () => {
+    const handlers = new Map<string, (event: { payload: unknown }) => void>();
+    vi.mocked(listen).mockImplementation(async (name, handler) => {
+      handlers.set(name, handler as (event: { payload: unknown }) => void);
+      return () => handlers.delete(name);
+    });
+    const emit = (name: string, payload: unknown) =>
+      act(async () => handlers.get(name)?.({ payload }));
+    let scan: Handler = () => ({ selectedMonthKey: "2026-12" });
+    const months: unknown[] = [];
+    mockBackend({
+      get_persisted_state: pending,
+      get_local_token_analytics: (args) => {
+        months.push(args?.monthKey);
+        return scan();
+      },
+    });
+    await renderHook();
+    expect(pulse.accountsReady).toBe(false);
+
+    const account = { accountId: "a", alias: "Work" };
+    await emit(TAURI_EVENTS.QUOTAS_UPDATED, {
+      accounts: [account],
+      snapshots: {},
+      settings: SAVED,
+    });
+    expect(pulse.accountsReady).toBe(true);
+    expect(pulse.accounts).toEqual([account]);
+    await emit(TAURI_EVENTS.POLL_STATUS_UPDATED, [{ accountId: "a", pollState: "paused" }]);
+    expect(pulse.pollStatuses.a.pollState).toBe("paused");
+
+    scan = () => {
+      throw new Error("log unreadable");
+    };
+    await act(async () => pulse.selectTokenMonth("2026-10"));
+    expect(months.at(-1)).toBe("2026-10");
+    expect(pulse.tokenAnalyticsError).toContain("log unreadable");
+    expect(pulse.tokenAnalytics?.selectedMonthKey).toBe("2026-12");
+
+    vi.mocked(listen).mockResolvedValue(() => {});
   });
 
   it("sends only the changed fields and keeps the backend's merged result", async () => {

@@ -17,7 +17,8 @@ import kotlin.random.Random
 
 class QuotaRepository(
     val store: SecureAccountStore,
-    private val claudeClient: ClaudeQuotaClient = ClaudeQuotaClient()
+    private val claudeClient: ClaudeQuotaClient = ClaudeQuotaClient(),
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     private data class RuntimePollMeta(
         var lastAttemptEpochMs: Long = 0L,
@@ -39,7 +40,7 @@ class QuotaRepository(
     ): List<AccountQuotaSnapshot> {
         val accounts = store.accountsFlow.value
         val intervalMs = store.settingsFlow.value.pollingIntervalMs
-        val nowMs = System.currentTimeMillis()
+        val nowMs = clock()
         val updated = mutableListOf<AccountQuotaSnapshot>()
 
         for (account in accounts) {
@@ -118,7 +119,7 @@ class QuotaRepository(
         if (!account.enabled || account.provider != ProviderType.CLAUDE) return null
         if (!isManual && account.authStatus == AuthStatus.AUTH_EXPIRED) return null
 
-        val nowMs = System.currentTimeMillis()
+        val nowMs = clock()
         val honorBackoff = !isManual || account.authStatus == AuthStatus.RATE_LIMITED
         if (honorBackoff && !account.backoffUntil.isNullOrBlank()) {
             val untilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)

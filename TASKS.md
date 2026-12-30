@@ -277,5 +277,5 @@ Legend:
 ## Phase 29: Leftovers of the 2026-12-30 Audit
 > User request (2026-12-30): fix the three leftovers reported after Phase 27, in the recommended order. No release task is registered: ask the user before releasing.
 - [x] **T29.1**: Windows: a Credential Manager that does not answer is a temporary failure with backoff, not an expired login (same rule as Android T27.9) + spec + tests.
-- [ ] **T29.2**: Android: reset alerts that became due while the device was off or the app was not running are shown at the next app start, and alarms of later resets are set again without waiting for a poll + spec + tests.
+- [x] **T29.2**: Android: reset alerts that became due while the device was off or the app was not running are shown at the next app start, and alarms of later resets are set again without waiting for a poll + spec + tests.
 - [ ] **T29.3**: Windows: the uninstaller also removes the saved Claude logins from the Credential Manager when the user chooses to delete the application data + README + tests.

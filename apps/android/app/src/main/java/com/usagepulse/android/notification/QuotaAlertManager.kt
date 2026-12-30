@@ -97,10 +97,35 @@ object QuotaAlertEvaluator {
         window: QuotaWindow,
         snapshot: AccountQuotaSnapshot
     ): Boolean {
-        if (snapshot.isStale) return false
-        if (ThresholdEvaluator.evaluate(window.usedPercent) == ThresholdLevel.NORMAL) return false
-        if (isWindowSuppressedByWeeklyCap(window, snapshot)) return false
-        return true
+        return !snapshot.isStale && deservesResetAlert(window, snapshot)
+    }
+
+    private fun deservesResetAlert(window: QuotaWindow, snapshot: AccountQuotaSnapshot): Boolean =
+        ThresholdEvaluator.evaluate(window.usedPercent) != ThresholdLevel.NORMAL &&
+            !isWindowSuppressedByWeeklyCap(window, snapshot)
+
+    /**
+     * Windows of the saved [snapshot] whose reset alarm must be set again, because Android forgets
+     * alarms when the device restarts or the app is force-stopped (`UI_DATA_SPEC.md` §8.4). Resets
+     * of the last day that were not announced are included. A stale snapshot counts too: its values
+     * are the last fresh ones.
+     */
+    fun resetAlarmsToRestore(
+        account: ProviderAccount,
+        snapshot: AccountQuotaSnapshot,
+        nowEpochMs: Long,
+        hasAlertFired: (String) -> Boolean
+    ): List<QuotaWindow> {
+        if (!account.enabled) return emptyList()
+        return snapshot.windows.filter { win ->
+            val resetMs = ResetTimeFormatter.parseIsoInstant(win.resetsAt)?.toEpochMilli()
+            resetMs != null &&
+                resetMs >= nowEpochMs - AlertKeys.RETENTION_MS &&
+                deservesResetAlert(win, snapshot) &&
+                !hasAlertFired(
+                    QuotaAlertManager.buildResetDedupKey(account.accountId, win.windowId, win.resetsAt)
+                )
+        }
     }
 
     private fun thresholdDedupKey(accountId: String, window: QuotaWindow, percent: Int): String {
@@ -246,28 +271,53 @@ object QuotaAlertManager {
             val triggerAtMs = resetInstant.toEpochMilli()
             if (triggerAtMs <= nowMs + 5_000L) continue
 
-            val resetDedupKey = buildResetDedupKey(account.accountId, win.windowId, win.resetsAt)
-            val intent = Intent(context, QuotaResetReceiver::class.java).apply {
-                action = QuotaResetReceiver.ACTION_QUOTA_RESET_COMPLETED
-                putExtra(QuotaResetReceiver.EXTRA_DEDUP_KEY, resetDedupKey)
-                putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ID, account.accountId)
-                putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ALIAS, account.alias)
-                putExtra(QuotaResetReceiver.EXTRA_PROVIDER_TITLE, account.provider.displayTitle)
-                putExtra(QuotaResetReceiver.EXTRA_WINDOW_LABEL, win.label)
-                putExtra(QuotaResetReceiver.EXTRA_WINDOW_KIND, win.windowKind.name)
-            }
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                resetDedupKey.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerAtMs,
-                pendingIntent
-            )
+            setResetAlarm(context, alarmManager, account, win, triggerAtMs)
         }
+    }
+
+    /**
+     * Sets the alarms of the saved snapshots again. Android fires one whose time has passed at
+     * once, so [QuotaResetReceiver] also announces the resets that were missed.
+     */
+    fun restoreResetAlarms(context: Context) {
+        val store = SecureAccountStore.getInstance(context)
+        if (!store.settingsFlow.value.resetCompletedAlertsEnabled) return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val nowMs = System.currentTimeMillis()
+        for (account in store.accountsFlow.value) {
+            val snapshot = store.snapshotsFlow.value[account.accountId] ?: continue
+            QuotaAlertEvaluator.resetAlarmsToRestore(account, snapshot, nowMs, store::hasAlertFired)
+                .forEach { win ->
+                    val resetInstant = ResetTimeFormatter.parseIsoInstant(win.resetsAt) ?: return@forEach
+                    setResetAlarm(context, alarmManager, account, win, resetInstant.toEpochMilli())
+                }
+        }
+    }
+
+    private fun setResetAlarm(
+        context: Context,
+        alarmManager: AlarmManager,
+        account: ProviderAccount,
+        window: QuotaWindow,
+        triggerAtMs: Long
+    ) {
+        val resetDedupKey = buildResetDedupKey(account.accountId, window.windowId, window.resetsAt)
+        val intent = Intent(context, QuotaResetReceiver::class.java).apply {
+            action = QuotaResetReceiver.ACTION_QUOTA_RESET_COMPLETED
+            putExtra(QuotaResetReceiver.EXTRA_DEDUP_KEY, resetDedupKey)
+            putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ID, account.accountId)
+            putExtra(QuotaResetReceiver.EXTRA_ACCOUNT_ALIAS, account.alias)
+            putExtra(QuotaResetReceiver.EXTRA_PROVIDER_TITLE, account.provider.displayTitle)
+            putExtra(QuotaResetReceiver.EXTRA_WINDOW_LABEL, window.label)
+            putExtra(QuotaResetReceiver.EXTRA_WINDOW_KIND, window.windowKind.name)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            resetDedupKey.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
     }
 
     /**

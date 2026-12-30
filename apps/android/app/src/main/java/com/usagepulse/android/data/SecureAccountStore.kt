@@ -45,7 +45,7 @@ class SecureAccountStore(
         val finished = files.alerts.keys().filter { key ->
             val resetMs = ResetTimeFormatter.parseIsoInstant(AlertKeys.resetTimeOf(key))
                 ?.toEpochMilli()
-            resetMs != null && resetMs < nowEpochMs - ALERT_KEY_RETENTION_MS
+            resetMs != null && resetMs < nowEpochMs - AlertKeys.RETENTION_MS
         }
         if (finished.isNotEmpty()) files.alerts.removeAll(finished)
     }
@@ -239,7 +239,6 @@ class SecureAccountStore(
     }
 
     companion object {
-        private const val ALERT_KEY_RETENTION_MS = 24 * 60 * 60_000L
         private const val KEY_ACCOUNTS = "accounts_v1"
         private const val KEY_SNAPSHOTS = "snapshots_v1"
         private const val KEY_SETTINGS = "settings_v1"

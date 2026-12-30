@@ -35,6 +35,8 @@ object QuotaSyncCoordinator {
         repository.onPostRefreshHook = { snapshots ->
             QuotaAlertManager.processUpdatedSnapshots(appCtx, snapshots)
         }
+        // Before the first poll, which replaces the values of the finished cycles.
+        runIsolated(TAG, "Reset alarms") { QuotaAlertManager.restoreResetAlarms(appCtx) }
         QuotaSyncWorker.schedulePeriodicSync(appCtx)
     }
 

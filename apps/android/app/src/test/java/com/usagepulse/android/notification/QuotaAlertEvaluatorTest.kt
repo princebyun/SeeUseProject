@@ -127,6 +127,47 @@ class QuotaAlertEvaluatorTest {
     }
 
     @Test
+    fun restoresAlarmsOfLaterAndOfRecentlyMissedResets() {
+        val account = TestFixtures.sampleAccount()
+        val nowMs = Instant.parse("2026-12-10T12:00:00Z").toEpochMilli()
+        val fired = mutableSetOf<String>()
+        fun window(id: String, used: Double, resetsAt: String?, kind: WindowKind = WindowKind.WEEKLY_7D) =
+            QuotaWindow.fromUsed(id, id, id, kind, used, resetsAt, modelTag = id)
+        // Stale, as after a start without a network.
+        val snapshot = TestFixtures.sampleSnapshot(
+            isStale = true,
+            windows = listOf(
+                window("later", 72.0, "2026-12-10T15:00:00Z"),
+                window("missed", 91.0, "2026-12-10T03:00:00Z"),
+                window("day_old", 91.0, "2026-12-09T12:00:00Z"),
+                window("too_old", 91.0, "2026-12-09T11:59:00Z"),
+                window("low", 69.0, "2026-12-10T03:00:00Z"),
+                window("extra", 95.0, null, WindowKind.MONTHLY_EXTRA)
+            )
+        )
+        fun restored(from: AccountQuotaSnapshot = snapshot, enabled: Boolean = true) =
+            QuotaAlertEvaluator
+                .resetAlarmsToRestore(account.copy(enabled = enabled), from, nowMs) { it in fired }
+                .map { it.windowId }
+
+        assertEquals(listOf("later", "missed", "day_old"), restored())
+        assertTrue(restored(enabled = false).isEmpty())
+
+        // An announced reset is not announced again after the next start.
+        fired += QuotaAlertManager.buildResetDedupKey("c-1", "missed", "2026-12-10T03:00:00Z")
+        assertEquals(listOf("later", "day_old"), restored())
+
+        // While the weekly limit is used up, a 5h reset does not help the user.
+        val weeklyUsedUp = snapshot.copy(
+            windows = listOf(
+                window("five_hour", 90.0, "2026-12-10T10:00:00Z", WindowKind.ROLLING_5H),
+                window("seven_day", 100.0, "2026-12-12T10:00:00Z")
+            )
+        )
+        assertEquals(listOf("seven_day"), restored(from = weeklyUsedUp))
+    }
+
+    @Test
     fun suppresses5hThresholdAndResetAlertsWhenAccountWeeklyCapIs100Percent() {
         val acct = TestFixtures.sampleAccount(accountId = "c-1", alias = "Personal")
         val nowMs = Instant.parse("2026-12-07T05:48:00Z").toEpochMilli()

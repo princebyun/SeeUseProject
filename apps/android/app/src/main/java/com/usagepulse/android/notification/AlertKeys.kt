@@ -4,6 +4,9 @@ import com.usagepulse.android.core.ResetTimeFormatter
 
 /** Reads the reset time inside `[reset_done:]<account>:<window>:<resetsAt>[:<percent>]` keys. */
 object AlertKeys {
+    /** How long a finished cycle is remembered. An older reset is no longer announced either. */
+    const val RETENTION_MS = 24 * 60 * 60_000L
+
     private val CYCLE_KEY =
         Regex("""^((?:reset_done:)?[^:]+:[^:]+:)(\d{4}-\d{2}-\d{2}T.+?)(:(?:70|85))?$""")
 

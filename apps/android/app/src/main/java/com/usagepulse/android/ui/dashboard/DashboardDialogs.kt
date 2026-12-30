@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -165,6 +166,30 @@ internal fun OrganizationDialog(
 }
 
 @Composable
+private fun PollingIntervalRow(settings: AndroidAppSettings, onSelect: (Long) -> Unit) {
+    Column {
+        Text("자동 갱신 주기", style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AndroidAppSettings.POLLING_INTERVAL_OPTIONS_SECONDS.forEach { seconds ->
+                FilterChip(
+                    selected = settings.pollingIntervalSeconds == seconds,
+                    onClick = { onSelect(seconds) },
+                    enabled = settings.statusBarEnabled,
+                    label = { Text("${seconds / 60}분") }
+                )
+            }
+        }
+        if (!settings.statusBarEnabled) {
+            Text(
+                text = "상태 표시줄 표시를 끄면 약 15분마다 갱신합니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 internal fun MobileSettingsDialog(
     settings: AndroidAppSettings,
     onUpdate: (AndroidAppSettings) -> Unit,
@@ -179,6 +204,11 @@ internal fun MobileSettingsDialog(
                     label = "상단 상태 표시줄 실시간 % 표시",
                     checked = settings.statusBarEnabled,
                     onCheckedChange = { onUpdate(settings.copy(statusBarEnabled = it)) }
+                )
+
+                PollingIntervalRow(
+                    settings = settings,
+                    onSelect = { onUpdate(settings.copy(pollingIntervalSeconds = it)) }
                 )
 
                 SettingSwitchRow(

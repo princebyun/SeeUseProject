@@ -331,6 +331,10 @@ The widgets have room for a few values only, so they must never hide the limit t
 - **4x2**: every enabled account (scrollable) with two windows: the most critical one and the first other one, in their usual order.
 - Without any current window, the first windows are shown as before.
 
+### 7.7 Polling Interval on Android (T25.4)
+- The settings offer `1분`, `3분` (default) and `5분` for `pollingIntervalSeconds`. The interval counts from the last poll, so a new selection applies at once. Backoff and the floor of `PROVIDER_SPECS.md` §3 still apply.
+- It is used while the status bar service runs. With the status bar turned off Android allows only a background sync about every 15 minutes: the choices are disabled and the settings say `상태 표시줄 표시를 끄면 약 15분마다 갱신합니다.`
+
 ---
 
 ## 8. Cross-Platform Alert Rules (Phase 19)

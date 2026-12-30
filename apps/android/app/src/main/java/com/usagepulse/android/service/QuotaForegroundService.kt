@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -24,6 +25,7 @@ import com.usagepulse.android.core.RefreshStatusFormatter
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
+import com.usagepulse.android.core.awaitNextPoll
 import com.usagepulse.android.core.runIsolated
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.notification.NotificationChannels
@@ -38,6 +40,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -134,7 +137,11 @@ class QuotaForegroundService : Service() {
                 runIsolated(TAG, "Polling cycle") {
                     QuotaSyncCoordinator.refreshAll(applicationContext, isManual = false)
                 }
-                delay(store.settingsFlow.value.pollingIntervalMs)
+                awaitNextPoll(
+                    intervalMs = store.settingsFlow.map { it.pollingIntervalMs },
+                    lastPollMs = SystemClock.elapsedRealtime(),
+                    clock = SystemClock::elapsedRealtime
+                )
             }
         }
     }

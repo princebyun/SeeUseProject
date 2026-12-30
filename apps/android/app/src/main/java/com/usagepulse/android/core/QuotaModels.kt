@@ -245,5 +245,8 @@ data class AndroidAppSettings(
     companion object {
         const val DEFAULT_POLLING_INTERVAL_SECONDS = 180L
         const val MIN_POLLING_INTERVAL_SECONDS = 60L
+
+        /** Choices in the settings (UI_DATA_SPEC.md §7.7). */
+        val POLLING_INTERVAL_OPTIONS_SECONDS = listOf(60L, 180L, 300L)
     }
 }

@@ -22,6 +22,8 @@ interface TokenAnalyticsPanelProps {
   onSelectMonth?: (monthKey: string | null) => void;
   onRetry?: () => void;
   usdToKrwRate: number;
+  /** Date of the price table (`YYYY-MM-DD`). */
+  pricingUpdatedAt?: string;
   onOpenPricingModal: () => void;
 }
 
@@ -80,6 +82,7 @@ export function TokenAnalyticsPanel({
   onSelectMonth,
   onRetry,
   usdToKrwRate,
+  pricingUpdatedAt,
   onOpenPricingModal,
 }: TokenAnalyticsPanelProps) {
   const bars = analytics?.dailyBars7d ?? [];
@@ -122,6 +125,7 @@ export function TokenAnalyticsPanel({
               $1 = ₩{Math.round(usdToKrwRate).toLocaleString("ko-KR")}
             </span>{" "}
             (Thinking 토큰은 출력 단가 합산)
+            {pricingUpdatedAt && ` · 단가표 기준일 ${pricingUpdatedAt}`}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500">
             ※ 다른 기기와 연동되지 않으며, 현재 장비에서 사용한 로컬 토큰만 집계·환산합니다.
@@ -314,6 +318,14 @@ export function TokenAnalyticsPanel({
                       <span className="truncate font-medium text-slate-100">
                         {m.displayName}
                       </span>
+                      {m.isEstimatedRate && (
+                        <span
+                          title={`단가표에 없는 모델이라 ${PROVIDER_META[m.provider].label} 기본 단가로 계산했습니다. 실제 금액과 다를 수 있습니다.`}
+                          className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 text-[10px] font-medium text-amber-300"
+                        >
+                          추정 단가
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-[11px] tabular-nums text-slate-500">
                       In {formatTokenCount(m.tokens.inputTokens)} · Out+Think{" "}

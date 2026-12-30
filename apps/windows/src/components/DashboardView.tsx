@@ -333,6 +333,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
           onSelectMonth={selectTokenMonth}
           onRetry={() => void refreshTokenAnalytics()}
           usdToKrwRate={settings.usdToKrwRate}
+          pricingUpdatedAt={pricingCatalog?.updatedAt}
           onOpenPricingModal={() => setPricingModalOpen(true)}
         />
       </div>

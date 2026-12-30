@@ -119,6 +119,8 @@ pub struct ModelTokenCostSummary {
     pub tokens: TokenBucket,
     pub cost_usd: f64,
     pub cost_krw: f64,
+    /// The price table does not know the model, so its cost uses the provider's fallback price.
+    pub is_estimated_rate: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -196,6 +198,8 @@ pub struct EffectiveModelRates {
     pub canonical_id: String,
     pub display_name: String,
     pub rates: RateCard,
+    /// Fallback price: neither the catalog nor the user has one for this model.
+    pub is_estimated: bool,
 }
 
 fn is_boundary_char(b: u8) -> bool {
@@ -310,6 +314,7 @@ pub fn resolve_effective_rates(
             canonical_id: entry.id.clone(),
             display_name: entry.display_name.clone(),
             rates: entry.rates,
+            is_estimated: false,
         }
     } else {
         let fb = match provider {
@@ -320,6 +325,7 @@ pub fn resolve_effective_rates(
             canonical_id: raw_model_id.to_string(),
             display_name: raw_model_id.to_string(),
             rates: fb,
+            is_estimated: true,
         }
     };
 
@@ -328,6 +334,7 @@ pub fn resolve_effective_rates(
         .or_else(|| overrides.get(raw_model_id))
     {
         resolved.rates.apply_override(ov);
+        resolved.is_estimated = false;
     }
 
     resolved
@@ -485,6 +492,7 @@ pub fn build_local_token_analytics(
                 tokens: TokenBucket::default(),
                 cost_usd: 0.0,
                 cost_krw: 0.0,
+                is_estimated_rate: rates.is_estimated,
             });
         entry.tokens.add_assign(&bucket);
         entry.cost_usd += usd;
@@ -743,6 +751,7 @@ mod tests {
         for &(raw_id, expected_id, exp_in, exp_out, exp_cw, exp_cr) in cases {
             let resolved = resolve_effective_rates(&catalog, &overrides, raw_id, ProviderType::Claude);
             assert_eq!(resolved.canonical_id, expected_id, "model={raw_id}");
+            assert!(!resolved.is_estimated, "model={raw_id}");
             assert_eq!(resolved.rates.input_per_million_usd, exp_in, "in model={raw_id}");
             assert_eq!(resolved.rates.output_per_million_usd, exp_out, "out model={raw_id}");
             assert_eq!(resolved.rates.cache_write_per_million_usd, exp_cw, "cw model={raw_id}");
@@ -762,6 +771,7 @@ mod tests {
         ] {
             let fb = resolve_effective_rates(&catalog, &overrides, unknown, ProviderType::Claude);
             assert_eq!(fb.canonical_id, unknown, "unknown model should fall back: {unknown}");
+            assert!(fb.is_estimated, "model={unknown}");
             assert_eq!(
                 fb.rates.input_per_million_usd,
                 catalog.fallback_pricing.claude.input_per_million_usd

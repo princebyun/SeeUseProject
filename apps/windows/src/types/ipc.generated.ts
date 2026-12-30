@@ -221,6 +221,7 @@ export interface ModelTokenCostSummary {
   costKrw: number;
   costUsd: number;
   displayName: string;
+  isEstimatedRate: boolean;
   modelId: string;
   provider: ProviderType;
   tokens: TokenBucket;

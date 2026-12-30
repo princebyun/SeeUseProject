@@ -194,6 +194,16 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
           ).tokens,
           costUsd: 30.0,
           costKrw: 42_600,
+          isEstimatedRate: false,
+        },
+        {
+          modelId: "claude-opus-9",
+          displayName: "claude-opus-9",
+          provider: "claude",
+          tokens: makePeriod({ inputTokens: 1_000 }, 1.0, 1_420).tokens,
+          costUsd: 1.0,
+          costKrw: 1_420,
+          isEstimatedRate: true,
         },
       ],
       monthlySubscriptionTotalUsd: 100,
@@ -204,6 +214,7 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
       <TokenAnalyticsPanel
         analytics={mockAnalytics}
         usdToKrwRate={1420}
+        pricingUpdatedAt="2026-12-30"
         onOpenPricingModal={() => {}}
       />,
     );
@@ -213,6 +224,10 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     expect(text).toContain("$342.00");
     expect(text).toContain("₩485,640");
     expect(text).toContain("Gemini 4 Carbon");
+    expect(text).toContain("단가표 기준일 2026-12-30");
+    // Only the model that is missing from the price table is marked.
+    expect(text.match(/추정 단가/g)).toHaveLength(1);
+    expect(text).toContain("claude-opus-9추정 단가");
     expect(text).toContain(
       "다른 기기와 연동되지 않으며, 현재 장비에서 사용한 로컬 토큰만 집계·환산합니다.",
     );

@@ -331,7 +331,7 @@ For each model's aggregated tokens `(input, output, cache_write, cache_read, thi
 $$\text{costUsd} = \frac{\text{input} \cdot p_{\text{in}} + (\text{output} + \text{thinking}) \cdot p_{\text{out}} + \text{cache\_write} \cdot p_{\text{cache\_write}} + \text{cache\_read} \cdot p_{\text{cache\_read}}}{1{,}000{,}000}$$
 - `thinking` tokens are **always billed at `p_out` (output rate)**.
 - 1-hour cache writes are billed at `2 × p_in`; `p_cache_write` is the 5-minute rate.
-- **Model matching (T22.5)**: a model id uses a catalog entry only when it names the same version. A newer version that is not in the catalog (`claude-opus-5-7`) uses `fallbackPricing` and is listed under its own id; it never inherits the price of an older version.
+- **Model matching (T22.5)**: a model id uses a catalog entry only when it names the same version. A newer version that is not in the catalog (`claude-opus-5-7`) uses `fallbackPricing` and is listed under its own id; it never inherits the price of an older version. Such a model is marked `추정 단가` in the Dashboard (`isEstimatedRate`) unless the user set a price for it, and the panel shows the date of the price table (`updatedAt`) (T25.5).
 - **Known limit**: Claude Haiku 5.5 costs 5× more for requests whose prompt exceeds 100,000 tokens (official price page, read 2026-12-30). The token index stores daily sums, not single requests, so the lower rate is always used.
 - `costKrw = costUsd * usdToKrwRate` (user editable, default in `shared/pricing.json`).
 - **ROI Multiplier** (Monthly):

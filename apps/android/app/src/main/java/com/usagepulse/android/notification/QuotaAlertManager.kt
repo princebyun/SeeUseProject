@@ -313,6 +313,12 @@ object QuotaAlertManager {
     fun buildResetDedupKey(accountId: String, windowId: String, resetsAt: String?): String =
         "reset_done:$accountId:$windowId:${resetsAt?.let(ResetTimeFormatter::normalizeResetIso)}"
 
+    /** Removes the expiry notification of an account that was deleted or logged in again. */
+    fun cancelAuthExpiredNotification(context: Context, accountId: String) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(QuotaAlertEvaluator.buildAuthExpiredDedupKey(accountId).hashCode())
+    }
+
     /** Returns `false` without posting while the user has notifications turned off. */
     fun postAuthExpiredNotification(
         context: Context,

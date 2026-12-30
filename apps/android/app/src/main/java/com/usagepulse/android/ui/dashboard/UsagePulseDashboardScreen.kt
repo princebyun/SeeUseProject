@@ -70,11 +70,12 @@ fun UsagePulseDashboardScreen(
 
     LaunchedEffect(reloginAccountId) {
         val targetId = reloginAccountId ?: return@LaunchedEffect
-        val target = accounts.find { it.accountId == targetId }
-        pendingReloginAccountId = target?.accountId
-        pendingAlias = target?.alias ?: DEFAULT_ACCOUNT_ALIAS
-        showAddDialog = false
-        showClaudeWebView = true
+        accounts.find { it.accountId == targetId }?.let { target ->
+            pendingReloginAccountId = target.accountId
+            pendingAlias = target.alias
+            showAddDialog = false
+            showClaudeWebView = true
+        }
         viewModel.consumeReloginRequest()
     }
 

@@ -31,7 +31,10 @@ class MainActivity : ComponentActivity() {
         }
         QuotaSyncCoordinator.init(this)
         QuotaForegroundService.syncWithSettings(this, viewModel.settingsFlow.value)
-        handleReloginIntent(intent)
+        // Rotation and process restore deliver the same intent again; only a new start counts.
+        if (savedInstanceState == null) {
+            handleReloginIntent(intent)
+        }
 
         setContent {
             UsagePulseTheme {
@@ -51,10 +54,9 @@ class MainActivity : ComponentActivity() {
         handleReloginIntent(intent)
     }
 
-    private fun handleReloginIntent(intent: Intent?) {
-        val accountId = intent?.getStringExtra(PendingIntents.EXTRA_RELOGIN_ACCOUNT_ID)
-        if (!accountId.isNullOrBlank()) {
-            viewModel.requestRelogin(accountId)
-        }
+    /** Opens the login screen for a tapped "다시 로그인" notification, once per tap. */
+    private fun handleReloginIntent(intent: Intent) {
+        val accountId = PendingIntents.takeReloginAccountId(intent) ?: return
+        viewModel.requestRelogin(accountId)
     }
 }

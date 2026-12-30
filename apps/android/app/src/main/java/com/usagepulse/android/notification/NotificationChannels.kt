@@ -60,6 +60,21 @@ object PendingIntents {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+    /**
+     * Removes and returns the account id of a tapped re-login notification. Returns `null` for other
+     * intents and when the task is reopened from the recent apps list, which replays the old intent.
+     */
+    fun takeReloginAccountId(intent: Intent): String? {
+        val accountId = intent.getStringExtra(EXTRA_RELOGIN_ACCOUNT_ID)
+        intent.removeExtra(EXTRA_RELOGIN_ACCOUNT_ID)
+        return resolveReloginAccountId(accountId, intent.flags)
+    }
+
+    internal fun resolveReloginAccountId(extra: String?, intentFlags: Int): String? {
+        val isReplay = intentFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        return extra?.takeIf { it.isNotBlank() && !isReplay }
+    }
+
     fun openAppForRelogin(
         context: Context,
         accountId: String,

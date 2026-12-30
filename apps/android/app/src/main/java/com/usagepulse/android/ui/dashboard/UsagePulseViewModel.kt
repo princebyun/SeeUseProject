@@ -16,6 +16,7 @@ import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
 import com.usagepulse.android.notification.NotificationAccess
+import com.usagepulse.android.notification.QuotaAlertEvaluator
 import com.usagepulse.android.notification.QuotaAlertManager
 import com.usagepulse.android.sync.QuotaSyncCoordinator
 import kotlinx.coroutines.CancellationException
@@ -59,8 +60,13 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
     private val _reloginAccountId = MutableStateFlow<String?>(null)
     val reloginAccountId: StateFlow<String?> = _reloginAccountId.asStateFlow()
 
+    /** Ignores accounts that no longer exist, for example from a notification posted earlier. */
     fun requestRelogin(accountId: String) {
-        _reloginAccountId.value = accountId
+        if (accountsFlow.value.any { it.accountId == accountId }) {
+            _reloginAccountId.value = accountId
+        } else {
+            _statusBanner.value = "이미 삭제된 계정입니다."
+        }
     }
 
     fun consumeReloginRequest() {
@@ -144,11 +150,8 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
             account = account,
             credential = StoredCredential.ClaudeWebCredential(sessionKey = sessionKey)
         )
-        store.clearAlertFired(
-            com.usagepulse.android.notification.QuotaAlertEvaluator.buildAuthExpiredDedupKey(
-                account.accountId
-            )
-        )
+        store.clearAlertFired(QuotaAlertEvaluator.buildAuthExpiredDedupKey(account.accountId))
+        QuotaAlertManager.cancelAuthExpiredNotification(appContext, account.accountId)
         _statusBanner.value = if (existing != null) {
             "${account.aliasWithProvider} 세션이 갱신되었습니다."
         } else {
@@ -160,6 +163,7 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteAccount(accountId: String) {
         val existingSnapshot = store.snapshotsFlow.value[accountId]
         QuotaAlertManager.cancelResetAlarmsForAccount(appContext, accountId, existingSnapshot)
+        QuotaAlertManager.cancelAuthExpiredNotification(appContext, accountId)
         store.deleteAccount(accountId)
         QuotaRepository.getInstance(appContext).removeAccountRuntime(accountId)
         viewModelScope.launch {

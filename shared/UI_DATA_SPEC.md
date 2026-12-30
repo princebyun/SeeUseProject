@@ -325,6 +325,12 @@ The card of every account has a pause / resume action (`enabled`).
 
 The banner of an account with `authStatus == "error"` is `조회 오류 — ${errorMessage} · 마지막 성공 ${shortTime} · ${shortTime(backoffUntil)} 이후 자동 재시도`; unknown parts are left out.
 
+### 7.6 Selection on Android Widgets (T25.3)
+The widgets have room for a few values only, so they must never hide the limit that is reached first. The **most critical window** of an account is the one behind its effective peak (§3.4): the highest `usedPercent` among the primary windows that are not stale past reset; the first one when several are equal.
+- **2x1**: one window per account, the most critical one, for the two accounts with the highest effective peak (accounts without one come last). They are shown in the order of the account list. The header shows `외 ${n}개 계정` for enabled accounts that are left out.
+- **4x2**: every enabled account (scrollable) with two windows: the most critical one and the first other one, in their usual order.
+- Without any current window, the first windows are shown as before.
+
 ---
 
 ## 8. Cross-Platform Alert Rules (Phase 19)

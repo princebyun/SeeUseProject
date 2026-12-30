@@ -28,7 +28,8 @@ import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.data.SecureAccountStore
 
 /**
- * 2x1 Compact Home Widget showing each account's key % and clickable compact reset time/countdown.
+ * 2x1 Compact Home Widget showing the most critical limit of up to two accounts and its clickable
+ * compact reset time/countdown.
  */
 class CompactQuotaWidget : GlanceAppWidget() {
 
@@ -37,6 +38,7 @@ class CompactQuotaWidget : GlanceAppWidget() {
 
         provideContent {
             val state = WidgetState.collectFromStore(store)
+            val shownAccounts = state.mostCriticalAccounts(MAX_ACCOUNTS)
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
@@ -50,7 +52,8 @@ class CompactQuotaWidget : GlanceAppWidget() {
                     titleSize = 12.sp,
                     refreshLabel = "↻",
                     refreshColor = WidgetPalette.Muted,
-                    refreshSize = 14.sp
+                    refreshSize = 14.sp,
+                    hiddenAccounts = state.accounts.size - shownAccounts.size
                 )
 
                 if (state.accounts.isEmpty()) {
@@ -63,7 +66,7 @@ class CompactQuotaWidget : GlanceAppWidget() {
                         modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>())
                     )
                 } else {
-                    state.accounts.take(2).forEach { acct ->
+                    shownAccounts.forEach { acct ->
                         val row = buildWidgetWindowRows(
                             account = acct,
                             snapshot = state.snapshots[acct.accountId],
@@ -138,6 +141,10 @@ class CompactQuotaWidget : GlanceAppWidget() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_ACCOUNTS = 2
     }
 }
 

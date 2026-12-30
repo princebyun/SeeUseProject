@@ -30,6 +30,7 @@ import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ProviderAccount
+import com.usagepulse.android.core.QuotaWindow
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
@@ -60,6 +61,19 @@ data class WidgetState(
     /** Text of a widget without any account to show. */
     fun emptyText(noAccountText: String): String =
         if (allAccountsPaused) ALL_ACCOUNTS_PAUSED_TEXT else noAccountText
+
+    /**
+     * The [max] accounts closest to a limit, in the order of the account list so that they do not
+     * swap places (UI_DATA_SPEC.md §7.6).
+     */
+    fun mostCriticalAccounts(max: Int): List<ProviderAccount> {
+        val shown = accounts
+            .sortedByDescending { account ->
+                StaleContext.effectivePeakUsedPercent(account, snapshots[account.accountId], nowMs) ?: -1.0
+            }
+            .take(max)
+        return accounts.filter { it in shown }
+    }
 
     companion object {
         fun fromValues(
@@ -115,6 +129,20 @@ data class WidgetWindowRow(
     val compactStatusLabel: String get() = notice ?: resetLabel
 }
 
+/** The most critical window is always shown; the others fill the remaining rows in their usual order. */
+private fun selectWidgetWindows(
+    account: ProviderAccount,
+    snapshot: AccountQuotaSnapshot?,
+    nowMs: Long,
+    maxRows: Int
+): List<QuotaWindow> {
+    val windows = snapshot?.windows.orEmpty()
+    val critical = StaleContext.mostCriticalWindow(account, snapshot, nowMs)
+        ?: return windows.take(maxRows)
+    val shown = listOf(critical) + windows.filter { it != critical }.take(maxRows - 1)
+    return windows.filter { it in shown }
+}
+
 /**
  * Pure row shaper shared by 2x1 Compact and 4x2 Detailed Glance widgets (A4 / D1 / D9).
  */
@@ -125,7 +153,7 @@ fun buildWidgetWindowRows(
     nowMs: Long,
     maxRows: Int
 ): List<WidgetWindowRow> {
-    val windows = snapshot?.windows?.take(maxRows).orEmpty()
+    val windows = selectWidgetWindows(account, snapshot, nowMs, maxRows)
     if (windows.isEmpty()) return emptyList()
     val staleContext = StaleContext.of(account, snapshot)
     val notice = AccountStatusFormatter.formatShortNotice(account, snapshot, nowMs)
@@ -167,6 +195,7 @@ fun WidgetHeader(
     refreshColor: ColorProvider,
     refreshSize: TextUnit,
     resetModeLabel: String? = null,
+    hiddenAccounts: Int = 0,
     bottomPadding: Dp = 0.dp
 ) {
     Row(
@@ -185,6 +214,18 @@ fun WidgetHeader(
             modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>())
         )
         Spacer(modifier = GlanceModifier.defaultWeight())
+        if (hiddenAccounts > 0) {
+            Text(
+                text = "외 ${hiddenAccounts}개 계정",
+                style = TextStyle(
+                    color = WidgetPalette.Muted,
+                    fontSize = 10.sp
+                ),
+                modifier = GlanceModifier
+                    .padding(end = 4.dp)
+                    .clickable(actionStartActivity<MainActivity>())
+            )
+        }
         if (resetModeLabel != null) {
             Text(
                 text = resetModeLabel,

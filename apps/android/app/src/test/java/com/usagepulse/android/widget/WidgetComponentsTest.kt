@@ -107,6 +107,63 @@ class WidgetComponentsTest {
     }
 
     @Test
+    fun `widgets never hide the limit that is reached first`() {
+        val nowMs = Instant.parse("2026-12-09T05:00:00Z").toEpochMilli()
+        fun window(id: String, kind: WindowKind, used: Double, resetsAt: String = "2026-12-12T05:00:00Z") =
+            QuotaWindow.fromUsed(id, id, id, kind, used, resetsAt)
+        val windows = listOf(
+            window("5h", WindowKind.ROLLING_5H, 20.0),
+            window("7d", WindowKind.WEEKLY_7D, 60.0),
+            window("opus", WindowKind.WEEKLY_7D, 91.0),
+            window("extra", WindowKind.MONTHLY_EXTRA, 99.0)
+        )
+        val account = TestFixtures.sampleAccount()
+        fun shown(snapshot: AccountQuotaSnapshot?, maxRows: Int) =
+            buildWidgetWindowRows(account, snapshot, AndroidAppSettings(), nowMs, maxRows)
+                .map { it.shortLabel }
+
+        val snapshot = TestFixtures.sampleSnapshot(windows = windows)
+        assertEquals(listOf("opus"), shown(snapshot, 1))
+        assertEquals(listOf("5h", "opus"), shown(snapshot, 2))
+        assertEquals(listOf("5h", "7d"), shown(snapshot.copy(windows = windows.take(2)), 2))
+        assertEquals(emptyList<String>(), shown(null, 1))
+
+        // A value from before the reset no longer counts; without a current one the first is shown.
+        val past = "2026-12-09T04:00:00Z"
+        val stale = snapshot.copy(isStale = true, windows = listOf(
+            window("5h", WindowKind.ROLLING_5H, 95.0, past),
+            window("7d", WindowKind.WEEKLY_7D, 60.0)
+        ))
+        assertEquals(listOf("7d"), shown(stale, 1))
+        assertEquals(listOf("5h"), shown(stale.copy(windows = stale.windows.take(1)), 1))
+    }
+
+    @Test
+    fun `compact widget shows the accounts closest to a limit in list order`() {
+        val nowMs = Instant.parse("2026-12-09T05:00:00Z").toEpochMilli()
+        val used = mapOf("a" to 30.0, "b" to null, "c" to 80.0, "d" to 95.0)
+        val state = WidgetState.fromValues(
+            accounts = used.keys.map { TestFixtures.sampleAccount(accountId = it) },
+            snapshots = used.mapNotNull { (id, percent) ->
+                percent?.let {
+                    id to TestFixtures.sampleSnapshot(
+                        accountId = id,
+                        windows = listOf(
+                            QuotaWindow.fromUsed("w", "w", "w", WindowKind.ROLLING_5H, it, null)
+                        )
+                    )
+                }
+            }.toMap(),
+            settings = AndroidAppSettings(),
+            nowMs = nowMs
+        )
+        fun shown(max: Int) = state.mostCriticalAccounts(max).map { it.accountId }
+        assertEquals(listOf("c", "d"), shown(2))
+        assertEquals(listOf("a", "c", "d"), shown(3))
+        assertEquals(listOf("a", "b", "c", "d"), shown(9))
+    }
+
+    @Test
     fun `AndroidAppSettings normalized enforces 60s floor and SINGLE_PEAK while CompactResetMode toggles`() {
         @Suppress("DEPRECATION")
         val raw = AndroidAppSettings(

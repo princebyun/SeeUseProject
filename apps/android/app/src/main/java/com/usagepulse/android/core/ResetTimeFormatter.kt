@@ -53,14 +53,20 @@ data class StaleContext(
             account: ProviderAccount,
             snapshot: AccountQuotaSnapshot?,
             nowEpochMs: Long
-        ): Double? {
-            if (snapshot == null || snapshot.windows.isEmpty()) return null
+        ): Double? = mostCriticalWindow(account, snapshot, nowEpochMs)?.usedPercent
+
+        /** The window behind [effectivePeakUsedPercent]; the first one when several are equal. */
+        fun mostCriticalWindow(
+            account: ProviderAccount,
+            snapshot: AccountQuotaSnapshot?,
+            nowEpochMs: Long
+        ): QuotaWindow? {
+            if (snapshot == null) return null
             val ctx = of(account, snapshot)
             return snapshot.windows
-                .asSequence()
                 .filter { it.windowKind.countsTowardPeak }
                 .filterNot { ctx.isPastReset(it.resetsAt, nowEpochMs) }
-                .maxOfOrNull { it.usedPercent }
+                .maxByOrNull { it.usedPercent }
         }
     }
 }

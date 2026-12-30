@@ -523,14 +523,25 @@ pub fn write_json_atomic<T>(path: &Path, value: &T) -> Result<(), StorageError>
 where
     T: Serialize + ?Sized,
 {
+    write_bytes_atomic(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// [`write_json_atomic`] without indentation, for large files that nobody edits by hand.
+pub fn write_json_compact_atomic<T>(path: &Path, value: &T) -> Result<(), StorageError>
+where
+    T: Serialize + ?Sized,
+{
+    write_bytes_atomic(path, &serde_json::to_vec(value)?)
+}
+
+fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<(), StorageError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let tmp_path = build_unique_temp_path(path);
-    let serialized = serde_json::to_vec_pretty(value)?;
     let write_res = (|| -> Result<(), std::io::Error> {
         let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(&serialized)?;
+        file.write_all(content)?;
         file.sync_all()?;
         Ok(())
     })();

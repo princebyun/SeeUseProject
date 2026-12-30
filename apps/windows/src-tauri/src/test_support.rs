@@ -1,7 +1,7 @@
 //! Shared test fixtures and loopback HTTP fakes across Rust unit tests (P9 / C11).
 
 use crate::models::{AuthMethod, AuthStatus, ProviderAccount, ProviderType};
-use crate::tokens::parser::{TokenScanIndex, TOKEN_INDEX_FILENAME};
+use crate::tokens::index::{TokenScanIndex, TOKEN_INDEX_FILENAME};
 use chrono::{Local, TimeZone};
 use std::fs;
 use std::path::Path;

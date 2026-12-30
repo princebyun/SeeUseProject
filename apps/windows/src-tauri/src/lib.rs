@@ -22,7 +22,7 @@ use auth::{
     launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir,
     sweep_leftover_login_profiles, AuthError, DetectedCliCredentials,
 };
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{Local, Utc};
 use events::{
     broadcast_state, emit_account_updated, emit_poll_status, emit_settings_updated,
     poll_and_broadcast,
@@ -38,16 +38,14 @@ use providers::scheduler::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 use storage::{AppStorage, StorageError};
 use tauri::{plugin::TauriPlugin, AppHandle, Manager, State, WindowEvent, Wry};
-use tokens::parser::{scan_and_aggregate_local_tokens, AggregatedTokenUsage};
 use tokens::pricing::{
     build_local_token_analytics, load_embedded_pricing_catalog, LocalTokenAnalytics,
     PricingCatalog, PRESET_GEMINI_AI_PRO,
 };
+use tokens::scanner::LocalTokenScanner;
 use tray::{refresh_tray_from_state, setup_system_tray};
 use uuid::Uuid;
 use vault::{AccountCredentials, CredentialVault, OsKeyringVault, VaultError};
@@ -55,8 +53,6 @@ use widget::{
     apply_widget_window_state, register_click_through_hotkey, set_click_through_state,
     set_expanded_state, show_and_focus_dashboard,
 };
-
-const TOKEN_SCAN_CACHE_TTL: Duration = Duration::from_secs(5);
 
 /// Uniform Tauri IPC error serialized as its Display string so UI error messages remain identical (C2).
 #[derive(Debug)]
@@ -98,53 +94,12 @@ impl From<tokio::task::JoinError> for CommandError {
     }
 }
 
-pub struct CachedTokenScan {
-    pub scanned_at: Instant,
-    pub today_local: NaiveDate,
-    pub usage: AggregatedTokenUsage,
-}
-
-#[derive(Default)]
-pub struct TokenScanCache {
-    inner: Mutex<Option<CachedTokenScan>>,
-}
-
-impl TokenScanCache {
-    /// Returns cached local token usage when still fresh for `today_local` within `TOKEN_SCAN_CACHE_TTL`;
-    /// otherwise performs a serialized incremental scan under the cache mutex (T9.1 / C1).
-    pub fn get_or_scan(
-        &self,
-        home_dir: &Path,
-        cache_dir: &Path,
-        today_local: NaiveDate,
-    ) -> Result<AggregatedTokenUsage, StorageError> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = guard.as_ref() {
-            if cached.today_local == today_local
-                && cached.scanned_at.elapsed() < TOKEN_SCAN_CACHE_TTL
-            {
-                return Ok(cached.usage.clone());
-            }
-        }
-        let fresh = scan_and_aggregate_local_tokens(home_dir, cache_dir, today_local)?;
-        *guard = Some(CachedTokenScan {
-            scanned_at: Instant::now(),
-            today_local,
-            usage: fresh.clone(),
-        });
-        Ok(fresh)
-    }
-}
-
 pub struct AppServices {
     pub storage: Arc<AppStorage>,
     pub vault: Arc<dyn CredentialVault>,
     pub scheduler: Arc<QuotaScheduler>,
     pub pricing_catalog: Arc<PricingCatalog>,
-    pub token_scan_cache: Arc<TokenScanCache>,
+    pub token_scanner: Arc<LocalTokenScanner>,
 }
 
 impl AppServices {
@@ -214,11 +169,11 @@ async fn get_local_token_analytics(
     let home = resolve_user_home_dir()?;
     let storage = Arc::clone(&services.storage);
     let catalog = Arc::clone(&services.pricing_catalog);
-    let scan_cache = Arc::clone(&services.token_scan_cache);
+    let scanner = Arc::clone(&services.token_scanner);
 
     tokio::task::spawn_blocking(move || -> Result<LocalTokenAnalytics, CommandError> {
         let today_local = Local::now().date_naive();
-        let usage = scan_cache.get_or_scan(&home, storage.base_dir(), today_local)?;
+        let usage = scanner.usage(&home, storage.base_dir(), today_local)?;
         let state = storage.get_state_snapshot();
         Ok(build_local_token_analytics(
             usage,
@@ -596,7 +551,7 @@ fn app_services_plugin() -> TauriPlugin<Wry> {
                 vault: Arc::new(OsKeyringVault::new()),
                 scheduler: Arc::new(QuotaScheduler::new()),
                 pricing_catalog: Arc::new(load_embedded_pricing_catalog()),
-                token_scan_cache: Arc::new(TokenScanCache::default()),
+                token_scanner: Arc::new(LocalTokenScanner::default()),
             });
             Ok(())
         })

@@ -269,7 +269,7 @@ Each local source (Claude Code file, Gemini CLI file, Antigravity) holds one log
 ## 4. Windows Local Token Log Formats (`apps/windows` Exclusive)
 
 ### 4.1 Claude Code JSONL (`%USERPROFILE%\.claude\projects\**\*.jsonl`)
-- Append-only JSON Lines files. Tracked incrementally via `%APPDATA%\com.usagepulse.desktop\token_index.json` storing `{ filePath: { byteOffset, lastSize, seenMessageIds } }`.
+- Append-only JSON Lines files. Tracked incrementally via `%APPDATA%\com.usagepulse.desktop\token_index.json` storing `{ filePath: { byteOffset, lastSize, turns } }`. The index stays in memory and is saved at most every 5 minutes. Claude Code deletes old logs, so the index is the only record of older months: other index versions are backed up (`token_index.v<N>.bak.json`) and migrated, never reset.
 - Only parse up to the last `\n` byte so partially written lines are retried on the next scan. If `currentFileSize < savedByteOffset`, reset `byteOffset = 0` for that file.
 - Target record structure:
   ```json

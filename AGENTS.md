@@ -101,7 +101,7 @@ seeUseProject/
 │   │           ├── vault.rs      # Windows Credential Manager encryption per ProviderAccount
 │   │           ├── auth.rs       # Auto-detect CLI creds + Claude WebView login
 │   │           ├── providers/    # claude.rs, gemini.rs, antigravity.rs + backoff scheduler
-│   │           ├── tokens/       # parser.rs (byte_offset incremental) & pricing.rs (USD/KRW/ROI)
+│   │           ├── tokens/       # scanner.rs (byte_offset incremental), log_lines.rs, index.rs, usage.rs & pricing.rs (USD/KRW/ROI)
 │   │           └── tray.rs       # Dynamic % icon renderer, popover, click-through hotkey
 │   └── android/                  # Native Kotlin + Jetpack Compose + Jetpack Glance (Claude-only)
 │       ├── settings.gradle.kts

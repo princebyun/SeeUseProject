@@ -5,6 +5,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ClaudeOrganizationOption
 import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
+import com.usagepulse.android.core.DiagnosticLog
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.ResetTimeFormatter
@@ -22,7 +23,9 @@ class QuotaRepository(
 ) {
     private data class RuntimePollMeta(
         var lastAttemptEpochMs: Long = 0L,
-        var lastManualEpochMs: Long = 0L
+        var lastManualEpochMs: Long = 0L,
+        /** Failure in the diagnostic log, so that a lasting one is written only once. */
+        var loggedError: String? = null
     )
 
     private val runtimeMap = ConcurrentHashMap<String, RuntimePollMeta>()
@@ -112,6 +115,14 @@ class QuotaRepository(
         }
     }
 
+    /** Writes the result to the diagnostic log when it differs from the previous poll. */
+    private fun logPollResult(accountId: String, error: String?) {
+        val meta = runtimeMap[accountId] ?: return
+        if (meta.loggedError == error) return
+        meta.loggedError = error
+        DiagnosticLog.log("poll ${accountId.take(8)}: ${error ?: "works again"}")
+    }
+
     private suspend fun refreshAccount(
         account: ProviderAccount,
         isManual: Boolean
@@ -141,6 +152,7 @@ class QuotaRepository(
 
         val cred = store.getCredential(account.provider, account.accountId)
         if (cred == null) {
+            logPollResult(account.accountId, "no saved credential")
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 existing.copy(authStatus = AuthStatus.AUTH_EXPIRED)
             } ?: run {
@@ -154,6 +166,7 @@ class QuotaRepository(
             val webCred = cred as? StoredCredential.ClaudeWebCredential
                 ?: throw QuotaFetchException.AuthExpired("유효하지 않은 Claude 자격 증명")
             val res = claudeClient.fetchQuota(account, webCred)
+            logPollResult(account.accountId, error = null)
             if (sourceChanged(account)) return null
             val snapshot = res.snapshot
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
@@ -183,6 +196,7 @@ class QuotaRepository(
                 null
             }
         } catch (err: QuotaFetchException) {
+            logPollResult(account.accountId, "${err.userMessage}: ${err.message}")
             if (sourceChanged(account)) return null
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 when (err) {
@@ -201,6 +215,7 @@ class QuotaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logPollResult(account.accountId, e.toString())
             if (sourceChanged(account)) return null
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 accountWithBackoff(existing, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)

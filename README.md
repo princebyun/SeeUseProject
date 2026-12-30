@@ -109,6 +109,7 @@ cd apps/android
 - 소스와 배포 바이너리에 Google OAuth 클라이언트 ID·비밀 값을 포함하지 않습니다.
 - Claude 세션 쿠키·OAuth 토큰은 계정별로 OS 보안 저장소에 암호화해 두며, 로그나 화면에 출력하지 않습니다.
 - Windows 앱은 조회 실패 같은 오류를 `%APPDATA%\com.usagepulse.desktop\diagnostics.log`에 기록합니다. 토큰·이메일·계정 ID는 가리고, 외부로 보내지 않습니다. 대시보드 아래쪽 `진단 로그 열기`로 볼 수 있습니다.
+- Android 앱도 같은 방식으로 앱 전용 저장소에만 기록하며, 설정의 `진단 로그`에서 보고 복사할 수 있습니다.
 - Windows Antigravity 연동은 로컬 `127.0.0.1` 에이전트의 읽기 전용 `GetUserStatus` · `RetrieveUserQuotaSummary` 2종 메서드만 허용 목록(allowlist)으로 호출하며(`ClaimBankedQuotaReset` 등 상태 변경 RPC 차단), CSRF 토큰은 조회 시점에만 일시적으로 읽고 저장·출력하지 않습니다.
 - Windows Claude Code / Gemini CLI 연동은 `~/.claude/.credentials.json` · `~/.gemini/oauth_creds.json`을 읽기 전용으로만 읽으며, 토큰을 볼트에 복사하거나 앱에서 갱신하지 않습니다.
 

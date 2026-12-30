@@ -12,7 +12,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -21,6 +20,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AccountStatusFormatter
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.DiagnosticLog
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.QuotaDisplayMode
 import com.usagepulse.android.core.QuotaWindow
@@ -54,7 +54,7 @@ import java.time.Instant
 class QuotaForegroundService : Service() {
 
     private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.w(TAG, "Unhandled error in QuotaForegroundService", throwable)
+        DiagnosticLog.failure(TAG, "Service task", throwable)
     }
     private val serviceScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + serviceExceptionHandler)

@@ -1,6 +1,5 @@
 package com.usagepulse.android.core
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -13,6 +12,6 @@ inline fun <T> runIsolated(tag: String, step: String, block: () -> T): T? =
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(tag, "$step failed", e)
+        DiagnosticLog.failure(tag, step, e)
         null
     }

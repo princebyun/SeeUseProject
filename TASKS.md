@@ -250,4 +250,4 @@ Legend:
 - [x] **T25.6** (P2): Windows: poll accounts with bounded concurrency and broadcast each result as it arrives.
 - [x] **T25.7** (P4): Android: refresh when the screen turns on, skip polling without accounts.
 - [x] **T25.8** (O1): Windows: local-only diagnostic log with secret redaction and a React error boundary (N8).
-- [ ] **T25.9** (O1): Android: local-only diagnostic log with the same redaction, readable from the settings.
+- [x] **T25.9** (O1): Android: local-only diagnostic log with the same redaction, readable from the settings.

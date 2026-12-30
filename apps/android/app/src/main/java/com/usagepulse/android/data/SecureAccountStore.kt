@@ -3,11 +3,11 @@ package com.usagepulse.android.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyPermanentlyInvalidatedException
-import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.DiagnosticLog
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.ResetTimeFormatter
@@ -338,7 +338,6 @@ class SecureAccountStore(
     }
 
     companion object {
-        private const val TAG = "SecureAccountStore"
         private const val VAULT_PREFS_NAME = "usagepulse_encrypted_credentials"
         private const val MAX_CAUSE_DEPTH = 10
         private const val ALERT_KEY_PREFIX = "alert:"
@@ -402,14 +401,14 @@ class SecureAccountStore(
             try {
                 return open()
             } catch (e: Exception) {
-                Log.w(TAG, "Credential vault could not be opened: ${e.javaClass.simpleName}")
+                DiagnosticLog.log("credential vault could not be opened: ${e.javaClass.simpleName}")
                 if (!isUndecryptable(e)) return InMemoryKeyValueBackend()
             }
             return try {
                 reset()
                 open()
             } catch (e: Exception) {
-                Log.w(TAG, "Credential vault reset failed: ${e.javaClass.simpleName}")
+                DiagnosticLog.log("credential vault reset failed: ${e.javaClass.simpleName}")
                 InMemoryKeyValueBackend()
             }
         }

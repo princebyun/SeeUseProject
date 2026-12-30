@@ -1,7 +1,6 @@
 package com.usagepulse.android.ui.dashboard
 
 import android.app.Application
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.usagepulse.android.core.AccountQuotaSnapshot
@@ -11,6 +10,7 @@ import com.usagepulse.android.core.AuthStatus
 import com.usagepulse.android.core.ClaudeOrganizationOption
 import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
+import com.usagepulse.android.core.DiagnosticLog
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.data.QuotaFetchException
@@ -171,7 +171,7 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Refresh failed", e)
+                DiagnosticLog.failure(TAG, "Refresh", e)
                 _statusBanner.value = "새로고침 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
             } finally {
                 if (activeRefreshCount.decrementAndGet() <= 0) {

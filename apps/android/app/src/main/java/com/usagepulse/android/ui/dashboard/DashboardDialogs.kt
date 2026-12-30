@@ -1,5 +1,7 @@
 package com.usagepulse.android.ui.dashboard
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,14 +21,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ClaudeOrganizationOption
+import com.usagepulse.android.core.DiagnosticLog
 import com.usagepulse.android.core.ThresholdEvaluator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SettingSwitchRow(
@@ -195,6 +202,8 @@ internal fun MobileSettingsDialog(
     onUpdate: (AndroidAppSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showLog by rememberSaveable { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("상태 표시줄 & 알림 설정") },
@@ -235,6 +244,52 @@ internal fun MobileSettingsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("닫기") }
+        },
+        dismissButton = {
+            TextButton(onClick = { showLog = true }) { Text("진단 로그") }
+        }
+    )
+    if (showLog) DiagnosticLogDialog(onDismiss = { showLog = false })
+}
+
+/** Shows the local diagnostic log; the user can copy it when asking for help. */
+@Composable
+private fun DiagnosticLogDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val lines by produceState<List<String>?>(null) {
+        value = withContext(Dispatchers.IO) { DiagnosticLog.recentLines() }
+    }
+    val text = lines.orEmpty().joinToString("\n")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("진단 로그") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "오류 기록은 이 기기에만 저장되며 외부로 보내지 않습니다.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = if (lines?.isEmpty() == true) "기록된 오류가 없습니다." else text,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = text.isNotEmpty(),
+                onClick = {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("UsagePulse", text))
+                }
+            ) { Text("복사") }
         }
     )
 }

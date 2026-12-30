@@ -9,7 +9,7 @@ use crate::events::{
     EVT_ACCOUNTS_UPDATED, EVT_POLL_STATUS_UPDATED, EVT_QUOTAS_UPDATED, EVT_SETTINGS_UPDATED,
 };
 use crate::models::{
-    AccountPollStatus, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus,
+    AccountPollStatus, AccountQuotaSnapshot, AppSettings, AppSettingsPatch, AuthMethod, AuthStatus,
     CompactResetMode, ModelPricingOverride, PersistedState, PollState, ProviderAccount,
     ProviderType, QuotaDisplayMode, QuotaWindow, TokenBucket, WindowKind,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
@@ -246,6 +246,7 @@ pub fn generate_ipc_typescript() -> String {
     register_type::<TokenBucket>(&mut gen, &mut defs);
     register_type::<ModelPricingOverride>(&mut gen, &mut defs);
     register_type::<AppSettings>(&mut gen, &mut defs);
+    register_type::<AppSettingsPatch>(&mut gen, &mut defs);
     register_type::<PersistedState>(&mut gen, &mut defs);
     register_type::<PollState>(&mut gen, &mut defs);
     register_type::<AccountPollStatus>(&mut gen, &mut defs);
@@ -277,6 +278,7 @@ pub fn generate_ipc_typescript() -> String {
         "TokenBucket",
         "ModelPricingOverride",
         "AppSettings",
+        "AppSettingsPatch",
         "PersistedState",
         "PollState",
         "AccountPollStatus",
@@ -416,7 +418,7 @@ const TAURI_COMMAND_SPECS: &[(&str, &str)] = &[
     ("add_claude_session_account", "{ args: { input: AddClaudeSessionInput }; result: ProviderAccount }"),
     ("update_account_metadata", "{ args: { input: UpdateAccountMetadataInput }; result: ProviderAccount }"),
     ("delete_account", "{ args: { accountId: string }; result: boolean }"),
-    ("save_app_settings", "{ args: { settings: AppSettings }; result: AppSettings }"),
+    ("patch_app_settings", "{ args: { patch: AppSettingsPatch }; result: AppSettings }"),
     ("set_widget_click_through", "{ args: { enabled: boolean }; result: AppSettings }"),
     ("set_widget_expanded", "{ args: { expanded: boolean }; result: AppSettings }"),
     ("save_widget_size", "{ args: { width: number; height: number }; result: AppSettings }"),

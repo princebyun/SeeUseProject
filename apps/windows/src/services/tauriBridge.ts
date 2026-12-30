@@ -17,6 +17,7 @@ import type {
   AddClaudeSessionInput,
   AntigravityDetection,
   AppSettings,
+  SettingsPatch,
   CompactResetMode,
   DetectedCliCredentials,
   LocalTokenAnalytics,
@@ -282,8 +283,15 @@ export function refreshAccountQuota(
   return invokeOr("refresh_account_quota", () => null, { accountId });
 }
 
-export function saveAppSettings(settings: AppSettings): Promise<AppSettings> {
-  return invokeOr("save_app_settings", () => settings, { settings });
+/** Saves only the changed fields; Rust merges them into the settings on disk. */
+export function patchAppSettings(
+  patch: SettingsPatch,
+): Promise<AppSettings> {
+  return invokeOr(
+    "patch_app_settings",
+    () => ({ ...DEFAULT_SETTINGS, ...patch }),
+    { patch },
+  );
 }
 
 export function setWidgetClickThrough(enabled: boolean): Promise<AppSettings> {

@@ -1,10 +1,10 @@
-import type { AppSettings } from "../types/models";
+import type { AppSettings, SettingsPatch } from "../types/models";
 import { Modal } from "./ui/Modal";
 
 interface AlertSettingsModalProps {
   open: boolean;
   settings: AppSettings;
-  onUpdate: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  onUpdate: (patch: SettingsPatch) => Promise<AppSettings>;
   onClose: () => void;
 }
 

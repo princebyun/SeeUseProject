@@ -433,6 +433,45 @@ pub struct AppSettings {
     pub custom_model_pricing: HashMap<String, ModelPricingOverride>,
 }
 
+/// Settings the UI may change, one field per edit (absent or `null` = keep the saved value).
+/// The UI never sends a whole `AppSettings`: a window that has not finished loading would overwrite
+/// every other saved setting with its defaults. Widget size, expansion and position lock have their
+/// own commands.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettingsPatch {
+    pub quota_display_mode: Option<QuotaDisplayMode>,
+    pub compact_reset_mode: Option<CompactResetMode>,
+    pub polling_interval_seconds: Option<u64>,
+    pub polling_interval_customized: Option<bool>,
+    pub usd_to_krw_rate: Option<f64>,
+    pub widget_opacity: Option<f64>,
+    pub show_pace_marker: Option<bool>,
+    pub threshold_alerts_enabled: Option<bool>,
+    pub reset_completed_alerts_enabled: Option<bool>,
+    pub custom_model_pricing: Option<HashMap<String, ModelPricingOverride>>,
+}
+
+impl AppSettingsPatch {
+    pub fn apply_to(self, settings: &mut AppSettings) {
+        fn set<T>(target: &mut T, value: Option<T>) {
+            if let Some(value) = value {
+                *target = value;
+            }
+        }
+        set(&mut settings.quota_display_mode, self.quota_display_mode);
+        set(&mut settings.compact_reset_mode, self.compact_reset_mode);
+        set(&mut settings.polling_interval_seconds, self.polling_interval_seconds);
+        set(&mut settings.polling_interval_customized, self.polling_interval_customized);
+        set(&mut settings.usd_to_krw_rate, self.usd_to_krw_rate);
+        set(&mut settings.widget_opacity, self.widget_opacity);
+        set(&mut settings.show_pace_marker, self.show_pace_marker);
+        set(&mut settings.threshold_alerts_enabled, self.threshold_alerts_enabled);
+        set(&mut settings.reset_completed_alerts_enabled, self.reset_completed_alerts_enabled);
+        set(&mut settings.custom_model_pricing, self.custom_model_pricing);
+    }
+}
+
 pub const DEFAULT_POLLING_INTERVAL_SECONDS: u64 = 30;
 /// Lowest selectable interval (T14.1 removed the `15초` option); saved lower values normalize up.
 pub const MIN_POLLING_INTERVAL_SECONDS: u64 = 30;

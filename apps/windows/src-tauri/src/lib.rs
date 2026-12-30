@@ -26,8 +26,8 @@ use events::{
     poll_and_broadcast,
 };
 use models::{
-    normalize_alias, AccountPollStatus, AccountQuotaSnapshot, AppSettings, AuthMethod, AuthStatus,
-    PersistedState, ProviderAccount, ProviderType, WINDOW_DASHBOARD,
+    normalize_alias, AccountPollStatus, AccountQuotaSnapshot, AppSettings, AppSettingsPatch, AuthMethod,
+    AuthStatus, PersistedState, ProviderAccount, ProviderType, WINDOW_DASHBOARD,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::scheduler::{spawn_background_polling_loop, QuotaScheduler};
@@ -434,12 +434,14 @@ fn delete_account(
 }
 
 #[tauri::command]
-fn save_app_settings(
+fn patch_app_settings(
     app: AppHandle,
     services: State<'_, AppServices>,
-    settings: AppSettings,
+    patch: AppSettingsPatch,
 ) -> Result<AppSettings, CommandError> {
-    let saved = services.storage.update_settings(settings)?;
+    let saved = services
+        .storage
+        .modify_settings(|current| patch.apply_to(current))?;
     apply_widget_window_state(&app, &saved);
     let next_state = services.storage.get_state_snapshot();
     refresh_tray_from_state(&app, &next_state);
@@ -557,7 +559,7 @@ pub fn run() {
             add_claude_session_account,
             update_account_metadata,
             delete_account,
-            save_app_settings,
+            patch_app_settings,
             set_widget_click_through,
             set_widget_expanded,
             save_widget_size,

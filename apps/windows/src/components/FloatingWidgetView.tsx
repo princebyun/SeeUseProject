@@ -39,6 +39,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     accounts,
     snapshots,
     settings,
+    settingsReady,
     tokenAnalytics,
     pollStatuses,
     isRefreshing,
@@ -66,7 +67,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
   );
 
   useEffect(() => {
-    if (isLocked) return;
+    if (isLocked || !settingsReady) return;
     let timerId: number | undefined;
     const handleResize = () => {
       if (timerId !== undefined) {
@@ -92,7 +93,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
         window.clearTimeout(timerId);
       }
     };
-  }, [isLocked, applySettingsFromBackend]);
+  }, [isLocked, settingsReady, applySettingsFromBackend]);
 
   const handleToggleExpand = async () => {
     const saved = await setWidgetExpanded(!expanded);
@@ -143,6 +144,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
 
             <IconButton
               size="sm"
+              disabled={!settingsReady}
               onClick={() => void handleToggleClickThrough()}
               title="위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
             >
@@ -163,6 +165,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
 
             <IconButton
               size="sm"
+              disabled={!settingsReady}
               onClick={() => void handleToggleExpand()}
               title={expanded ? "컴팩트 바로 접기" : "상세 카드로 펼치기"}
             >
@@ -226,6 +229,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
               opacity={opacity}
               quotaDisplayMode={settings.quotaDisplayMode}
               isRefreshing={isRefreshing}
+              disabled={!settingsReady}
               onChangeOpacity={(next) =>
                 void updateSettings({ widgetOpacity: next })
               }

@@ -92,6 +92,19 @@ export interface AppSettings {
   widgetOpacity: number;
 }
 
+export interface AppSettingsPatch {
+  compactResetMode?: CompactResetMode | null;
+  customModelPricing?: Record<string, ModelPricingOverride> | null;
+  pollingIntervalCustomized?: boolean | null;
+  pollingIntervalSeconds?: number | null;
+  quotaDisplayMode?: QuotaDisplayMode | null;
+  resetCompletedAlertsEnabled?: boolean | null;
+  showPaceMarker?: boolean | null;
+  thresholdAlertsEnabled?: boolean | null;
+  usdToKrwRate?: number | null;
+  widgetOpacity?: number | null;
+}
+
 export interface PersistedState {
   accounts: ProviderAccount[];
   settings: AppSettings;
@@ -275,7 +288,7 @@ export interface TauriCommandMap {
   add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };
   update_account_metadata: { args: { input: UpdateAccountMetadataInput }; result: ProviderAccount };
   delete_account: { args: { accountId: string }; result: boolean };
-  save_app_settings: { args: { settings: AppSettings }; result: AppSettings };
+  patch_app_settings: { args: { patch: AppSettingsPatch }; result: AppSettings };
   set_widget_click_through: { args: { enabled: boolean }; result: AppSettings };
   set_widget_expanded: { args: { expanded: boolean }; result: AppSettings };
   save_widget_size: { args: { width: number; height: number }; result: AppSettings };

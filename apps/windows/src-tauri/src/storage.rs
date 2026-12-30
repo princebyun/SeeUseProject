@@ -304,6 +304,8 @@ impl AppStorage {
         })
     }
 
+    /// Replaces every setting at once; production code merges single fields instead.
+    #[cfg(test)]
     pub fn update_settings(&self, settings: AppSettings) -> Result<AppSettings, StorageError> {
         self.modify_settings(|current| *current = settings)
     }
@@ -485,6 +487,46 @@ mod tests {
         assert_eq!(
             reloaded.get_state_snapshot().settings.polling_interval_seconds,
             MIN_POLLING_INTERVAL_SECONDS
+        );
+    }
+
+    #[test]
+    fn settings_patch_changes_only_the_sent_fields() {
+        let dir = tempdir().expect("tempdir");
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init store");
+        store
+            .modify_settings(|s| {
+                s.usd_to_krw_rate = 1385.0;
+                s.widget_opacity = 0.5;
+                s.threshold_alerts_enabled = false;
+                s.widget_compact_width = 520.0;
+                s.custom_model_pricing.insert(
+                    "claude-opus-5-5".to_string(),
+                    crate::models::ModelPricingOverride {
+                        input_per_million_usd: Some(9.0),
+                        ..Default::default()
+                    },
+                );
+            })
+            .expect("seed settings");
+
+        let patch: crate::models::AppSettingsPatch =
+            serde_json::from_str(r#"{"showPaceMarker": false, "usdToKrwRate": null}"#)
+                .expect("parse patch");
+        store
+            .modify_settings(|s| patch.apply_to(s))
+            .expect("apply patch");
+
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        let s = reloaded.get_state_snapshot().settings;
+        assert!(!s.show_pace_marker);
+        assert_eq!(s.usd_to_krw_rate, 1385.0);
+        assert_eq!(s.widget_opacity, 0.5);
+        assert!(!s.threshold_alerts_enabled);
+        assert_eq!(s.widget_compact_width, 520.0);
+        assert_eq!(
+            s.custom_model_pricing["claude-opus-5-5"].input_per_million_usd,
+            Some(9.0)
         );
     }
 

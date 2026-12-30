@@ -15,6 +15,7 @@ interface WidgetExpandedFooterProps {
   opacity: number;
   quotaDisplayMode: QuotaDisplayMode;
   isRefreshing: boolean;
+  disabled: boolean;
   onChangeOpacity: (next: number) => void;
   onToggleQuotaDisplayMode: () => void;
   onRefreshAll: () => void;
@@ -27,6 +28,7 @@ export function WidgetExpandedFooter({
   opacity,
   quotaDisplayMode,
   isRefreshing,
+  disabled,
   onChangeOpacity,
   onToggleQuotaDisplayMode,
   onRefreshAll,
@@ -57,6 +59,7 @@ export function WidgetExpandedFooter({
             max={MAX_WIDGET_OPACITY}
             step="0.05"
             value={opacity}
+            disabled={disabled}
             onChange={(e) => onChangeOpacity(Number(e.target.value))}
             className="h-1 flex-1 accent-emerald-400"
           />
@@ -66,6 +69,7 @@ export function WidgetExpandedFooter({
         <button
           type="button"
           onClick={onToggleQuotaDisplayMode}
+          disabled={disabled}
           className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
         >
           {quotaDisplayMode === "used" ? "사용%" : "남은%"}

@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS } from "../../services/tauriBridge";
 import {
   TAURI_EVENTS,
   type AccountQuotaSnapshot,
+  type SettingsPatch,
   type LocalTokenAnalytics,
   type ProviderAccount,
 } from "../../types/models";
@@ -345,8 +346,22 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     view.unmount();
   });
 
+  it("keeps setting controls disabled until the saved settings are loaded", () => {
+    const view = mount(
+      <DashboardView pulse={makePulse({ settingsReady: false })} />,
+    );
+    const controls = () =>
+      view.container.querySelector<HTMLFieldSetElement>(
+        '[data-testid="settings-controls"]',
+      );
+    expect(controls()?.disabled).toBe(true);
+    view.rerender(<DashboardView pulse={makePulse()} />);
+    expect(controls()?.disabled).toBe(false);
+    view.unmount();
+  });
+
   it("renders dashboard polling interval selector with 30s default and saves customized selection", () => {
-    const updates: Array<Partial<typeof DEFAULT_SETTINGS>> = [];
+    const updates: SettingsPatch[] = [];
     const pulse = makePulse({
       accounts: [mockAccount],
       snapshots: { [mockAccount.accountId]: mockSnapshot },

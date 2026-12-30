@@ -13,9 +13,9 @@ import {
   fetchPollStatus,
   fetchPricingCatalog,
   normalizeSettings,
+  patchAppSettings,
   refreshAccountQuota,
   refreshAllQuotas,
-  saveAppSettings,
   subscribeTauriEvent,
   type AntigravityDetection,
   type DetectedCliCredentials,
@@ -27,6 +27,7 @@ import {
   type AccountPollStatus,
   type AccountQuotaSnapshot,
   type AppSettings,
+  type SettingsPatch,
   type LocalTokenAnalytics,
   type ProviderAccount,
   type TauriEventName,
@@ -76,6 +77,8 @@ export function useUsagePulseState() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   settingsRef.current = settings;
+  /** `false` while `settings` still holds the built-in defaults instead of the saved values. */
+  const [settingsReady, setSettingsReady] = useState(false);
 
   const [tokenAnalytics, setTokenAnalytics] =
     useState<LocalTokenAnalytics | null>(null);
@@ -106,6 +109,15 @@ export function useUsagePulseState() {
     return normalized;
   }, []);
 
+  const applySettingsFromBackend = useCallback(
+    (saved: AppSettings) => {
+      const normalized = applySettings(saved);
+      setSettingsReady(true);
+      return normalized;
+    },
+    [applySettings],
+  );
+
   const applyPersistedState = useCallback(
     (
       payload: PersistedStatePayload,
@@ -114,13 +126,13 @@ export function useUsagePulseState() {
       setAccounts(payload.accounts);
       setSnapshots(payload.snapshots);
       if (options.includeSettings) {
-        applySettings(payload.settings);
+        applySettingsFromBackend(payload.settings);
       }
       if (options.bumpNow) {
         setNowMs(Date.now());
       }
     },
-    [applySettings],
+    [applySettingsFromBackend],
   );
 
   const withRefreshing = useCallback(async <T,>(fn: () => Promise<T>) => {
@@ -165,15 +177,18 @@ export function useUsagePulseState() {
   );
 
   const reloadAll = useCallback(async () => {
-    const [persisted, catalog, cli, agy, polls] = await Promise.all([
-      fetchPersistedState(),
+    // Show the saved state as soon as it arrives instead of after the slow local token scan.
+    const persistedApplied = fetchPersistedState().then((persisted) =>
+      applyPersistedState(persisted, { includeSettings: true, bumpNow: false }),
+    );
+    const [catalog, cli, agy, polls] = await Promise.all([
       fetchPricingCatalog(),
       detectCliCredentials().catch(() => EMPTY_DETECTED_CLI),
       detectAntigravity().catch(() => EMPTY_ANTIGRAVITY_DETECTION),
       fetchPollStatus().catch(() => [] as AccountPollStatus[]),
+      persistedApplied,
       refreshTokenAnalytics(),
     ]);
-    applyPersistedState(persisted, { includeSettings: true, bumpNow: false });
     setPricingCatalog(catalog);
     setDetectedCli(cli);
     setAntigravityDetection(agy);
@@ -208,7 +223,7 @@ export function useUsagePulseState() {
   });
 
   useTauriEvent<AppSettings>(TAURI_EVENTS.SETTINGS_UPDATED, (updated) => {
-    applySettings(updated);
+    applySettingsFromBackend(updated);
     void refreshTokenAnalytics();
   });
 
@@ -225,20 +240,18 @@ export function useUsagePulseState() {
     };
   }, [settings.pollingIntervalSeconds, refreshTokenAnalytics]);
 
-  const applySettingsFromBackend = useCallback(
-    (updated: AppSettings) => {
-      applySettings(updated);
-    },
-    [applySettings],
-  );
-
   const updateSettings = useCallback(
-    async (patch: Partial<AppSettings>) => {
-      const next = applySettings({ ...settingsRef.current, ...patch });
-      const saved = await saveAppSettings(next);
-      return applySettings(saved);
+    async (patch: SettingsPatch) => {
+      const previous = settingsRef.current;
+      applySettings({ ...previous, ...patch });
+      try {
+        return applySettingsFromBackend(await patchAppSettings(patch));
+      } catch (err) {
+        applySettings(previous);
+        throw err;
+      }
     },
-    [applySettings],
+    [applySettings, applySettingsFromBackend],
   );
 
   const toggleCompactResetMode = useCallback(() => {
@@ -283,6 +296,7 @@ export function useUsagePulseState() {
     accounts,
     snapshots,
     settings,
+    settingsReady,
     tokenAnalytics,
     tokenAnalyticsError,
     selectedTokenMonth,

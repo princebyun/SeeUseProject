@@ -4,6 +4,7 @@ import { DEFAULT_USD_TO_KRW_RATE, MIN_USD_TO_KRW_RATE } from "../core/settingsLi
 import type { PricingCatalogPayload } from "../services/tauriBridge";
 import type {
   AppSettings,
+  SettingsPatch,
   ModelPricingOverride,
 } from "../types/models";
 import { Modal } from "./ui/Modal";
@@ -12,7 +13,7 @@ interface PricingSettingsModalProps {
   open: boolean;
   settings: AppSettings;
   catalog: PricingCatalogPayload | null;
-  onSave: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  onSave: (patch: SettingsPatch) => Promise<AppSettings>;
   onClose: () => void;
 }
 

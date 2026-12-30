@@ -40,6 +40,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
     accounts,
     snapshots,
     settings,
+    settingsReady,
     tokenAnalytics,
     tokenAnalyticsError,
     selectedTokenMonth,
@@ -88,113 +89,120 @@ export function DashboardView({ pulse }: DashboardViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <DisplayModeToggle
-              quotaDisplayMode={settings.quotaDisplayMode}
-              onChangeQuotaMode={(mode) =>
-                void updateSettings({ quotaDisplayMode: mode })
-              }
-              compactResetMode={settings.compactResetMode}
-              onChangeCompactResetMode={(mode) =>
-                void updateSettings({ compactResetMode: mode })
-              }
-              showPaceMarker={settings.showPaceMarker}
-              onChangeShowPaceMarker={(show) =>
-                void updateSettings({ showPaceMarker: show })
-              }
-            />
-
-            <label
-              title={`사용량(%) 및 로컬 토큰 자동 갱신 주기 (Claude Code 연결은 요청 제한 보호를 위해 최소 ${formatIntervalLabel(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS)} · 429 제한 시 자동 백오프)`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300"
+            {/* Until the saved settings arrive these controls show defaults, so they stay disabled. */}
+            <fieldset
+              data-testid="settings-controls"
+              disabled={!settingsReady}
+              className="contents"
             >
-              <Clock className="h-3.5 w-3.5 text-slate-400" />
-              <span className="text-slate-400">갱신</span>
-              <select
-                aria-label="자동 갱신 주기"
-                data-testid="polling-interval-select"
-                value={settings.pollingIntervalSeconds}
-                onChange={(e) =>
-                  void updateSettings({
-                    pollingIntervalSeconds: Number(e.target.value),
-                    pollingIntervalCustomized: true,
-                  })
+              <DisplayModeToggle
+                quotaDisplayMode={settings.quotaDisplayMode}
+                onChangeQuotaMode={(mode) =>
+                  void updateSettings({ quotaDisplayMode: mode })
                 }
-                className="cursor-pointer bg-transparent font-medium text-white outline-none"
+                compactResetMode={settings.compactResetMode}
+                onChangeCompactResetMode={(mode) =>
+                  void updateSettings({ compactResetMode: mode })
+                }
+                showPaceMarker={settings.showPaceMarker}
+                onChangeShowPaceMarker={(show) =>
+                  void updateSettings({ showPaceMarker: show })
+                }
+              />
+
+              <label
+                title={`사용량(%) 및 로컬 토큰 자동 갱신 주기 (Claude Code 연결은 요청 제한 보호를 위해 최소 ${formatIntervalLabel(MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS)} · 429 제한 시 자동 백오프)`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300"
               >
-                {POLLING_INTERVAL_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.seconds}
-                    value={opt.seconds}
-                    className="bg-slate-900 text-white"
-                  >
-                    {opt.label}
-                  </option>
-                ))}
-                {!POLLING_INTERVAL_OPTIONS.some(
-                  (opt) => opt.seconds === settings.pollingIntervalSeconds,
-                ) && (
-                  <option
-                    value={settings.pollingIntervalSeconds}
-                    className="bg-slate-900 text-white"
-                  >
-                    {settings.pollingIntervalSeconds}초
-                  </option>
-                )}
-              </select>
-              {floorHints.length > 0 && (
-                <span
-                  data-testid="polling-floor-hint"
-                  className="border-l border-slate-700 pl-1.5 text-[11px] text-sky-400/90"
+                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                <span className="text-slate-400">갱신</span>
+                <select
+                  aria-label="자동 갱신 주기"
+                  data-testid="polling-interval-select"
+                  value={settings.pollingIntervalSeconds}
+                  onChange={(e) =>
+                    void updateSettings({
+                      pollingIntervalSeconds: Number(e.target.value),
+                      pollingIntervalCustomized: true,
+                    })
+                  }
+                  className="cursor-pointer bg-transparent font-medium text-white outline-none"
                 >
-                  {floorHints.join(" · ")}
+                  {POLLING_INTERVAL_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.seconds}
+                      value={opt.seconds}
+                      className="bg-slate-900 text-white"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                  {!POLLING_INTERVAL_OPTIONS.some(
+                    (opt) => opt.seconds === settings.pollingIntervalSeconds,
+                  ) && (
+                    <option
+                      value={settings.pollingIntervalSeconds}
+                      className="bg-slate-900 text-white"
+                    >
+                      {settings.pollingIntervalSeconds}초
+                    </option>
+                  )}
+                </select>
+                {floorHints.length > 0 && (
+                  <span
+                    data-testid="polling-floor-hint"
+                    className="border-l border-slate-700 pl-1.5 text-[11px] text-sky-400/90"
+                  >
+                    {floorHints.join(" · ")}
+                  </span>
+                )}
+              </label>
+
+              <button
+                type="button"
+                data-testid="alert-settings-button"
+                onClick={() => setAlertModalOpen(true)}
+                title="Windows 데스크톱 알림 설정 (70%·85% 도달 및 리셋 완료)"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:border-emerald-500/50"
+                    : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700"
+                }`}
+              >
+                {settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled ? (
+                  <Bell className="h-3.5 w-3.5" />
+                ) : (
+                  <BellOff className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled
+                    ? "알림"
+                    : "알림 꺼짐"}
                 </span>
-              )}
-            </label>
+              </button>
 
-            <button
-              type="button"
-              data-testid="alert-settings-button"
-              onClick={() => setAlertModalOpen(true)}
-              title="Windows 데스크톱 알림 설정 (70%·85% 도달 및 리셋 완료)"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:border-emerald-500/50"
-                  : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700"
-              }`}
-            >
-              {settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled ? (
-                <Bell className="h-3.5 w-3.5" />
-              ) : (
-                <BellOff className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {settings.thresholdAlertsEnabled || settings.resetCompletedAlertsEnabled
-                  ? "알림"
-                  : "알림 꺼짐"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="widget-position-lock-button"
-              aria-pressed={settings.widgetClickThrough}
-              onClick={() => void togglePositionLock()}
-              title="플로팅 위젯 위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                settings.widgetClickThrough
-                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                  : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-              }`}
-            >
-              {settings.widgetClickThrough ? (
-                <Lock className="h-3.5 w-3.5" />
-              ) : (
-                <Unlock className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {settings.widgetClickThrough ? "위치 잠금중" : "위치 잠금"}
-              </span>
-            </button>
+              <button
+                type="button"
+                data-testid="widget-position-lock-button"
+                aria-pressed={settings.widgetClickThrough}
+                onClick={() => void togglePositionLock()}
+                title="플로팅 위젯 위치·크기 잠금 및 클릭 투과 (Ctrl+Shift+U)"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  settings.widgetClickThrough
+                    ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                    : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+                }`}
+              >
+                {settings.widgetClickThrough ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Unlock className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {settings.widgetClickThrough ? "위치 잠금중" : "위치 잠금"}
+                </span>
+              </button>
+            </fieldset>
 
             <button
               type="button"
@@ -287,7 +295,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
       />
 
       <PricingSettingsModal
-        open={pricingModalOpen}
+        open={pricingModalOpen && settingsReady}
         settings={settings}
         catalog={pricingCatalog}
         onSave={updateSettings}
@@ -295,7 +303,7 @@ export function DashboardView({ pulse }: DashboardViewProps) {
       />
 
       <AlertSettingsModal
-        open={alertModalOpen}
+        open={alertModalOpen && settingsReady}
         settings={settings}
         onUpdate={updateSettings}
         onClose={() => setAlertModalOpen(false)}

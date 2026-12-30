@@ -4726,6 +4726,7 @@ version = "0.2.13"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "futures-util",
  "keyring",
  "open",
  "rand 0.8.8",

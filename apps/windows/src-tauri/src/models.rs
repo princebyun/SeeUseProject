@@ -635,6 +635,9 @@ pub struct RefreshReport {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedState {
+    /// Grows with every change while the app runs. A receiver ignores a state that is older than
+    /// the one it already has.
+    pub revision: u64,
     #[serde(default)]
     pub accounts: Vec<ProviderAccount>,
     #[serde(default)]

@@ -114,6 +114,7 @@ export interface AppSettingsPatch {
 
 export interface PersistedState {
   accounts: ProviderAccount[];
+  revision: number;
   settings: AppSettings;
   snapshots: Record<string, AccountQuotaSnapshot>;
 }

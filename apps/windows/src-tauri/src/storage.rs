@@ -207,6 +207,7 @@ impl AppStorage {
                 snapshots_file: StateFile::new(base_dir.join(SNAPSHOTS_FILE), &snapshots)?,
                 settings_file: StateFile::new(base_dir.join(SETTINGS_FILE), &settings)?,
                 state: PersistedState {
+                    revision: 0,
                     accounts,
                     snapshots,
                     settings,
@@ -235,6 +236,7 @@ impl AppStorage {
     /// never shows accounts or settings which a restart would lose.
     fn change<R>(&self, f: impl FnOnce(&mut PersistedState) -> R) -> Result<R, StorageError> {
         let mut store = self.lock_store();
+        store.state.revision += 1;
         let mut next = store.state.clone();
         let result = f(&mut next);
         if store
@@ -256,6 +258,7 @@ impl AppStorage {
     fn record<R>(&self, f: impl FnOnce(&mut PersistedState) -> R) -> R {
         let mut guard = self.lock_store();
         let store = &mut *guard;
+        store.state.revision += 1;
         let result = f(&mut store.state);
         if let Err(err) = store
             .accounts_file

@@ -212,12 +212,12 @@ describe("useUsagePulseState settings", () => {
     expect(pulse.accountsReady).toBe(false);
 
     const account = { accountId: "a", alias: "Work" };
-    await emit(TAURI_EVENTS.QUOTAS_UPDATED, {
-      accounts: [account],
-      snapshots: {},
-      settings: SAVED,
-    });
+    const state = { accounts: [account], snapshots: {}, settings: SAVED };
+    await emit(TAURI_EVENTS.QUOTAS_UPDATED, { ...state, revision: 5 });
     expect(pulse.accountsReady).toBe(true);
+    expect(pulse.accounts).toEqual([account]);
+    // A state made earlier that arrives later does not replace the newer one.
+    await emit(TAURI_EVENTS.QUOTAS_UPDATED, { ...state, accounts: [], revision: 4 });
     expect(pulse.accounts).toEqual([account]);
     await emit(TAURI_EVENTS.POLL_STATUS_UPDATED, [{ accountId: "a", pollState: "paused" }]);
     expect(pulse.pollStatuses.a.pollState).toBe("paused");

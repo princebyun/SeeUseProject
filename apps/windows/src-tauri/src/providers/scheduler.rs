@@ -17,17 +17,22 @@ use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
 use crate::vault::CredentialVault;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use futures_util::stream::{self, StreamExt};
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
+use tokio::time::MissedTickBehavior;
 
 pub const MANUAL_REFRESH_COOLDOWN_SECS: i64 = 5;
 /// Claude Code (`cli_oauth`) manual refresh cooldown (T14.2): its usage endpoint rate-limits
 /// aggressively, so repeated clicks must not burn the shared request budget.
 pub const CLAUDE_CLI_MANUAL_REFRESH_COOLDOWN_SECS: i64 = 60;
 const BACKGROUND_TICK_SECS: u64 = 5;
+/// Accounts asked at the same time in one round (T25.6).
+const MAX_CONCURRENT_POLLS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub enum PollOutcome {
@@ -172,13 +177,37 @@ pub fn backoff_base_seconds(account: &ProviderAccount) -> u64 {
     }
 }
 
-/// Derives the visible polling schedule of one account (T13.1, `UI_DATA_SPEC.md` §7):
+/// When background polling asks `account` next (T13.1, `UI_DATA_SPEC.md` §7):
 /// - `paused` when the account is disabled or `auth_expired` (background polling skips it).
 /// - `backoff` when an active `backoffUntil` is later than the normal due time.
 /// - otherwise `scheduled` at `lastAttemptAt + effectiveInterval` (or `now` before the first poll).
-///
-/// The background ticker runs every `BACKGROUND_TICK_SECS`, so the actual poll may start up to
-/// that many seconds after `nextPollAt`.
+fn next_poll(
+    account: &ProviderAccount,
+    configured_interval_secs: u64,
+    last_attempt_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> (PollState, Option<DateTime<Utc>>) {
+    if !account.enabled || account.auth_status == AuthStatus::AuthExpired {
+        return (PollState::Paused, None);
+    }
+    let effective = effective_polling_interval_seconds(account, configured_interval_secs);
+    let due = last_attempt_at
+        .map(|last| last + ChronoDuration::seconds(effective))
+        .unwrap_or(now);
+    let backoff_until = account
+        .backoff_until
+        .as_deref()
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+        .filter(|until| *until > now && *until > due);
+    match backoff_until {
+        Some(until) => (PollState::Backoff, Some(until)),
+        None => (PollState::Scheduled, Some(due)),
+    }
+}
+
+/// The visible polling schedule of one account. The background ticker runs every
+/// `BACKGROUND_TICK_SECS`, so the actual poll may start up to that many seconds after `nextPollAt`.
 pub fn compute_poll_status(
     account: &ProviderAccount,
     configured_interval_secs: u64,
@@ -187,25 +216,8 @@ pub fn compute_poll_status(
 ) -> AccountPollStatus {
     let effective = effective_polling_interval_seconds(account, configured_interval_secs);
     let effective_u64 = effective.max(0) as u64;
-    let paused = !account.enabled || account.auth_status == AuthStatus::AuthExpired;
-
-    let (poll_state, next_poll_at) = if paused {
-        (PollState::Paused, None)
-    } else {
-        let due = last_attempt_at
-            .map(|last| last + ChronoDuration::seconds(effective))
-            .unwrap_or(now);
-        let backoff_until = account
-            .backoff_until
-            .as_deref()
-            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-            .map(|dt| dt.with_timezone(&Utc))
-            .filter(|until| *until > now && *until > due);
-        match backoff_until {
-            Some(until) => (PollState::Backoff, Some(until)),
-            None => (PollState::Scheduled, Some(due)),
-        }
-    };
+    let (poll_state, next_poll_at) =
+        next_poll(account, configured_interval_secs, last_attempt_at, now);
 
     AccountPollStatus {
         account_id: account.account_id.clone(),
@@ -274,6 +286,29 @@ fn postponed(
         reason,
         retry_at: retry_at.map(|at| at.to_rfc3339()),
     })
+}
+
+/// Runs `task` for every item, at most `limit` at a time. `on_done` sees each result as soon as it
+/// is ready; the returned results are in the order of `items`.
+async fn run_bounded<T, O, F: Future<Output = O>>(
+    items: Vec<T>,
+    limit: usize,
+    task: impl Fn(T) -> F,
+    mut on_done: impl FnMut(&O),
+) -> Vec<O> {
+    let mut running = stream::iter(items.into_iter().enumerate())
+        .map(|(index, item)| {
+            let result = task(item);
+            async move { (index, result.await) }
+        })
+        .buffer_unordered(limit);
+    let mut done = Vec::new();
+    while let Some((index, result)) = running.next().await {
+        on_done(&result);
+        done.push((index, result));
+    }
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -573,15 +608,31 @@ impl QuotaScheduler {
         }
     }
 
+    /// Whether the automatic poll of `account` should run now.
+    fn is_due(&self, account: &ProviderAccount, configured_interval_secs: u64) -> bool {
+        let last_attempt = self
+            .runtime
+            .lock()
+            .expect("scheduler mutex poisoned")
+            .get(&account.account_id)
+            .and_then(|r| r.last_attempt_at);
+        let now = Utc::now();
+        let (_, next) = next_poll(account, configured_interval_secs, last_attempt, now);
+        next.is_some_and(|at| at <= now)
+    }
 
+    /// Polls every enabled account (manual) or every account that is due. A few accounts are asked
+    /// at the same time, and `on_fetched` runs after each one whose stored values changed, so a slow
+    /// account does not hold back the others. Rounds may overlap.
     pub async fn poll_all_due(
         &self,
         is_manual: bool,
         storage: &AppStorage,
         vault: &dyn CredentialVault,
+        on_fetched: impl FnMut(),
     ) -> PollRound {
         let home = resolve_user_home_dir().ok();
-        self.poll_all_due_with_home(is_manual, storage, vault, home.as_deref())
+        self.poll_all_due_with_home(is_manual, storage, vault, home.as_deref(), on_fetched)
             .await
     }
 
@@ -591,37 +642,33 @@ impl QuotaScheduler {
         storage: &AppStorage,
         vault: &dyn CredentialVault,
         home_dir: Option<&Path>,
+        mut on_fetched: impl FnMut(),
     ) -> PollRound {
         let state = storage.get_state_snapshot();
         let configured_interval_secs = state.settings.polling_interval_seconds;
-        let now = Utc::now();
+        let account_ids: Vec<String> = state.accounts.into_iter().map(|a| a.account_id).collect();
+
+        // Each account is read and checked when its turn comes: it may have been changed, deleted or
+        // polled by an overlapping round while it waited.
+        let poll = |account_id: String| async move {
+            match storage.find_account(&account_id) {
+                Some(account) if is_manual || self.is_due(&account, configured_interval_secs) => {
+                    self.poll_account_with_home(account, is_manual, storage, vault, home_dir)
+                        .await
+                }
+                _ => PollOutcome::Skipped,
+            }
+        };
+        let outcomes = run_bounded(account_ids, MAX_CONCURRENT_POLLS, poll, |outcome| {
+            if matches!(outcome, PollOutcome::Fetched(_)) {
+                on_fetched();
+            }
+        })
+        .await;
 
         let mut round = PollRound::default();
-        for account in state.accounts {
-            if !account.enabled {
-                continue;
-            }
-            if !is_manual {
-                let account_interval_secs =
-                    effective_polling_interval_seconds(&account, configured_interval_secs);
-                let is_due = {
-                    let guard = self.runtime.lock().expect("scheduler mutex poisoned");
-                    match guard
-                        .get(&account.account_id)
-                        .and_then(|r| r.last_attempt_at)
-                    {
-                        Some(last_dt) => (now - last_dt).num_seconds() >= account_interval_secs,
-                        None => true,
-                    }
-                };
-                if !is_due {
-                    continue;
-                }
-            }
-            round.add(
-                self.poll_account_with_home(account, is_manual, storage, vault, home_dir)
-                    .await,
-            );
+        for outcome in outcomes {
+            round.add(outcome);
         }
         round
     }
@@ -668,12 +715,17 @@ pub fn spawn_background_polling_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Initial poll shortly after startup
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let _ = poll_and_broadcast(&app, false, true).await;
 
         let mut ticker = tokio::time::interval(Duration::from_secs(BACKGROUND_TICK_SECS));
+        // One round after the computer slept, not one for every missed tick.
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let _ = poll_and_broadcast(&app, false, true).await;
+            // Not awaited: accounts that become due must not wait for a slow one.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                poll_and_broadcast(&app, false, true).await;
+            });
         }
     });
 }
@@ -842,7 +894,7 @@ mod tests {
 
         // B5: poll_all_due MUST return empty while accounts are in backoff (prevents 5s redraw/broadcast spam).
         let bg_updated = scheduler
-            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()))
+            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()), || {})
             .await;
         assert!(bg_updated.fetched.is_empty());
 
@@ -1139,7 +1191,7 @@ mod tests {
 
         let started = Utc::now();
         let _ = scheduler
-            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()))
+            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()), || {})
             .await;
 
         let state = storage.get_state_snapshot();
@@ -1260,6 +1312,64 @@ mod tests {
             discover(&mut web, "Claude Pro"),
             ("Claude Max (5x)".to_string(), 100.0)
         );
+    }
+
+    #[tokio::test]
+    async fn bounded_run_reports_fast_results_first_and_keeps_the_order() {
+        let running = std::cell::Cell::new(0);
+        let peak = std::cell::Cell::new(0);
+        let mut seen = Vec::new();
+        let results = run_bounded(
+            vec![120u64, 10, 40, 20],
+            2,
+            |delay_ms| {
+                let (running, peak) = (&running, &peak);
+                async move {
+                    running.set(running.get() + 1);
+                    peak.set(peak.get().max(running.get()));
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    running.set(running.get() - 1);
+                    delay_ms
+                }
+            },
+            |delay_ms| seen.push(*delay_ms),
+        )
+        .await;
+
+        assert_eq!(peak.get(), 2);
+        assert_eq!(seen, [10, 40, 20, 120]);
+        assert_eq!(results, [120, 10, 40, 20]);
+    }
+
+    #[tokio::test]
+    async fn round_reports_each_result_and_leaves_out_accounts_that_are_not_due() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let vault = InMemoryVault::new();
+        let scheduler = QuotaScheduler::new();
+        for id in ["a", "b", "paused"] {
+            let mut acct = sample_account(id, ProviderType::Gemini, id, AuthMethod::AntigravityLocal);
+            acct.enabled = id != "paused";
+            storage.upsert_account(acct).unwrap();
+        }
+
+        let mut reported = 0;
+        let round = scheduler
+            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()), || {
+                reported += 1;
+            })
+            .await;
+        assert_eq!(round.fetched.len(), 2);
+        assert_eq!(reported, 2);
+
+        // Polled just now, so the next (or an overlapping) round asks nobody.
+        let next = scheduler
+            .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()), || {
+                panic!("nothing is due")
+            })
+            .await;
+        assert!(next.fetched.is_empty() && next.postponed.is_empty());
     }
 
     #[tokio::test]

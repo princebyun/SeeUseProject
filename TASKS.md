@@ -247,6 +247,6 @@ Legend:
 - [x] **T25.3** (U5): Android widgets: show the most critical window and the number of hidden accounts + spec.
 - [x] **T25.4** (U6): Android: polling interval selection (1 / 3 / 5 minutes) + spec.
 - [x] **T25.5** (U7): Windows: mark models billed at an estimated rate and show the price table date.
-- [ ] **T25.6** (P2): Windows: poll accounts with bounded concurrency and broadcast each result as it arrives.
+- [x] **T25.6** (P2): Windows: poll accounts with bounded concurrency and broadcast each result as it arrives.
 - [ ] **T25.7** (P4): Android: refresh when the screen turns on, skip polling without accounts.
 - [ ] **T25.8** (O1): local-only diagnostic log with secret redaction and a React error boundary (N8).

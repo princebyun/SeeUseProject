@@ -388,7 +388,7 @@ describe("Floating widget refresh status (T13.3)", () => {
 describe("refresh explanations (UI_DATA_SPEC §7.2.8 & §7.5)", () => {
   const state = {
     accounts: [account, { ...account, accountId: "acct-2", alias: "Work" }],
-    snapshots: {},
+    revision: 1, snapshots: {},
     settings: makePulse().settings,
   };
 

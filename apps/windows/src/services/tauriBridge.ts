@@ -108,6 +108,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export const EMPTY_PERSISTED_STATE: PersistedStatePayload = {
+  revision: 0,
   accounts: [],
   snapshots: {},
   settings: DEFAULT_SETTINGS,

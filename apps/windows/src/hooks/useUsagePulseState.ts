@@ -130,11 +130,17 @@ export function useUsagePulseState() {
     [applySettings],
   );
 
+  const stateRevisionRef = useRef(0);
   const applyPersistedState = useCallback(
     (
       payload: PersistedStatePayload,
       options: { includeSettings: boolean; bumpNow: boolean },
     ) => {
+      // Events and command results can arrive in another order than they were made.
+      if (payload.revision < stateRevisionRef.current) {
+        return;
+      }
+      stateRevisionRef.current = payload.revision;
       setAccounts(payload.accounts);
       setSnapshots(payload.snapshots);
       setAccountsReady(true);

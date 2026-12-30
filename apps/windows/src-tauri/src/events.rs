@@ -5,6 +5,7 @@ use crate::models::{
 use crate::tray::refresh_tray_from_state;
 use crate::AppServices;
 use chrono::Utc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const EVT_QUOTAS_UPDATED: &str = "usagepulse://quotas-updated";
@@ -14,7 +15,12 @@ pub const EVT_POLL_STATUS_UPDATED: &str = "usagepulse://poll-status-updated";
 
 /// Refreshes the system tray badge/tooltip, evaluates desktop alerts, and emits
 /// `usagepulse://quotas-updated` followed by `usagepulse://poll-status-updated` to all open windows.
+/// Does nothing when a newer state was already broadcast by another refresh.
 pub fn broadcast_state(app: &AppHandle, state: &PersistedState) {
+    static LATEST_REVISION: AtomicU64 = AtomicU64::new(0);
+    if LATEST_REVISION.fetch_max(state.revision, Ordering::Relaxed) > state.revision {
+        return;
+    }
     if let Some(svc) = app.try_state::<AppServices>() {
         process_alerts_for_state(svc.storage.as_ref(), state);
     }
@@ -44,9 +50,9 @@ pub fn emit_poll_status(app: &AppHandle, state: &PersistedState) {
     let _ = app.emit(EVT_POLL_STATUS_UPDATED, current_poll_statuses(app, state));
 }
 
-/// Polls all due accounts using managed `AppServices` and broadcasts the resulting state
-/// (skipping tray redraw & event emission when `only_when_updated` is true and nothing fetched,
-/// while still firing any wall-clock reset alerts whose `resetsAt` has elapsed).
+/// Polls all due accounts using managed `AppServices` and broadcasts the state after each result.
+/// Without any result the state is broadcast once, unless `only_when_updated` is true; reset alerts
+/// whose `resetsAt` has elapsed fire in any case.
 pub async fn poll_and_broadcast(
     app: &AppHandle,
     is_manual: bool,
@@ -55,10 +61,12 @@ pub async fn poll_and_broadcast(
     let svc = app.state::<AppServices>();
     let round = svc
         .scheduler
-        .poll_all_due(is_manual, svc.storage.as_ref(), svc.vault.as_ref())
+        .poll_all_due(is_manual, svc.storage.as_ref(), svc.vault.as_ref(), || {
+            broadcast_state(app, &svc.storage.get_state_snapshot())
+        })
         .await;
     let state = svc.storage.get_state_snapshot();
-    if !only_when_updated || !round.fetched.is_empty() {
+    if round.fetched.is_empty() && !only_when_updated {
         broadcast_state(app, &state);
     } else if svc.storage.has_due_armed_reset(Utc::now()) {
         process_alerts_for_state(svc.storage.as_ref(), &state);

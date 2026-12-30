@@ -5,6 +5,7 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.QuotaWindow
+import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.WindowKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -166,7 +167,7 @@ class ClaudeQuotaClient(
                     shortLabel = shortLabel,
                     windowKind = kind,
                     usedPercent = util,
-                    resetsAt = raw.resetsAt,
+                    resetsAt = raw.resetsAt?.let(ResetTimeFormatter::normalizeResetIso),
                     modelTag = modelTag
                 )
             }

@@ -15,7 +15,7 @@ class QuotaResetReceiver : BroadcastReceiver() {
         if (intent?.action != ACTION_QUOTA_RESET_COMPLETED) return
 
         val store = SecureAccountStore.getInstance(context)
-        val dedupKey = intent.getStringExtra(EXTRA_DEDUP_KEY) ?: return
+        val dedupKey = AlertKeys.normalize(intent.getStringExtra(EXTRA_DEDUP_KEY) ?: return)
         val accountId = resolveAccountId(
             explicitAccountId = intent.getStringExtra(EXTRA_ACCOUNT_ID),
             dedupKey = dedupKey

@@ -8,6 +8,7 @@ mod native_dialog;
 pub mod net_diag;
 pub mod providers;
 pub mod quota_display;
+pub mod reset_time;
 pub mod storage;
 #[cfg(test)]
 pub mod test_support;

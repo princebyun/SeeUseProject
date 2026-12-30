@@ -294,4 +294,36 @@ class QuotaAlertEvaluatorTest {
         assertEquals(NotificationAccess.APP_BLOCKED, NotificationAccess.resolve(false, high))
         assertNull(NotificationAccess.ALLOWED.messageKo)
     }
+
+    @Test
+    fun subSecondResetTimeJitterIsOneCycle() {
+        val fired = mutableSetOf<String>()
+        val acct = TestFixtures.sampleAccount(accountId = "c-1")
+        val nowMs = Instant.parse("2026-12-10T03:00:00Z").toEpochMilli()
+        fun poll(resetsAt: String): Int {
+            val snap = TestFixtures.sampleSnapshot(
+                windows = listOf(
+                    QuotaWindow.fromUsed(
+                        "seven_day", "7d 주간 전체", "7d", WindowKind.WEEKLY_7D, 76.0, resetsAt
+                    )
+                )
+            )
+            val alerts = QuotaAlertEvaluator.evaluateAccountAlerts(acct, snap, nowMs) { it in fired }
+            fired += alerts.map { it.dedupKey }
+            return alerts.size
+        }
+        assertEquals(1, poll("2026-12-14T15:00:00.147237+00:00"))
+        assertEquals(0, poll("2026-12-14T15:00:00.183375+00:00"))
+        assertEquals(0, poll("2026-12-14T14:59:59.943648+00:00"))
+        assertEquals(1, poll("2026-12-21T15:00:00.020000+00:00"))
+
+        // Alarms scheduled by an older version for one reset all map to the same key.
+        val keys = listOf("2026-12-14T15:00:00.147237+00:00", "2026-12-14T14:59:59.943648+00:00")
+            .map { AlertKeys.normalize("reset_done:c-1:seven_day:$it") }
+        assertEquals(1, keys.toSet().size)
+        assertEquals(
+            QuotaAlertManager.buildResetDedupKey("c-1", "seven_day", "2026-12-14T15:00:00Z"),
+            keys.first()
+        )
+    }
 }

@@ -10,6 +10,8 @@ import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
+import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.notification.AlertKeys
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,8 @@ interface KeyValueBackend {
     fun getString(key: String): String?
     fun putString(key: String, value: String)
     fun remove(key: String)
+    fun keys(): Set<String>
+    fun removeAll(keys: Collection<String>)
 }
 
 class SharedPrefsBackend(private val prefs: SharedPreferences) : KeyValueBackend {
@@ -48,6 +52,14 @@ class SharedPrefsBackend(private val prefs: SharedPreferences) : KeyValueBackend
     override fun remove(key: String) {
         prefs.edit().remove(key).apply()
     }
+
+    override fun keys(): Set<String> = prefs.all.keys.toSet()
+
+    override fun removeAll(keys: Collection<String>) {
+        val editor = prefs.edit()
+        keys.forEach(editor::remove)
+        editor.apply()
+    }
 }
 
 class InMemoryKeyValueBackend : KeyValueBackend {
@@ -58,6 +70,10 @@ class InMemoryKeyValueBackend : KeyValueBackend {
     }
     override fun remove(key: String) {
         map.remove(key)
+    }
+    override fun keys(): Set<String> = map.keys.toSet()
+    override fun removeAll(keys: Collection<String>) {
+        keys.forEach(map::remove)
     }
 }
 
@@ -83,6 +99,30 @@ class SecureAccountStore(
 
     init {
         migrateLegacyGeminiDataOnce()
+        pruneAlertKeys(System.currentTimeMillis())
+    }
+
+    /**
+     * Drops alert markers of cycles that ended more than a day ago, and rewrites markers saved
+     * before T22.9 with one key per poll, so the metadata file stops growing.
+     */
+    internal fun pruneAlertKeys(nowEpochMs: Long) {
+        val obsolete = metadataStore.keys().filter { storedKey ->
+            if (!storedKey.startsWith(ALERT_KEY_PREFIX)) return@filter false
+            val key = storedKey.removePrefix(ALERT_KEY_PREFIX)
+            val resetMs = ResetTimeFormatter.parseIsoInstant(AlertKeys.resetTimeOf(key))
+                ?.toEpochMilli() ?: return@filter false
+            val normalized = AlertKeys.normalize(key)
+            when {
+                resetMs < nowEpochMs - ALERT_KEY_RETENTION_MS -> true
+                normalized != key -> {
+                    if (!hasAlertFired(normalized)) markAlertFired(normalized)
+                    true
+                }
+                else -> false
+            }
+        }
+        if (obsolete.isNotEmpty()) metadataStore.removeAll(obsolete)
     }
 
     @Suppress("DEPRECATION")
@@ -247,14 +287,14 @@ class SecureAccountStore(
     }
 
     fun hasAlertFired(dedupKey: String): Boolean =
-        metadataStore.getString("alert:$dedupKey") == "1"
+        metadataStore.getString(ALERT_KEY_PREFIX + dedupKey) == "1"
 
     fun markAlertFired(dedupKey: String) {
-        metadataStore.putString("alert:$dedupKey", "1")
+        metadataStore.putString(ALERT_KEY_PREFIX + dedupKey, "1")
     }
 
     fun clearAlertFired(dedupKey: String) {
-        metadataStore.remove("alert:$dedupKey")
+        metadataStore.remove(ALERT_KEY_PREFIX + dedupKey)
     }
 
     /**
@@ -301,6 +341,8 @@ class SecureAccountStore(
         private const val TAG = "SecureAccountStore"
         private const val VAULT_PREFS_NAME = "usagepulse_encrypted_credentials"
         private const val MAX_CAUSE_DEPTH = 10
+        private const val ALERT_KEY_PREFIX = "alert:"
+        private const val ALERT_KEY_RETENTION_MS = 24 * 60 * 60_000L
         private const val KEY_ACCOUNTS = "accounts_v1"
         private const val KEY_SNAPSHOTS = "snapshots_v1"
         private const val KEY_SETTINGS = "settings_v1"

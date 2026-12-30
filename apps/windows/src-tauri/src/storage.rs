@@ -130,11 +130,12 @@ impl AppStorage {
             settings.polling_interval_seconds = DEFAULT_POLLING_INTERVAL_SECONDS;
         }
         sanitize_settings(&mut settings);
-        let (alert_state, _): (AlertState, bool) = read_json_or_quarantine(
+        let (mut alert_state, _): (AlertState, bool) = read_json_or_quarantine(
             &base_dir.join(ALERTS_FILE),
             ALERTS_CORRUPT_FILE,
             AlertState::default,
         )?;
+        alert_state.normalize_saved_cycles();
 
         Ok(Self {
             base_dir,

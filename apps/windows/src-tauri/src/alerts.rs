@@ -3,6 +3,7 @@ use crate::models::{
     QuotaWindow, WindowKind,
 };
 use crate::quota_display::{evaluate_threshold, format_short_local_time, ThresholdLevel};
+use crate::reset_time::normalize_reset_iso;
 use crate::storage::AppStorage;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,20 @@ impl AlertState {
             self.fired_keys.drain(0..overflow);
         }
         true
+    }
+
+    /// Collapses the per-poll duplicates that versions before T22.9 saved for one reset cycle, so
+    /// the running cycle is not announced again after the update.
+    pub fn normalize_saved_cycles(&mut self) {
+        let mut seen = HashSet::new();
+        self.fired_keys = std::mem::take(&mut self.fired_keys)
+            .iter()
+            .map(|key| normalize_saved_key(key))
+            .filter(|key| seen.insert(key.clone()))
+            .collect();
+        for armed in self.armed_resets.values_mut() {
+            armed.resets_at = normalize_reset_iso(&armed.resets_at);
+        }
     }
 
     pub fn remove_account(&mut self, account_id: &str) -> bool {
@@ -105,12 +120,37 @@ pub fn build_threshold_dedup_key(
     resets_at: Option<&str>,
     threshold_percent: u32,
 ) -> String {
-    let cycle_key = resets_at.unwrap_or("static");
+    let cycle_key = resets_at.map_or_else(|| "static".to_string(), normalize_reset_iso);
     format!("{account_id}:{window_id}:{cycle_key}:{threshold_percent}")
 }
 
 pub fn build_reset_dedup_key(account_id: &str, window_id: &str, resets_at: &str) -> String {
-    format!("reset_done:{account_id}:{window_id}:{resets_at}")
+    format!(
+        "reset_done:{account_id}:{window_id}:{}",
+        normalize_reset_iso(resets_at)
+    )
+}
+
+/// Rewrites a key saved before T22.9 (raw sub-second reset time) to the current format.
+fn normalize_saved_key(key: &str) -> String {
+    let (prefix, rest) = match key.strip_prefix("reset_done:") {
+        Some(rest) => ("reset_done:", rest),
+        None => ("", key),
+    };
+    let mut parts = rest.splitn(3, ':');
+    let (Some(account_id), Some(window_id), Some(cycle)) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return key.to_string();
+    };
+    let (cycle, threshold) = match cycle.rsplit_once(':') {
+        Some((cycle, pct)) if prefix.is_empty() => (cycle, format!(":{pct}")),
+        _ => (cycle, String::new()),
+    };
+    format!(
+        "{prefix}{account_id}:{window_id}:{}{threshold}",
+        normalize_reset_iso(cycle)
+    )
 }
 
 pub fn build_auth_expired_dedup_key(account_id: &str) -> String {
@@ -303,7 +343,9 @@ where
                 let rolled_over = win
                     .resets_at
                     .as_deref()
-                    .map(|cur| cur != existing_armed.resets_at)
+                    .map(|cur| {
+                        normalize_reset_iso(cur) != normalize_reset_iso(&existing_armed.resets_at)
+                    })
                     .unwrap_or(true);
                 if rolled_over {
                     alert_state.armed_resets.remove(&arm_key);
@@ -333,7 +375,7 @@ where
                                 window_id: win.window_id.clone(),
                                 window_label: win.label.clone(),
                                 window_kind: win.window_kind,
-                                resets_at: resets_at.to_string(),
+                                resets_at: normalize_reset_iso(resets_at),
                             };
                             if alert_state.armed_resets.get(&arm_key) != Some(&next_armed) {
                                 alert_state.armed_resets.insert(arm_key, next_armed);
@@ -657,6 +699,65 @@ mod tests {
         assert_eq!(next_alerts.len(), 2);
         assert!(next_alerts.iter().any(|a| a.title.contains("[한도 리셋 완료]")));
         assert!(next_alerts.iter().any(|a| a.title.contains("[주의 70% 도달]")));
+    }
+
+    #[test]
+    fn sub_second_reset_time_jitter_is_one_cycle() {
+        let acct = sample_account("c-1", ProviderType::Claude, "Personal", AuthMethod::WebSession);
+        let now = kst("2026-12-10T12:00:00+09:00");
+        let mut alert_state = AlertState::default();
+        let mut poll = |resets_at: &str| {
+            let snap = AccountQuotaSnapshot::fresh(
+                "c-1",
+                ProviderType::Claude,
+                "2026-12-10T03:00:00Z",
+                vec![QuotaWindow::from_used_percent(
+                    "seven_day",
+                    "7d 주간 전체",
+                    "7d",
+                    WindowKind::Weekly7d,
+                    76.0,
+                    Some(resets_at.to_string()),
+                    None,
+                )],
+            );
+            evaluate_alerts_at(&make_state(vec![acct.clone()], vec![snap]), &mut alert_state, now)
+                .0
+                .len()
+        };
+        assert_eq!(poll("2026-12-14T15:00:00.147237+00:00"), 1);
+        // Neither a second `70%` alert nor a false `리셋 완료` for the same reset.
+        assert_eq!(poll("2026-12-14T15:00:00.183375+00:00"), 0);
+        assert_eq!(poll("2026-12-14T14:59:59.943648+00:00"), 0);
+        // A real new cycle still reports the reset and re-arms.
+        assert_eq!(poll("2026-12-21T15:00:00.020000+00:00"), 2);
+    }
+
+    #[test]
+    fn saved_per_poll_duplicates_collapse_to_one_key_per_cycle() {
+        let mut state = AlertState {
+            fired_keys: [
+                "c-1:seven_day:2026-12-14T15:00:00.147237+00:00:70",
+                "reset_done:c-1:seven_day:2026-12-14T15:00:00.147237+00:00",
+                "c-1:seven_day:2026-12-14T14:59:59.943648+00:00:70",
+                "reset_done:c-1:seven_day:2026-12-14T14:59:59.943648+00:00",
+                "c-1:extra_usage:static:85",
+                "auth_expired:c-1",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ..Default::default()
+        };
+        state.normalize_saved_cycles();
+        assert_eq!(
+            state.fired_keys,
+            [
+                "c-1:seven_day:2026-12-14T15:00:00Z:70",
+                "reset_done:c-1:seven_day:2026-12-14T15:00:00Z",
+                "c-1:extra_usage:static:85",
+                "auth_expired:c-1",
+            ]
+        );
     }
 
     #[test]

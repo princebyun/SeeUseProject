@@ -4,6 +4,7 @@ use crate::providers::cli_creds::load_claude_cli;
 use crate::providers::{
     read_text, send_checked, ProviderFetchError, StatusPolicy, UnauthorizedAction,
 };
+use crate::reset_time::normalize_reset_iso;
 use crate::vault::{AccountCredentials, CredentialVault};
 use chrono::Utc;
 use serde::Deserialize;
@@ -97,7 +98,7 @@ pub fn parse_claude_usage_response(
                     short_label,
                     kind,
                     util,
-                    w.resets_at,
+                    w.resets_at.as_deref().map(normalize_reset_iso),
                     model_tag.map(str::to_string),
                 ));
             }

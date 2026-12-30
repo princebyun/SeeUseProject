@@ -102,6 +102,14 @@ object ResetTimeFormatter {
         }
     }
 
+    /**
+     * Rounds a reset time to the nearest minute in UTC, or returns text that is not a timestamp
+     * unchanged. The Claude API sends different sub-second digits for the same reset on every call,
+     * so raw strings must never identify a cycle (UI_DATA_SPEC.md §8.0, T22.9).
+     */
+    fun normalizeResetIso(raw: String): String =
+        parseIsoInstant(raw)?.plusSeconds(30)?.truncatedTo(ChronoUnit.MINUTES)?.toString() ?: raw
+
     fun formatCountdown(diffMs: Long): CountdownStrings {
         if (diffMs <= 0L) {
             return CountdownStrings(compact = "0m", withSuffix = "곧 리셋")

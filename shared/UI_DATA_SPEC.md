@@ -306,6 +306,7 @@ Widgets and the status bar notification have no room for the account banner, so 
 
 UsagePulse emits local notifications on both Android and Windows with identical noise-reduction and deduplication rules:
 
+0. **Cycle Identity (T22.9)**: provider reset times are rounded to the nearest minute in UTC (`2026-12-14T15:00:00Z`) before they are stored for Claude and before any alert key or cycle comparison on either platform. The Claude API returns different sub-second digits for the same reset on every call (`15:00:00.147237`, `14:59:59.943648`), so a raw string must never identify a cycle. Keys saved by older versions are converted on load.
 1. **Threshold Alerts (`70%` Warning / `85%` Critical)**:
    - Evaluated on fresh (`isStale == false`) snapshots only.
    - Deduplicated per `(accountId, windowId, resetsAt, thresholdPercent)` where `thresholdPercent` is `70` or `85`.

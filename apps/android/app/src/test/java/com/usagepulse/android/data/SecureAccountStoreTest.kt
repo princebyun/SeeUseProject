@@ -254,8 +254,36 @@ class SecureAccountStoreTest {
             override fun getString(key: String): String? = throw SecurityException("decrypt failed")
             override fun putString(key: String, value: String) = Unit
             override fun remove(key: String) = Unit
+            override fun keys(): Set<String> = emptySet()
+            override fun removeAll(keys: Collection<String>) = Unit
         }
         val store = SecureAccountStore(brokenVault, InMemoryKeyValueBackend())
         assertNull(store.getCredential(ProviderType.CLAUDE, "c-any"))
+    }
+
+    @Test
+    fun alertMarkersOfFinishedCyclesArePrunedAndPerPollDuplicatesCollapse() {
+        val now = java.time.Instant.parse("2026-12-14T12:00:00Z").toEpochMilli()
+        val (_, metadata, store) = TestFixtures.createStore()
+        val running = listOf(
+            "c-1:seven_day:2026-12-14T15:00:00.147237+00:00:70",
+            "c-1:seven_day:2026-12-14T14:59:59.943648+00:00:70",
+            "reset_done:c-1:seven_day:2026-12-14T15:00:00.147237+00:00"
+        )
+        val finished = "c-1:five_hour:2026-12-10T10:00:00Z:85"
+        val permanent = listOf("auth_expired:c-1", "c-1:extra_usage:static:70")
+        (running + finished + permanent).forEach(store::markAlertFired)
+
+        store.pruneAlertKeys(now)
+
+        assertEquals(
+            setOf(
+                "alert:c-1:seven_day:2026-12-14T15:00:00Z:70",
+                "alert:reset_done:c-1:seven_day:2026-12-14T15:00:00Z",
+                "alert:auth_expired:c-1",
+                "alert:c-1:extra_usage:static:70"
+            ),
+            metadata.keys().filter { it.startsWith("alert:") }.toSet()
+        )
     }
 }

@@ -118,7 +118,7 @@ object QuotaAlertEvaluator {
             if (isWindowSuppressedByWeeklyCap(win, snapshot)) continue
             val level = ThresholdEvaluator.evaluate(win.usedPercent)
             val alertPercent = level.alertPercent ?: continue
-            val cycleKey = win.resetsAt ?: "static"
+            val cycleKey = win.resetsAt?.let(ResetTimeFormatter::normalizeResetIso) ?: "static"
             val dedupKey = "${account.accountId}:${win.windowId}:$cycleKey:$alertPercent"
             if (hasAlertFired(dedupKey)) continue
 
@@ -283,7 +283,7 @@ object QuotaAlertManager {
     }
 
     fun buildResetDedupKey(accountId: String, windowId: String, resetsAt: String?): String =
-        "reset_done:$accountId:$windowId:$resetsAt"
+        "reset_done:$accountId:$windowId:${resetsAt?.let(ResetTimeFormatter::normalizeResetIso)}"
 
     /** Returns `false` without posting while the user has notifications turned off. */
     fun postAuthExpiredNotification(

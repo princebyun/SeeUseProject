@@ -2,6 +2,8 @@ package com.usagepulse.android.data
 
 import com.usagepulse.android.TestFixtures
 import com.usagepulse.android.core.AuthStatus
+import com.usagepulse.android.core.runIsolated
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -194,5 +196,49 @@ class QuotaParsingAndBackoffTest {
         // Post-reset immediate sync with bypassIntervalGate=true refreshes immediately (XC-2).
         assertEquals(1, repo.refreshAll(isManual = false, bypassIntervalGate = true).size)
         assertEquals(2, calls)
+    }
+
+    private fun httpReturning(body: String) = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }
+        .build()
+
+    @Test
+    fun failingPostRefreshHookDoesNotLoseTheRefreshedQuota() = runBlocking {
+        val (_, _, store) = TestFixtures.createStore()
+        store.upsertAccountWithCredential(
+            TestFixtures.sampleAccount(accountId = "c-hook", organizationId = "org-1"),
+            StoredCredential.ClaudeWebCredential("sk-ant-sid")
+        )
+        val http = httpReturning(
+            """{"five_hour":{"utilization":20.0,"resets_at":"2026-12-10T10:00:00Z"}}"""
+        )
+        val repo = QuotaRepository(store, ClaudeQuotaClient(http))
+        repo.onPostRefreshHook = { throw SecurityException("alarm refused") }
+
+        assertEquals(1, repo.refreshAll(isManual = false).size)
+        assertEquals(20.0, store.snapshotsFlow.value.getValue("c-hook").peakUsedPercent, 0.01)
+        // The manual path used by the account card is isolated as well.
+        assertNotNull(repo.refreshAccountById("c-hook", isManual = true))
+    }
+
+    @Test
+    fun runIsolatedSwallowsFailuresButNeverCancellation() {
+        assertEquals(1, runIsolated("test", "ok") { 1 })
+        assertNull(runIsolated("test", "boom") { error("boom") })
+        val cancelled = try {
+            runIsolated("test", "cancel") { throw CancellationException("stop") }
+            false
+        } catch (_: CancellationException) {
+            true
+        }
+        assertTrue(cancelled)
     }
 }

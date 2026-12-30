@@ -1,6 +1,7 @@
 package com.usagepulse.android.ui.dashboard
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.usagepulse.android.core.AccountQuotaSnapshot
@@ -16,6 +17,7 @@ import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
 import com.usagepulse.android.notification.QuotaAlertManager
 import com.usagepulse.android.sync.QuotaSyncCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,6 +86,11 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 block()
                 _nowEpochMs.value = System.currentTimeMillis()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Refresh failed", e)
+                _statusBanner.value = "새로고침 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
             } finally {
                 if (activeRefreshCount.decrementAndGet() <= 0) {
                     activeRefreshCount.set(0)
@@ -158,5 +165,9 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
             QuotaSyncCoordinator.notifyDataChanged(appContext)
         }
         _statusBanner.value = "계정 및 암호화된 인증 정보가 삭제되었습니다."
+    }
+
+    private companion object {
+        const val TAG = "UsagePulseViewModel"
     }
 }

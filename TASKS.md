@@ -213,7 +213,7 @@ Legend:
 - [x] **T21.2** (C2): Windows: single-instance guard (`tauri-plugin-single-instance`); a second launch only shows the existing dashboard, so two processes never overwrite each other's `accounts.json` / `settings.json`.
 - [x] **T21.3** (M1): Windows: save only the changed settings (`patch_app_settings`, merged in Rust) and disable setting controls until the saved state is loaded, so defaults never overwrite saved settings + Rust & Vitest tests.
 - [x] **T21.4** (M2): Windows: an unreadable `accounts.json` no longer ends the app silently — retry transient reads, keep readable accounts, preserve the original file, and show a native error dialog if startup still fails + Rust tests.
-- [ ] **T21.5** (M3): Android: isolate every polling cycle, post-refresh hook and widget update from exceptions, and handle a refused `startForeground` + JUnit tests.
+- [x] **T21.5** (M3): Android: isolate every polling cycle, post-refresh hook and widget update from exceptions, and handle a refused `startForeground` + JUnit tests.
 - [ ] **T21.6** (M13): Windows: open the login window in incognito mode, delete its `%TEMP%/usagepulse-claude-*` profile when it closes, and sweep leftovers at startup + Rust tests.
 
 ## Phase 22: Correct Numbers & Alerts (audit stage 2)

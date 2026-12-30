@@ -7,6 +7,7 @@ import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.core.ResetTimeFormatter
+import com.usagepulse.android.core.runIsolated
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -48,14 +49,14 @@ class QuotaRepository(
                     continue
                 }
             }
-            val snap = refreshAccount(account, isManual)
+            val snap = runIsolated(TAG, "Account refresh") { refreshAccount(account, isManual) }
             if (snap != null) {
                 updated += snap
             }
         }
 
         if (updated.isNotEmpty()) {
-            onPostRefreshHook?.invoke(store.snapshotsFlow.value)
+            runPostRefreshHook()
         }
         return updated
     }
@@ -64,9 +65,16 @@ class QuotaRepository(
         val account = store.accountsFlow.value.find { it.accountId == accountId } ?: return null
         val snap = refreshAccount(account, isManual)
         if (snap != null) {
-            onPostRefreshHook?.invoke(store.snapshotsFlow.value)
+            runPostRefreshHook()
         }
         return snap
+    }
+
+    /** Alerts are secondary: a failure there must not lose the fetched quota or stop polling. */
+    private fun runPostRefreshHook() {
+        runIsolated(TAG, "Post-refresh hook") {
+            onPostRefreshHook?.invoke(store.snapshotsFlow.value)
+        }
     }
 
     private suspend fun refreshAccount(
@@ -199,6 +207,7 @@ class QuotaRepository(
     }
 
     companion object {
+        private const val TAG = "QuotaRepository"
         private const val MANUAL_COOLDOWN_MS = 15_000L
         private const val MIN_BACKOFF_SECONDS = 60L
 

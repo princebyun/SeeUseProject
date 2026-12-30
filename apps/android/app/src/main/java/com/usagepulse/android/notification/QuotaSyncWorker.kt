@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.usagepulse.android.sync.QuotaSyncCoordinator
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 class QuotaSyncWorker(
@@ -37,6 +38,8 @@ class QuotaSyncWorker(
                 )
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.retry()
         }

@@ -21,6 +21,7 @@ import com.usagepulse.android.core.RefreshStatusFormatter
 import com.usagepulse.android.core.ResetTimeFormatter
 import com.usagepulse.android.core.StaleContext
 import com.usagepulse.android.core.ThresholdEvaluator
+import com.usagepulse.android.core.runIsolated
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.notification.NotificationChannels
 import com.usagepulse.android.notification.PendingIntents
@@ -45,6 +46,7 @@ class QuotaForegroundService : Service() {
     private val serviceScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + serviceExceptionHandler)
     private var pollingJob: Job? = null
+    private var isForegroundStarted = false
 
     private lateinit var store: SecureAccountStore
     private lateinit var notificationManager: NotificationManager
@@ -57,13 +59,21 @@ class QuotaForegroundService : Service() {
 
         NotificationChannels.ensureStatusHeaderChannel(this)
         notificationManager.cancel(LEGACY_NOTIFICATION_ID_DUAL_SLOT)
-        startForegroundCompat(
-            buildOngoingNotification(
-                accounts = store.accountsFlow.value,
-                snapshots = store.snapshotsFlow.value,
-                settings = store.settingsFlow.value
+        isForegroundStarted = runIsolated(TAG, "startForeground") {
+            startForegroundCompat(
+                buildOngoingNotification(
+                    accounts = store.accountsFlow.value,
+                    snapshots = store.snapshotsFlow.value,
+                    settings = store.settingsFlow.value
+                )
             )
-        )
+        } != null
+        if (!isForegroundStarted) {
+            // The OS may refuse a foreground start, e.g. when it restarts this sticky service in the
+            // background. QuotaSyncWorker keeps syncing and opening the app starts the service again.
+            stopSelf()
+            return
+        }
 
         // Observe state changes so status bar % icons update immediately on every poll or setting toggle
         serviceScope.launch {
@@ -77,7 +87,9 @@ class QuotaForegroundService : Service() {
                 if (!settings.statusBarEnabled) {
                     stopSelf()
                 } else {
-                    renderStatusBarNotifications(accounts, snapshots, settings)
+                    runIsolated(TAG, "Status bar notification") {
+                        renderStatusBarNotifications(accounts, snapshots, settings)
+                    }
                 }
             }
         }
@@ -86,6 +98,7 @@ class QuotaForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isForegroundStarted) return START_NOT_STICKY
         when (intent?.action) {
             ACTION_REFRESH_NOW -> {
                 serviceScope.launch {
@@ -112,7 +125,9 @@ class QuotaForegroundService : Service() {
         pollingJob?.cancel()
         pollingJob = serviceScope.launch {
             while (isActive) {
-                QuotaSyncCoordinator.refreshAll(applicationContext, isManual = false)
+                runIsolated(TAG, "Polling cycle") {
+                    QuotaSyncCoordinator.refreshAll(applicationContext, isManual = false)
+                }
                 delay(store.settingsFlow.value.pollingIntervalMs)
             }
         }
@@ -294,10 +309,13 @@ class QuotaForegroundService : Service() {
         fun syncWithSettings(context: Context, settings: AndroidAppSettings) {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, QuotaForegroundService::class.java)
-            if (settings.statusBarEnabled) {
-                appCtx.startForegroundService(intent)
-            } else {
-                appCtx.stopService(intent)
+            // Android 12+ throws ForegroundServiceStartNotAllowedException for background starts.
+            runIsolated(TAG, "Status bar service start/stop") {
+                if (settings.statusBarEnabled) {
+                    appCtx.startForegroundService(intent)
+                } else {
+                    appCtx.stopService(intent)
+                }
             }
         }
     }

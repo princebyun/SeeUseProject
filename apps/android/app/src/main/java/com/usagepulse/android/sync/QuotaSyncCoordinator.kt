@@ -3,6 +3,7 @@ package com.usagepulse.android.sync
 import android.content.Context
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AndroidAppSettings
+import com.usagepulse.android.core.runIsolated
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.notification.NotificationChannels
@@ -21,6 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object QuotaSyncCoordinator {
 
+    private const val TAG = "QuotaSyncCoordinator"
+
     private val initialized = AtomicBoolean(false)
 
     fun init(context: Context) {
@@ -35,6 +38,11 @@ object QuotaSyncCoordinator {
         QuotaSyncWorker.schedulePeriodicSync(appCtx)
     }
 
+    /** The launcher or Glance may reject an update; the refreshed data is already saved. */
+    private suspend fun updateWidgets(appCtx: Context) {
+        runIsolated(TAG, "Widget update") { UsagePulseWidgetUpdater.updateAllWidgets(appCtx) }
+    }
+
     suspend fun refreshAll(
         context: Context,
         isManual: Boolean,
@@ -46,7 +54,7 @@ object QuotaSyncCoordinator {
             isManual = isManual,
             bypassIntervalGate = bypassIntervalGate
         )
-        UsagePulseWidgetUpdater.updateAllWidgets(appCtx)
+        updateWidgets(appCtx)
         return updated
     }
 
@@ -58,7 +66,7 @@ object QuotaSyncCoordinator {
         val appCtx = context.applicationContext
         init(appCtx)
         val snap = QuotaRepository.getInstance(appCtx).refreshAccountById(accountId, isManual = isManual)
-        UsagePulseWidgetUpdater.updateAllWidgets(appCtx)
+        updateWidgets(appCtx)
         return snap
     }
 
@@ -71,13 +79,13 @@ object QuotaSyncCoordinator {
         val store = SecureAccountStore.getInstance(appCtx)
         val normalized = store.updateSettings(transform(store.settingsFlow.value))
         QuotaForegroundService.syncWithSettings(appCtx, normalized)
-        UsagePulseWidgetUpdater.updateAllWidgets(appCtx)
+        updateWidgets(appCtx)
         return normalized
     }
 
     suspend fun notifyDataChanged(context: Context) {
         val appCtx = context.applicationContext
         init(appCtx)
-        UsagePulseWidgetUpdater.updateAllWidgets(appCtx)
+        updateWidgets(appCtx)
     }
 }

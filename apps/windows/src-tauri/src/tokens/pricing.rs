@@ -232,6 +232,35 @@ fn contains_bounded(model: &str, prefix: &str) -> bool {
     false
 }
 
+/// True when `rest` (the text after a matched prefix) starts with one more version number, such as
+/// `-7` or `.7-20270101`. Release dates (`-20260601`) are longer than two digits.
+fn continues_version(rest: &str) -> bool {
+    let Some(tail) = rest.strip_prefix(['-', '.']) else {
+        return false;
+    };
+    let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+    (1..=2).contains(&digits)
+        && tail
+            .as_bytes()
+            .get(digits)
+            .map_or(true, |&b| is_boundary_char(b))
+}
+
+/// True when `model` names another version than the one `prefix` stands for: `claude-opus-5-7`
+/// for `claude-opus-5`, or `gemini-5-carbon` for the short form `carbon`. Gemini puts the version
+/// before the tier, so numbers after a Gemini prefix are preview dates (`-06-05`).
+fn is_other_version(model: &str, prefix: &str, provider: ProviderType) -> bool {
+    let Some(start) = model.find(prefix) else {
+        return false;
+    };
+    match provider {
+        ProviderType::Claude => continues_version(&model[start + prefix.len()..]),
+        ProviderType::Gemini => model[..start]
+            .strip_suffix(['-', '.'])
+            .is_some_and(|head| head.ends_with(|c: char| c.is_ascii_digit())),
+    }
+}
+
 pub fn resolve_effective_rates(
     catalog: &PricingCatalog,
     overrides: &HashMap<String, ModelPricingOverride>,
@@ -246,6 +275,7 @@ pub fn resolve_effective_rates(
     //   tier 1 = boundary-checked segment match (`contains_bounded`)
     // Prevents unknown future models (e.g. `claude-haiku-6` or `claude-opus-50`) from landing on
     // the wrong catalog entry while keeping `claude-opus-5-5` ahead of `claude-opus-5` (RT-1).
+    // A newer minor version (`claude-opus-5-7`) never inherits the price of an older one (T22.5).
     let mut best_match: Option<(&ModelPricingEntry, (u8, usize))> = None;
     for entry in &catalog.models {
         if entry.provider != provider {
@@ -257,6 +287,9 @@ pub fn resolve_effective_rates(
         }
         for prefix in &entry.match_prefixes {
             let p_lower = prefix.to_ascii_lowercase();
+            if is_other_version(&lower, &p_lower, provider) {
+                continue;
+            }
             let candidate = if starts_with_boundary(&lower, &p_lower) {
                 Some((2u8, p_lower.len()))
             } else if contains_bounded(&lower, &p_lower) {
@@ -678,6 +711,8 @@ mod tests {
 
         // (raw_model_id, expected_canonical_id, input, output, cache_write_5m, cache_read)
         let cases: &[(&str, &str, f64, f64, f64, f64)] = &[
+            ("claude-opus-5-6", "claude-opus-5-6", 4.0, 20.0, 5.0, 0.20),
+            ("claude-opus-5-6[1m]", "claude-opus-5-6", 4.0, 20.0, 5.0, 0.20),
             ("claude-opus-5-5-20261001", "claude-opus-5-5", 4.0, 20.0, 5.0, 0.20),
             ("claude-opus-5-20260601", "claude-opus-5", 5.0, 25.0, 6.25, 0.50),
             ("claude-opus-4-5-20251101", "claude-opus-5", 5.0, 25.0, 6.25, 0.50),
@@ -687,8 +722,11 @@ mod tests {
             ("claude-fable-5-2-20261001", "claude-fable-5-2", 8.0, 40.0, 10.0, 0.20),
             ("claude-fable-5-1-20260901", "claude-fable-5-1", 10.0, 50.0, 12.50, 0.25),
             ("claude-fable-5-20260801", "claude-fable-5", 10.0, 50.0, 12.50, 1.00),
+            ("claude-sonnet-5-6", "claude-sonnet-5-6", 2.0, 10.0, 2.50, 0.10),
             ("claude-sonnet-5-5-20261001", "claude-sonnet-5-5", 2.0, 10.0, 2.50, 0.10),
             ("claude-sonnet-5-20260601", "claude-sonnet-5", 2.0, 10.0, 2.50, 0.20),
+            ("claude-sonnet-4-6", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
+            ("claude-sonnet-4-5-20250929", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
             ("claude-sonnet-4-20250514", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
             ("claude-3-7-sonnet-20250219", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
             ("claude-3-5-sonnet-20241022", "claude-sonnet-4", 3.0, 15.0, 3.75, 0.30),
@@ -707,7 +745,16 @@ mod tests {
         }
 
         // Unknown future models must NOT match truncated prefixes (`claude-haiku-6`, `claude-opus-50`).
-        for unknown in ["claude-haiku-6-0", "claude-opus-50-preview", "claude-mystery-1"] {
+        // Neither must a newer minor version take the price of an older one (`claude-opus-5-7`).
+        for unknown in [
+            "claude-haiku-6-0",
+            "claude-opus-50-preview",
+            "claude-mystery-1",
+            "claude-opus-5-7",
+            "claude-opus-5.7-20270101",
+            "us.anthropic.claude-sonnet-5-10-20270101-v1:0",
+            "claude-haiku-4-6",
+        ] {
             let fb = resolve_effective_rates(&catalog, &overrides, unknown, ProviderType::Claude);
             assert_eq!(fb.canonical_id, unknown, "unknown model should fall back: {unknown}");
             assert_eq!(
@@ -715,6 +762,15 @@ mod tests {
                 catalog.fallback_pricing.claude.input_per_million_usd
             );
         }
+
+        let gemini = |raw: &str| {
+            resolve_effective_rates(&catalog, &overrides, raw, ProviderType::Gemini).canonical_id
+        };
+        assert_eq!(gemini("models/gemini-4-carbon"), "gemini-4-carbon");
+        assert_eq!(gemini("gemini-carbon"), "gemini-4-carbon");
+        assert_eq!(gemini("gemini-2.5-pro-preview-06-05"), "gemini-3.1-pro");
+        assert_eq!(gemini("gemini-2.5-flash-06-05"), "gemini-3-flash");
+        assert_eq!(gemini("gemini-5-carbon"), "gemini-5-carbon");
 
         // 1-hour ephemeral cache writes are billed at 2× input ($8/MTok for Opus 5.5) vs 5-min ($5/MTok).
         let opus55 = resolve_effective_rates(&catalog, &overrides, "claude-opus-5-5", ProviderType::Claude);

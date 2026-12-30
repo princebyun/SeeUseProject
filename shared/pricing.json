@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-10",
+  "updatedAt": "2026-12-30",
   "currencyDefaults": {
     "usdToKrw": 1420.0
   },
@@ -26,6 +26,16 @@
       "inputPerMillionUsd": 4.0,
       "outputPerMillionUsd": 20.0,
       "cacheWritePerMillionUsd": 4.0,
+      "cacheReadPerMillionUsd": 0.20
+    },
+    {
+      "id": "claude-opus-5-6",
+      "provider": "claude",
+      "displayName": "Claude Opus 5.6",
+      "matchPrefixes": ["claude-opus-5-6", "claude-opus-5.6", "claude-5-6-opus"],
+      "inputPerMillionUsd": 4.0,
+      "outputPerMillionUsd": 20.0,
+      "cacheWritePerMillionUsd": 5.0,
       "cacheReadPerMillionUsd": 0.20
     },
     {
@@ -100,6 +110,16 @@
       "cacheReadPerMillionUsd": 1.00
     },
     {
+      "id": "claude-sonnet-5-6",
+      "provider": "claude",
+      "displayName": "Claude Sonnet 5.6",
+      "matchPrefixes": ["claude-sonnet-5-6", "claude-sonnet-5.6", "claude-5-6-sonnet"],
+      "inputPerMillionUsd": 2.0,
+      "outputPerMillionUsd": 10.0,
+      "cacheWritePerMillionUsd": 2.50,
+      "cacheReadPerMillionUsd": 0.10
+    },
+    {
       "id": "claude-sonnet-5-5",
       "provider": "claude",
       "displayName": "Claude Sonnet 5.5",
@@ -122,8 +142,12 @@
     {
       "id": "claude-sonnet-4",
       "provider": "claude",
-      "displayName": "Claude Sonnet 4 / 3.7 / 3.5",
+      "displayName": "Claude Sonnet 4–4.6 / 3.7 / 3.5",
       "matchPrefixes": [
+        "claude-sonnet-4-6",
+        "claude-sonnet-4.6",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4.5",
         "claude-sonnet-4",
         "claude-4-sonnet",
         "claude-3-7-sonnet",

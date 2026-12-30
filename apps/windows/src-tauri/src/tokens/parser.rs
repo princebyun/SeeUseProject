@@ -3,6 +3,7 @@ use crate::storage::{read_json_or_quarantine, write_json_atomic, StorageError};
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -15,6 +16,8 @@ pub(crate) const TOKEN_INDEX_FILENAME: &str = "token_index.json";
 const TOKEN_INDEX_CORRUPT_FILENAME: &str = "token_index.json.corrupt";
 const CURRENT_INDEX_VERSION: u32 = 2;
 const RETENTION_DAYS: i64 = 400;
+/// Prefix of the fallback id for Claude lines without any id; unique only within one file.
+const CLAUDE_OFFSET_ID_PREFIX: &str = "offset:";
 
 static TOKEN_SCAN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -174,6 +177,16 @@ fn merge_turn_max(existing: &mut RecordedTokenTurn, incoming: RecordedTokenTurn)
     existing.tokens.max_assign(&incoming.tokens);
 }
 
+/// Merges the same Claude message found in another JSONL file (resumed/forked sessions copy
+/// earlier messages). The earliest copy decides the date and model, whatever the file order.
+fn merge_cross_file_copy(existing: &mut RecordedTokenTurn, incoming: &RecordedTokenTurn) {
+    if (&incoming.date_key, &incoming.model_id) < (&existing.date_key, &existing.model_id) {
+        existing.date_key = incoming.date_key.clone();
+        existing.model_id = incoming.model_id.clone();
+    }
+    existing.tokens.max_assign(&incoming.tokens);
+}
+
 fn parse_claude_jsonl_line(
     line: &str,
     line_byte_start: u64,
@@ -230,7 +243,7 @@ fn parse_claude_jsonl_line(
         .or_else(|| val.get("requestId").and_then(Value::as_str))
         .or_else(|| val.get("uuid").and_then(Value::as_str))
         .map(str::to_string)
-        .unwrap_or_else(|| format!("offset:{line_byte_start}"));
+        .unwrap_or_else(|| format!("{CLAUDE_OFFSET_ID_PREFIX}{line_byte_start}"));
 
     let ts = val
         .get("timestamp")
@@ -638,10 +651,23 @@ pub fn scan_and_aggregate_local_tokens(
         }
     };
 
+    let mut claude_messages: HashMap<&str, Cow<RecordedTokenTurn>> = HashMap::new();
     for cursor in index.jsonl_files.values() {
-        for turn in cursor.turns.values() {
-            absorb_turn(turn);
+        for (dedup_id, turn) in &cursor.turns {
+            if turn.provider != ProviderType::Claude
+                || dedup_id.starts_with(CLAUDE_OFFSET_ID_PREFIX)
+            {
+                absorb_turn(turn);
+                continue;
+            }
+            claude_messages
+                .entry(dedup_id.as_str())
+                .and_modify(|existing| merge_cross_file_copy(existing.to_mut(), turn))
+                .or_insert(Cow::Borrowed(turn));
         }
+    }
+    for turn in claude_messages.values() {
+        absorb_turn(turn);
     }
     for cursor in index.session_json_files.values() {
         for turn in &cursor.turns {
@@ -1001,6 +1027,79 @@ mod tests {
         assert_eq!(res.monthly_buckets["2026-10"].tokens.total_tokens, 2000);
         assert_eq!(res.monthly_buckets["2026-11"].tokens.total_tokens, 3000);
         assert_eq!(res.monthly_buckets["2026-12"].tokens.total_tokens, 15000);
+    }
+
+    #[test]
+    fn counts_claude_message_copied_into_resumed_session_files_once() {
+        let home = tempdir().unwrap();
+        let cache = tempdir().unwrap();
+
+        let claude_proj = home.path().join(".claude").join("projects").join("proj-fork");
+        fs::create_dir_all(&claude_proj).unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(); // Tuesday
+        let monday_iso = local_iso(2026, 12, 7, 12, 0);
+        let today_iso = local_iso(2026, 12, 8, 12, 0);
+        let line = |iso: &str, id: &str, input: u64, output: u64| {
+            format!(
+                "{}\n",
+                claude_assistant_jsonl_line(iso, id, "claude-opus-5-5", input, output, 0, 0)
+            )
+        };
+
+        let original = claude_proj.join("original.jsonl");
+        fs::write(
+            &original,
+            line(&monday_iso, "msg_shared", 1000, 50) + &line(&today_iso, "msg_same_day", 300, 0),
+        )
+        .unwrap();
+        // The fork repeats both messages (one with a later timestamp and larger final usage),
+        // then adds its own turn.
+        fs::write(
+            claude_proj.join("fork.jsonl"),
+            line(&today_iso, "msg_shared", 1000, 400)
+                + &line(&today_iso, "msg_same_day", 300, 0)
+                + &line(&today_iso, "msg_fork_only", 20, 0),
+        )
+        .unwrap();
+
+        // The second pass reads the same per-file cursors back from `token_index.json`.
+        for _ in 0..2 {
+            let res = scan_and_aggregate_local_tokens(home.path(), cache.path(), today).unwrap();
+            assert_eq!(res.today_tokens.total_tokens, 300 + 20);
+            assert_eq!(res.week_7d_tokens.total_tokens, 1400 + 300 + 20);
+            assert_eq!(res.month_30d_tokens.total_tokens, 1400 + 300 + 20);
+            let monday_bar = res.daily_7d.iter().find(|d| d.date_key == "2026-12-07").unwrap();
+            assert_eq!(monday_bar.total_tokens, 1400);
+        }
+        // Per-file cursors stay intact, so a truncated file can still be re-read on its own.
+        let index = read_token_index(cache.path());
+        assert_eq!(index.jsonl_files[&*original.to_string_lossy()].turns.len(), 2);
+    }
+
+    #[test]
+    fn keeps_claude_turns_without_ids_separate_across_files() {
+        let home = tempdir().unwrap();
+        let cache = tempdir().unwrap();
+
+        let claude_proj = home.path().join(".claude").join("projects").join("proj-noid");
+        fs::create_dir_all(&claude_proj).unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let today_iso = local_iso(2026, 12, 8, 12, 0);
+        // Both lines start at byte 0, so both files produce the same `offset:0` fallback id.
+        for (name, input) in [("a.jsonl", 100), ("b.jsonl", 250)] {
+            fs::write(
+                claude_proj.join(name),
+                format!(
+                    "{{\"timestamp\":\"{today_iso}\",\"message\":{{\"model\":\"claude-opus-5-5\",\"usage\":{{\"input_tokens\":{input}}}}}}}\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        let res = scan_and_aggregate_local_tokens(home.path(), cache.path(), today).unwrap();
+        assert_eq!(res.today_tokens.total_tokens, 350);
     }
 
     #[test]

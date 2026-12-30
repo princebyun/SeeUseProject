@@ -282,6 +282,7 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
   }
   ```
 - **Deduplication rule**: Claude Code may emit multiple streaming snapshot lines sharing the same `message.id` / `requestId` where the final line holds the cumulative `usage` for that turn. Key by `dedupId = message.id ?? requestId` and retain the latest/maximum usage record per `dedupId`!
+- **Cross-file rule (T20.1)**: Resumed or forked sessions copy earlier messages into another JSONL file. During aggregation, merge records with the same `dedupId` across all Claude files into one turn (maximum per token field, earliest local date). Lines without any id use a file-local `offset:<byte>` key and are never merged across files.
 
 ### 4.2 Gemini CLI Session JSON & OTel Logs
 1. **Session Chat JSON (`%USERPROFILE%\.gemini\tmp\**\chats\*.json`)**:

@@ -2,14 +2,15 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.5
-- **Current Task**: **T20.1** (READY) — Phase 20 (`T20.1`–`T20.6`, remaining audit defects) registered on 2026-12-30 by user request; work in order.
-- **Last Completed**: **T19.6** — Released `v0.2.12` (Android `versionCode = 14`). Verified `pnpm typecheck`, `pnpm test` (45/45), `cargo test --offline` (77 passed / 2 ignored), `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.12`), and `.\gradlew.bat --offline testDebugUnitTest assembleRelease`. Packaged 3 Release-only `v0.2.12` artifacts in `releases/` and deleted all older files (`v0.2.11` 3 artifacts + leftover `UsagePulse_Windows_Portable_v0.2.9.exe`).
+- **Current Task**: **T20.2** (READY) — account deletion confirmation on Windows & Android. Phase 20 (`T20.1`–`T20.6`, remaining audit defects) was registered on 2026-12-30 by user request; work in order.
+- **Last Completed**: **T20.1** (`RT-3`) — Claude messages copied into several JSONL files by resumed/forked sessions are counted once: `scan_and_aggregate_local_tokens` merges by message id across files at aggregation (max tokens, earliest date; `offset:` ids stay per file). No index version bump: `token_index.json` already stores the ids, so existing caches are corrected on the next scan. Measured on this PC before the fix: 67 of 8,629 messages duplicated, totals about 0.53% too high. Tests: `cargo test --offline` 79 passed / 2 ignored, `pnpm typecheck` OK, `pnpm test` 45/45. Not released yet (`releases/` is still `v0.2.12`).
+- **Previous Release**: **T19.6** — `v0.2.12` (Android `versionCode = 14`), 3 Release-only artifacts in `releases/`.
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the `T19.6` release & cleanup.
+- **Working Tree State**: clean after the `T20.1` commit.
 - **Releases**: `releases/` holds only the 3 `v0.2.12` Release-only artifacts built on 2026-12-10 (not tracked in git); all older files (`v0.2.11` 3 artifacts and `UsagePulse_Windows_Portable_v0.2.9.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
-- **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
+- **Next Command**: `git status -sb; git log -n 5 --oneline`, then start `T20.2` in `apps/windows/src/components/AccountManagerModal.tsx`.
 
 ## Galaxy Tab S11 AVF (ARM64 Linux Terminal) + Antigravity CLI APK Build Assessment (2026-12-15, Gemini 4 Neon) — Diagnosis Only
 - **User question**: Whether the current repo is configured to build the Android APK on a Galaxy Tab S11 inside the AVF Linux Terminal (`aarch64` Debian VM) using Antigravity CLI (`agy`).

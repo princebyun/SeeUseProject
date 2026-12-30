@@ -383,41 +383,14 @@ async fn fetch_claude_web_quota_at(
     })
 }
 
+/// Polls a claude.ai login (`web_session`, Strategy A of `PROVIDER_SPECS.md` §1).
 pub async fn fetch_claude_quota(
     http: &reqwest::Client,
     account: &ProviderAccount,
     creds: &AccountCredentials,
 ) -> Result<ClaudeFetchOutcome, ProviderFetchError> {
-    match creds {
-        // Strategy A (Primary): claude.ai/api/organizations/{org_id}/usage
-        AccountCredentials::ClaudeWebSession { session_key } => {
-            fetch_claude_web_quota_at(http, account, session_key, CLAUDE_WEB_ORIGIN).await
-        }
-
-        // Strategy B (Secondary Fallback): api.anthropic.com/api/oauth/usage
-        AccountCredentials::ClaudeOauth { access_token, .. } => {
-            let req = http
-                .get(CLAUDE_OAUTH_USAGE_URL)
-                .bearer_auth(access_token.trim())
-                .header("anthropic-beta", "oauth-2025-04-20")
-                .header(reqwest::header::USER_AGENT, USAGEPULSE_USER_AGENT)
-                .header(reqwest::header::ACCEPT, "application/json");
-            let resp = send_checked(req, &CLAUDE_WEB_POLICY, None).await?;
-            let raw = read_text(resp, None).await?;
-            let now_iso = Utc::now().to_rfc3339();
-            let snapshot = parse_claude_usage_response(&account.account_id, &raw, &now_iso)?;
-
-            Ok(ClaudeFetchOutcome {
-                snapshot,
-                discovered_org_id: None,
-                discovered_plan_label: None,
-            })
-        }
-
-        _ => Err(ProviderFetchError::AuthExpired(
-            "mismatched credential kind for Claude account".to_string(),
-        )),
-    }
+    let AccountCredentials::ClaudeWebSession { session_key } = creds;
+    fetch_claude_web_quota_at(http, account, session_key, CLAUDE_WEB_ORIGIN).await
 }
 
 #[cfg(test)]
@@ -587,10 +560,8 @@ mod tests {
             .put_credentials(
                 ProviderType::Claude,
                 &acct.account_id,
-                &AccountCredentials::ClaudeOauth {
-                    access_token: "stale-vault-token".to_string(),
-                    refresh_token: Some("stale-refresh".to_string()),
-                    expires_at_ms: Some(1_000),
+                &AccountCredentials::ClaudeWebSession {
+                    session_key: "stale-vault-token".to_string(),
                 },
             )
             .unwrap();

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Mutex;
 
 pub const GEMINI_CLI_REFRESH_HINT: &str = "Gemini CLI를 실행하면 갱신됩니다";
 pub const LEGACY_OAUTH_PKCE_HINT: &str =
@@ -54,6 +55,32 @@ struct LoadCodeAssistResponse {
 #[derive(Debug, Deserialize)]
 struct GeminiTierInfo {
     name: Option<String>,
+}
+
+/// Plan and project of a Gemini CLI login, as told by `loadCodeAssist`.
+#[derive(Debug, Clone, Default)]
+struct GeminiPlan {
+    companion_project: Option<String>,
+    label: Option<String>,
+}
+
+/// The last [`GeminiPlan`] with the expiry time of the access token it was asked with. Gemini CLI
+/// renews the token about every hour, so another login or plan is noticed by then.
+#[derive(Default)]
+pub struct GeminiPlanCache(Mutex<Option<(i64, GeminiPlan)>>);
+
+impl GeminiPlanCache {
+    fn get(&self, token_expiry_ms: Option<i64>) -> Option<GeminiPlan> {
+        let guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .as_ref()
+            .filter(|(expiry, _)| Some(*expiry) == token_expiry_ms)
+            .map(|(_, plan)| plan.clone())
+    }
+
+    fn set(&self, entry: Option<(i64, GeminiPlan)>) {
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = entry;
+    }
 }
 
 #[derive(Debug)]
@@ -176,16 +203,50 @@ pub fn parse_gemini_quota_response(
     ))
 }
 
-/// Reads `%USERPROFILE%\.gemini\oauth_creds.json` strictly read-only.
+/// Reads the access token and its expiry time from `%USERPROFILE%\.gemini\oauth_creds.json`,
+/// strictly read-only.
 /// Returns `SourceNotRunning(GEMINI_CLI_REFRESH_HINT)` when missing, unreadable, empty, or expired.
 fn read_valid_gemini_cli_access_token(
     home_dir: &Path,
     now_ms: i64,
-) -> Result<String, ProviderFetchError> {
+) -> Result<(String, Option<i64>), ProviderFetchError> {
     let parsed = load_gemini_cli(home_dir).map_err(|_| ProviderFetchError::gemini_cli_not_ready())?;
-    parsed
+    let token = parsed
         .valid_access_token(now_ms)
-        .ok_or_else(ProviderFetchError::gemini_cli_not_ready)
+        .ok_or_else(ProviderFetchError::gemini_cli_not_ready)?;
+    Ok((token, parsed.expiry_date))
+}
+
+/// Asks for the plan and project of the login. `None` when that failed: both are optional.
+async fn request_gemini_plan(
+    http: &reqwest::Client,
+    access_token: &str,
+    load_code_assist_url: &str,
+) -> Option<GeminiPlan> {
+    let resp = http
+        .post(load_code_assist_url)
+        .bearer_auth(access_token)
+        .json(&json!({
+            "metadata": {
+                "ideType": "IDE_UNSPECIFIED",
+                "platform": "PLATFORM_UNSPECIFIED",
+                "pluginType": "GEMINI"
+            }
+        }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let assist: LoadCodeAssistResponse = resp.json().await.ok()?;
+    Some(GeminiPlan {
+        companion_project: assist
+            .cloudaicompanion_project
+            .map(|project| project.trim().to_string())
+            .filter(|project| !project.is_empty()),
+        label: assist.current_tier.and_then(|tier| tier.name),
+    })
 }
 
 /// Polls Gemini quota by re-reading `%USERPROFILE%\.gemini\oauth_creds.json` directly on every poll.
@@ -196,12 +257,14 @@ pub async fn fetch_gemini_cli_quota_from_home(
     account: &ProviderAccount,
     home_dir: &Path,
     vault: &dyn CredentialVault,
+    plan_cache: &GeminiPlanCache,
 ) -> Result<GeminiFetchOutcome, ProviderFetchError> {
     fetch_gemini_cli_quota_with_endpoints(
         http,
         account,
         home_dir,
         vault,
+        plan_cache,
         LOAD_CODE_ASSIST_URL,
         RETRIEVE_USER_QUOTA_URL,
     )
@@ -213,6 +276,7 @@ async fn fetch_gemini_cli_quota_with_endpoints(
     account: &ProviderAccount,
     home_dir: &Path,
     vault: &dyn CredentialVault,
+    plan_cache: &GeminiPlanCache,
     load_code_assist_url: &str,
     retrieve_user_quota_url: &str,
 ) -> Result<GeminiFetchOutcome, ProviderFetchError> {
@@ -220,39 +284,18 @@ async fn fetch_gemini_cli_quota_with_endpoints(
     let _ = vault.delete_credentials(ProviderType::Gemini, &account.account_id);
 
     let now_ms = Utc::now().timestamp_millis();
-    let access_token = read_valid_gemini_cli_access_token(home_dir, now_ms)?;
+    let (access_token, token_expiry_ms) = read_valid_gemini_cli_access_token(home_dir, now_ms)?;
 
-    let mut companion_project: Option<String> = None;
-    let mut discovered_plan_label: Option<String> = None;
-    if let Ok(assist_resp) = http
-        .post(load_code_assist_url)
-        .bearer_auth(&access_token)
-        .json(&json!({
-            "metadata": {
-                "ideType": "IDE_UNSPECIFIED",
-                "platform": "PLATFORM_UNSPECIFIED",
-                "pluginType": "GEMINI"
-            }
-        }))
-        .send()
-        .await
-    {
-        if assist_resp.status().is_success() {
-            if let Ok(assist) = assist_resp.json::<LoadCodeAssistResponse>().await {
-                if let Some(proj) = assist
-                    .cloudaicompanion_project
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    companion_project = Some(proj.to_string());
-                }
-                discovered_plan_label = assist.current_tier.and_then(|t| t.name);
-            }
+    let plan = match plan_cache.get(token_expiry_ms) {
+        Some(known) => known,
+        None => {
+            let asked = request_gemini_plan(http, &access_token, load_code_assist_url).await;
+            plan_cache.set(token_expiry_ms.zip(asked.clone()));
+            asked.unwrap_or_default()
         }
-    }
+    };
 
-    let body = match &companion_project {
+    let body = match &plan.companion_project {
         Some(proj) => json!({ "project": proj }),
         None => json!({}),
     };
@@ -261,7 +304,10 @@ async fn fetch_gemini_cli_quota_with_endpoints(
         .post(retrieve_user_quota_url)
         .bearer_auth(&access_token)
         .json(&body);
-    let resp = send_checked(req, &GEMINI_CLI_POLICY, None).await?;
+    let resp = send_checked(req, &GEMINI_CLI_POLICY, None)
+        .await
+        // The project may be the reason, so it is asked again with the next poll.
+        .inspect_err(|_| plan_cache.set(None))?;
     let raw = read_text(resp, None).await?;
     let now = Utc::now();
     let now_iso = now.to_rfc3339();
@@ -269,7 +315,7 @@ async fn fetch_gemini_cli_quota_with_endpoints(
 
     Ok(GeminiFetchOutcome {
         snapshot,
-        discovered_plan_label,
+        discovered_plan_label: plan.label,
     })
 }
 
@@ -277,7 +323,7 @@ async fn fetch_gemini_cli_quota_with_endpoints(
 mod tests {
     use super::*;
     use crate::models::AuthMethod;
-    use crate::test_support::{sample_account, serve_once, write_gemini_creds};
+    use crate::test_support::{sample_account, serve_once, serve_sequence, write_gemini_creds};
     use crate::vault::{AccountCredentials, InMemoryVault, VaultError};
     use tempfile::tempdir;
 
@@ -344,13 +390,8 @@ mod tests {
             .put_credentials(
                 ProviderType::Gemini,
                 &acct.account_id,
-                &AccountCredentials::GeminiOauth {
-                    access_token: "stale-vault-token".to_string(),
-                    refresh_token: Some("stale-refresh".to_string()),
-                    expiry_date_ms: Some(1_000),
-                    client_id: None,
-                    client_secret: None,
-                    companion_project: None,
+                &AccountCredentials::ClaudeWebSession {
+                    session_key: "stale-vault-token".to_string(),
                 },
             )
             .unwrap();
@@ -373,6 +414,7 @@ mod tests {
             &acct,
             fake_home.path(),
             &vault,
+            &GeminiPlanCache::default(),
             &assist_url,
             &quota_url,
         )
@@ -395,6 +437,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plan_is_asked_once_per_access_token_and_after_a_refused_poll() {
+        const OK: &str = "HTTP/1.1 200 OK";
+        const QUOTA: &str = r#"{"buckets":[{"modelId":"gemini-3.1-pro","remainingFraction":0.8}]}"#;
+        let (assist_url, assist_srv) = serve_sequence(vec![
+            (OK, r#"{"currentTier":{"name":"Pro"}}"#),
+            (OK, r#"{"currentTier":{"name":"Ultra"}}"#),
+            (OK, r#"{"currentTier":{"name":"Free"}}"#),
+        ])
+        .await;
+        let (quota_url, _quota_srv) = serve_sequence(vec![
+            (OK, QUOTA),
+            (OK, QUOTA),
+            (OK, QUOTA),
+            ("HTTP/1.1 500 Internal Server Error", "{}"),
+            (OK, QUOTA),
+        ])
+        .await;
+        let (http, home, vault, cache) = (
+            reqwest::Client::new(),
+            tempdir().unwrap(),
+            InMemoryVault::new(),
+            GeminiPlanCache::default(),
+        );
+        let account = sample_cli_account();
+        let poll = || async {
+            fetch_gemini_cli_quota_with_endpoints(
+                &http, &account, home.path(), &vault, &cache, &assist_url, &quota_url,
+            )
+            .await
+            .map(|outcome| outcome.discovered_plan_label.unwrap_or_default())
+        };
+
+        let expiry = Utc::now().timestamp_millis() + 3_600_000;
+        write_gemini_creds(home.path(), "token-1", expiry);
+        assert_eq!(poll().await.unwrap(), "Pro");
+        assert_eq!(poll().await.unwrap(), "Pro");
+
+        // Gemini CLI renewed its token.
+        write_gemini_creds(home.path(), "token-2", expiry + 1);
+        assert_eq!(poll().await.unwrap(), "Ultra");
+
+        assert!(poll().await.is_err());
+        assert_eq!(poll().await.unwrap(), "Free");
+        assert_eq!(assist_srv.await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
     async fn expired_cli_token_returns_source_not_running_hint_without_refresh() {
         let fake_home = tempdir().unwrap();
         let past_expiry = Utc::now().timestamp_millis() - 10_000;
@@ -402,9 +491,15 @@ mod tests {
 
         let acct = sample_cli_account();
         let vault = InMemoryVault::new();
-        let err = fetch_gemini_cli_quota_from_home(&reqwest::Client::new(), &acct, fake_home.path(), &vault)
-            .await
-            .unwrap_err();
+        let err = fetch_gemini_cli_quota_from_home(
+            &reqwest::Client::new(),
+            &acct,
+            fake_home.path(),
+            &vault,
+            &GeminiPlanCache::default(),
+        )
+        .await
+        .unwrap_err();
 
         match err {
             ProviderFetchError::SourceNotRunning(msg) => {

@@ -200,7 +200,7 @@ Each local source (Claude Code file, Gemini CLI file, Antigravity) holds one log
 - Existing `oauth_pkce` accounts remain deserializable so user state is never corrupted. Without token refresh, they cannot renew credentials; when expired or polled, retain the last snapshot (`isStale = true`), mark `authStatus = "auth_expired"`, pause auto-polling, and display `"더 이상 지원하지 않는 연결 방식입니다. 계정을 삭제해 주세요."`.
 
 ### 2.2 Real-Time Quota Polling (`cloudcode-pa.googleapis.com` — Gemini CLI Path)
-1. **Optional Tier & Companion Project Lookup** (cached per account):
+1. **Optional Tier & Companion Project Lookup** (once per access token, which Gemini CLI renews about every hour, and again after a failed quota request; T27.6):
    - Request: `POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`
    - Headers: `Authorization: Bearer <access_token>`, `Content-Type: application/json`
    - Body: `{"metadata":{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}}`

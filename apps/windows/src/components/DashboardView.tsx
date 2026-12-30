@@ -357,7 +357,6 @@ export function DashboardView({ pulse }: DashboardViewProps) {
         antigravityDetection={antigravityDetection}
         catalog={pricingCatalog}
         initialEditingAccount={editingAccount}
-        onChanged={reloadAll}
         onClose={() => setAccountModalOpen(false)}
       />
 

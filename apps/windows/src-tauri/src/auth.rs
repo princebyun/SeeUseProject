@@ -627,15 +627,10 @@ mod tests {
         assert_eq!(renewed.auth_status, AuthStatus::Active);
         assert_eq!(renewed.organization_id, None);
         assert_eq!(storage.list_accounts().len(), 1);
-        match vault
+        let AccountCredentials::ClaudeWebSession { session_key } = vault
             .get_credentials(ProviderType::Claude, &first.account_id)
-            .unwrap()
-        {
-            AccountCredentials::ClaudeWebSession { session_key } => {
-                assert_eq!(session_key, "new-key")
-            }
-            other => panic!("unexpected credentials: {other:?}"),
-        }
+            .unwrap();
+        assert_eq!(session_key, "new-key");
 
         // The account was deleted while the login window was open: registered as a new one.
         let fresh = register(Some("deleted-account"), "key").unwrap();

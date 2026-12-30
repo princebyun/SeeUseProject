@@ -169,7 +169,6 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
       detectedCli: { ...EMPTY_DETECTED_CLI },
       antigravityDetection: { ...EMPTY_ANTIGRAVITY_DETECTION },
       catalog: MOCK_CATALOG,
-      onChanged: async () => {},
       onClose: () => {},
     };
 
@@ -241,7 +240,6 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
         antigravityDetection={{ ...EMPTY_ANTIGRAVITY_DETECTION }}
         catalog={MOCK_CATALOG}
         initialEditingAccount={null}
-        onChanged={async () => {}}
         onClose={() => {}}
       />,
     );
@@ -465,7 +463,6 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
       authStatus: "active",
       createdAt: "2026-12-08T00:00:00Z",
     };
-    const onChanged = vi.fn().mockResolvedValue(undefined);
     const view = mount(
       <AccountManagerModal
         open
@@ -474,7 +471,6 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
         antigravityDetection={{ ...EMPTY_ANTIGRAVITY_DETECTION }}
         catalog={MOCK_CATALOG}
         initialEditingAccount={null}
-        onChanged={onChanged}
         onClose={() => {}}
       />,
     );
@@ -505,7 +501,6 @@ describe("Modal shell & form re-seeding fixes (B1, B2, D5, W1)", () => {
     expect(invokeMock.mock.calls).toEqual([
       ["delete_account", { accountId: "acct-del" }],
     ]);
-    expect(onChanged).toHaveBeenCalledTimes(1);
     expect(button("confirm-delete-row-acct-del")).toBeNull();
 
     view.unmount();

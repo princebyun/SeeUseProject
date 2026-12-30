@@ -7,24 +7,13 @@ use thiserror::Error;
 
 const DEFAULT_KEYRING_SERVICE: &str = APP_IDENTIFIER;
 
+/// What the Windows Credential Manager holds for an account. Logins of local tools are read from
+/// their own files and never copied here; copies made by earlier versions are only deleted.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AccountCredentials {
     ClaudeWebSession {
         session_key: String,
-    },
-    ClaudeOauth {
-        access_token: String,
-        refresh_token: Option<String>,
-        expires_at_ms: Option<i64>,
-    },
-    GeminiOauth {
-        access_token: String,
-        refresh_token: Option<String>,
-        expiry_date_ms: Option<i64>,
-        client_id: Option<String>,
-        client_secret: Option<String>,
-        companion_project: Option<String>,
     },
 }
 
@@ -35,23 +24,6 @@ impl fmt::Debug for AccountCredentials {
             AccountCredentials::ClaudeWebSession { .. } => f
                 .debug_struct("ClaudeWebSession")
                 .field("session_key", &"[REDACTED]")
-                .finish(),
-            AccountCredentials::ClaudeOauth { expires_at_ms, .. } => f
-                .debug_struct("ClaudeOauth")
-                .field("access_token", &"[REDACTED]")
-                .field("refresh_token", &"[REDACTED]")
-                .field("expires_at_ms", expires_at_ms)
-                .finish(),
-            AccountCredentials::GeminiOauth {
-                expiry_date_ms,
-                companion_project,
-                ..
-            } => f
-                .debug_struct("GeminiOauth")
-                .field("access_token", &"[REDACTED]")
-                .field("refresh_token", &"[REDACTED]")
-                .field("expiry_date_ms", expiry_date_ms)
-                .field("companion_project", companion_project)
                 .finish(),
         }
     }
@@ -231,19 +203,13 @@ mod tests {
         let claude_work = AccountCredentials::ClaudeWebSession {
             session_key: "sk-ant-sid01-secret-work".to_string(),
         };
-        let gemini_personal = AccountCredentials::GeminiOauth {
-            access_token: "ya29.personal-token".to_string(),
-            refresh_token: Some("1//personal-refresh".to_string()),
-            expiry_date_ms: Some(1_800_000_000_000),
-            client_id: None,
-            client_secret: None,
-            companion_project: Some("proj-1".to_string()),
+        let same_id_other_provider = AccountCredentials::ClaudeWebSession {
+            session_key: "sk-ant-sid01-secret-other".to_string(),
         };
 
         // Ensure Debug never leaks secret values
-        let debug_str = format!("{claude_personal:?} {gemini_personal:?}");
+        let debug_str = format!("{claude_personal:?}");
         assert!(!debug_str.contains("sk-ant-sid01"));
-        assert!(!debug_str.contains("ya29."));
         assert!(debug_str.contains("[REDACTED]"));
 
         vault
@@ -253,7 +219,7 @@ mod tests {
             .put_credentials(ProviderType::Claude, "acct-work", &claude_work)
             .unwrap();
         vault
-            .put_credentials(ProviderType::Gemini, "acct-personal", &gemini_personal)
+            .put_credentials(ProviderType::Gemini, "acct-personal", &same_id_other_provider)
             .unwrap();
 
         assert_eq!(
@@ -272,7 +238,7 @@ mod tests {
             vault
                 .get_credentials(ProviderType::Gemini, "acct-personal")
                 .unwrap(),
-            gemini_personal
+            same_id_other_provider
         );
 
         vault
@@ -282,6 +248,13 @@ mod tests {
             vault.get_credentials(ProviderType::Claude, "acct-work"),
             Err(VaultError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn copies_of_old_versions_are_refused_without_showing_their_tokens() {
+        let old = r#"{"kind":"claude_oauth","access_token":"sk-ant-oat01-old","refresh_token":null}"#;
+        let err = serde_json::from_str::<AccountCredentials>(old).unwrap_err();
+        assert!(!err.to_string().contains("sk-ant-oat01"), "{err}");
     }
 
     #[test]

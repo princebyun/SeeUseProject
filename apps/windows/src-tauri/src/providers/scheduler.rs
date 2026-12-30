@@ -10,7 +10,9 @@ use crate::providers::antigravity::fetch_antigravity_quota_from_home;
 use crate::providers::claude::{
     fetch_claude_cli_quota_from_home, fetch_claude_quota, ClaudeOrganizationOption,
 };
-use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
+use crate::providers::gemini::{
+    fetch_gemini_cli_quota_from_home, GeminiPlanCache, LEGACY_OAUTH_PKCE_HINT,
+};
 use crate::providers::{
     compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MAX_BACKOFF_SECONDS,
     MIN_BACKOFF_SECONDS,
@@ -339,6 +341,7 @@ pub struct QuotaScheduler {
     http: reqwest::Client,
     runtime: Mutex<HashMap<String, AccountRuntimePollState>>,
     in_flight: Mutex<HashSet<String>>,
+    gemini_plan: GeminiPlanCache,
 }
 
 /// Marks one account as being polled; dropping it (also on cancellation) releases the account.
@@ -380,6 +383,7 @@ impl QuotaScheduler {
             http: build_provider_client(),
             runtime: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashSet::new()),
+            gemini_plan: GeminiPlanCache::default(),
         }
     }
 
@@ -514,7 +518,8 @@ impl QuotaScheduler {
                 },
                 (ProviderType::Gemini, AuthMethod::CliOauth) => match home_dir {
                     Some(dir) => {
-                        fetch_gemini_cli_quota_from_home(&self.http, &account, dir, vault)
+                        let plan_cache = &self.gemini_plan;
+                        fetch_gemini_cli_quota_from_home(&self.http, &account, dir, vault, plan_cache)
                             .await
                             .map(|o| FetchOutcome {
                                 snapshot: o.snapshot,

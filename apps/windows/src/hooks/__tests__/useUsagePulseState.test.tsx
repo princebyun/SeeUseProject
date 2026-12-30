@@ -201,8 +201,12 @@ describe("useUsagePulseState settings", () => {
       act(async () => handlers.get(name)?.({ payload }));
     let scan: Handler = () => ({ selectedMonthKey: "2026-12" });
     const months: unknown[] = [];
+    let loads = 0;
     mockBackend({
-      get_persisted_state: pending,
+      get_persisted_state: () => {
+        loads += 1;
+        return pending();
+      },
       get_local_token_analytics: (args) => {
         months.push(args?.monthKey);
         return scan();
@@ -221,6 +225,11 @@ describe("useUsagePulseState settings", () => {
     expect(pulse.accounts).toEqual([account]);
     await emit(TAURI_EVENTS.POLL_STATUS_UPDATED, [{ accountId: "a", pollState: "paused" }]);
     expect(pulse.pollStatuses.a.pollState).toBe("paused");
+
+    // Every window follows an account change by itself, with one reload.
+    expect(loads).toBe(1);
+    await emit(TAURI_EVENTS.ACCOUNTS_UPDATED, account);
+    expect(loads).toBe(2);
 
     scan = () => {
       throw new Error("log unreadable");

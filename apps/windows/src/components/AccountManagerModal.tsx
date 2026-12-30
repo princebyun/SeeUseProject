@@ -29,7 +29,6 @@ interface AccountManagerModalProps {
   antigravityDetection: AntigravityDetection;
   catalog: PricingCatalogPayload | null;
   initialEditingAccount?: ProviderAccount | null;
-  onChanged: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -39,7 +38,6 @@ function AccountManagerModalContent({
   antigravityDetection,
   catalog,
   initialEditingAccount,
-  onChanged,
   onClose,
 }: Omit<AccountManagerModalProps, "open">) {
   const [alias, setAlias] = useState("Personal");
@@ -69,16 +67,9 @@ function AccountManagerModalContent({
   );
   const chosenPreset = presets.find((p) => p.id === planPreset);
 
-  const runWithReload = (fn: () => Promise<string | void>) =>
-    run(async () => {
-      const msg = await fn();
-      await onChanged();
-      return msg;
-    });
-
   const handleAddSessionKey = async (e: FormEvent) => {
     e.preventDefault();
-    await runWithReload(async () => {
+    await run(async () => {
       await addClaudeSessionAccount({
         alias,
         sessionKey,
@@ -117,7 +108,7 @@ function AccountManagerModalContent({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void runWithReload(async () => {
+                    void run(async () => {
                       await connectAntigravityAccount("Antigravity");
                       return antigravityDetection.running
                         ? "로컬 Antigravity Gemini 사용량 연결이 완료되었습니다."
@@ -142,7 +133,7 @@ function AccountManagerModalContent({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void runWithReload(async () => {
+                    void run(async () => {
                       await importClaudeCliAccount("Claude CLI");
                       return "~/.claude/.credentials.json 읽기 전용 연결이 완료되었습니다.";
                     })
@@ -162,7 +153,7 @@ function AccountManagerModalContent({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void runWithReload(async () => {
+                    void run(async () => {
                       await importGeminiCliAccount("Gemini CLI");
                       return "~/.gemini/oauth_creds.json 읽기 전용 연결이 완료되었습니다.";
                     })
@@ -225,7 +216,7 @@ function AccountManagerModalContent({
               data-testid="claude-webview-login-btn"
               disabled={busy}
               onClick={() =>
-                void runWithReload(async () => {
+                void run(async () => {
                   await openClaudeWebviewLogin(alias, chosenPreset?.id);
                   return "독립 Claude 로그인 창이 열렸습니다. 로그인 완료 시 자동으로 연결됩니다.";
                 })
@@ -355,7 +346,7 @@ function AccountManagerModalContent({
                           data-testid="confirm-delete-submit"
                           disabled={busy}
                           onClick={() =>
-                            void runWithReload(async () => {
+                            void run(async () => {
                               await deleteAccount(acct.accountId);
                               setConfirmDeleteId(null);
                             })
@@ -401,7 +392,7 @@ function AccountManagerModalContent({
                       <button
                         type="button"
                         onClick={() =>
-                          void runWithReload(async () => {
+                          void run(async () => {
                             await updateAccountMetadata({
                               accountId: acct.accountId,
                               alias: editAlias,
@@ -426,7 +417,7 @@ function AccountManagerModalContent({
                       data-testid={`account-relogin-row-${acct.accountId}`}
                       onSubmit={(e) => {
                         e.preventDefault();
-                        void runWithReload(async () => {
+                        void run(async () => {
                           await addClaudeSessionAccount({
                             accountId: acct.accountId,
                             alias: acct.alias,

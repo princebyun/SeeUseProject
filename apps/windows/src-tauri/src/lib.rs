@@ -421,12 +421,9 @@ async fn list_claude_organizations(
     services: State<'_, AppServices>,
     account_id: String,
 ) -> Result<Vec<ClaudeOrganizationOption>, CommandError> {
-    let credentials = services
+    let AccountCredentials::ClaudeWebSession { session_key } = services
         .vault
         .get_credentials(ProviderType::Claude, &account_id)?;
-    let AccountCredentials::ClaudeWebSession { session_key } = credentials else {
-        return Err("이 연결 방식은 조직을 선택할 수 없습니다.".to_string().into());
-    };
     fetch_organizations(services.scheduler.http(), &session_key)
         .await
         .map_err(|e| format!("조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. ({})", e.user_message()).into())

@@ -75,10 +75,10 @@ Pending user choices. The defaults apply unless `HANDOFF.md` records an override
 - `releases/` (gitignored) holds the v0.1.0 binaries, rebuilt on 2026-12-07 with the Phase 6 fixes.
 
 ## 4. Workstation gotchas
-- **Endpoint firewall `S1 VP`** silently drops outbound internet TCP from unsigned executables, such as the built app and `cargo test` binaries. Loopback (`127.0.0.1`) is not affected.
+- **Endpoint firewall `S1 VP`** drops outbound internet TCP of programs that the user has not allowed yet, such as a newly built app and `cargo test` binaries. Loopback (`127.0.0.1`) is not affected. (Corrected on 2026-12-30: it asks per program and does not judge by signature, see `HANDOFF.md`.)
   - Tests must use loopback fakes.
   - Check live Google or Claude endpoints only with `curl.exe`, and never with real tokens.
-  - Untested: whether `cargo` can download new crates through the firewall. Prefer crate versions already in `Cargo.lock`, and try `cargo check --offline`.
+  - `cargo` can download new crates (seen on 2026-12-30). Still prefer crate versions already in `Cargo.lock`, and try `cargo check --offline`.
 - **PowerShell 5.1**
   - There is no `&&` / `||`; use `; if ($LASTEXITCODE -ne 0) { ... }` instead.
   - Arguments to native commands that contain `"` get mangled, so pass JSON bodies through a file (`curl.exe --data-binary "@file"`).
@@ -246,7 +246,7 @@ Paths: Windows Rust lives under `apps/windows/src-tauri/src/`, the Windows UI un
 - Manual check with `pnpm tauri dev`:
   1. Connect Antigravity: Gemini usage appears.
   2. Quit Antigravity: the last value and the notice stay on screen.
-- On this PC the unsigned dev build cannot reach the internet, so Claude polling fails in dev runs. Antigravity uses loopback and still works.
+- On this PC a new dev build cannot reach the internet until the user allows it in the `S1 VP` window, so Claude polling fails in dev runs. Antigravity uses loopback and still works.
 
 ### T7.5: Windows: remove Google sign-in, make Gemini CLI read-only (medium)
 - **Remove**

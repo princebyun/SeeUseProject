@@ -13,7 +13,7 @@
    - **Security**: never print, store, or commit the Antigravity `csrfToken`, Claude `sessionKey`, or OAuth tokens. Redact `email`, `name`, and `profilePictureUrl` in logs and fixtures.
    - **Antigravity RPC boundary**: until `T9.3` lands, the app calls **only** `GetUserStatus`. `T9.2` is the single approved manual exception (one read-only call). **Never call `ClaimBankedQuotaReset`**: it consumes a banked quota reset (state-changing).
    - **Release-only packaging + Release Cleanup Rule** (`AGENTS.md` §5): build only the 3 Release artifacts. After they are copied and verified, delete older-version files from `releases/` and report which files were removed.
-4. Workstation: the `S1 VP` firewall blocks internet access for unsigned binaries but **not loopback**. Use `--offline` with `cargo` and `.\gradlew.bat`, and loopback fakes in tests. Use PowerShell 5.1 syntax (`;` and `$LASTEXITCODE`, not `&&`).
+4. Workstation: the `S1 VP` firewall blocks internet access of programs that the user has not allowed yet but **not loopback** (corrected on 2026-12-30). Use `--offline` with `cargo` and `.\gradlew.bat`, and loopback fakes in tests. Use PowerShell 5.1 syntax (`;` and `$LASTEXITCODE`, not `&&`).
 
 ---
 

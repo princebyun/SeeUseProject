@@ -279,3 +279,7 @@ Legend:
 - [x] **T29.1**: Windows: a Credential Manager that does not answer is a temporary failure with backoff, not an expired login (same rule as Android T27.9) + spec + tests.
 - [x] **T29.2**: Android: reset alerts that became due while the device was off or the app was not running are shown at the next app start, and alarms of later resets are set again without waiting for a poll + spec + tests.
 - [x] **T29.3**: Windows: the uninstaller also removes the saved Claude logins from the Credential Manager when the user chooses to delete the application data + README + tests.
+
+## Phase 30: v0.2.16 Release
+> The user approved this release on 2026-12-31.
+- [x] **T30.1**: Release `v0.2.16` (Android `versionCode = 18`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.15` files per Release Cleanup Rule, and report them.

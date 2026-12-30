@@ -334,6 +334,8 @@ The widgets have room for a few values only, so they must never hide the limit t
 ### 7.7 Polling Interval on Android (T25.4)
 - The settings offer `1분`, `3분` (default) and `5분` for `pollingIntervalSeconds`. The interval counts from the last poll, so a new selection applies at once. Backoff and the floor of `PROVIDER_SPECS.md` §3 still apply.
 - It is used while the status bar service runs. With the status bar turned off Android allows only a background sync about every 15 minutes: the choices are disabled and the settings say `상태 표시줄 표시를 끄면 약 15분마다 갱신합니다.`
+- While the device sleeps the service cannot poll on time. When the screen turns on, the status bar is drawn again and a poll that became overdue runs at once; values that are younger than the interval are kept (T25.7).
+- Without any enabled account there is no automatic poll. It resumes as soon as an account is added or enabled.
 
 ---
 

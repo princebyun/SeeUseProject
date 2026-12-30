@@ -50,7 +50,10 @@ object QuotaSyncCoordinator {
     ): List<AccountQuotaSnapshot> {
         val appCtx = context.applicationContext
         init(appCtx)
-        val updated = QuotaRepository.getInstance(appCtx).refreshAll(
+        val repository = QuotaRepository.getInstance(appCtx)
+        // Pausing or deleting the last account already updated the widgets.
+        if (!isManual && repository.store.accountsFlow.value.none { it.enabled }) return emptyList()
+        val updated = repository.refreshAll(
             isManual = isManual,
             bypassIntervalGate = bypassIntervalGate
         )

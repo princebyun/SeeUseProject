@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -13,6 +15,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.usagepulse.android.core.ALL_ACCOUNTS_PAUSED_TEXT
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AccountStatusFormatter
@@ -38,9 +41,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -54,6 +60,13 @@ class QuotaForegroundService : Service() {
         CoroutineScope(SupervisorJob() + Dispatchers.Main + serviceExceptionHandler)
     private var pollingJob: Job? = null
     private var isForegroundStarted = false
+
+    private val screenOnCount = MutableStateFlow(0)
+    private val screenOnReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screenOnCount.update { it + 1 }
+        }
+    }
 
     private lateinit var store: SecureAccountStore
     private lateinit var notificationManager: NotificationManager
@@ -82,15 +95,25 @@ class QuotaForegroundService : Service() {
             return
         }
 
+        // The system sends this event only to receivers registered while running.
+        ContextCompat.registerReceiver(
+            this,
+            screenOnReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_ON),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
         // Observe state changes so status bar % icons update immediately on every poll or setting
-        // toggle. The ticker re-evaluates countdowns and outdated values when nothing is fetched.
+        // toggle. The ticker and the screen turning on re-evaluate countdowns and outdated values
+        // when nothing is fetched.
         serviceScope.launch {
             combine(
                 store.accountsFlow,
                 store.snapshotsFlow,
                 store.settingsFlow,
-                minuteTicker()
-            ) { accounts, snapshots, settings, _ ->
+                minuteTicker(),
+                screenOnCount
+            ) { accounts, snapshots, settings, _, _ ->
                 Triple(accounts, snapshots, settings)
             }.collect { (accounts, snapshots, settings) ->
                 if (!settings.statusBarEnabled) {
@@ -125,6 +148,7 @@ class QuotaForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (isForegroundStarted) unregisterReceiver(screenOnReceiver)
         pollingJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -134,11 +158,13 @@ class QuotaForegroundService : Service() {
         pollingJob?.cancel()
         pollingJob = serviceScope.launch {
             while (isActive) {
+                store.accountsFlow.first { accounts -> accounts.any { it.enabled } }
                 runIsolated(TAG, "Polling cycle") {
                     QuotaSyncCoordinator.refreshAll(applicationContext, isManual = false)
                 }
                 awaitNextPoll(
                     intervalMs = store.settingsFlow.map { it.pollingIntervalMs },
+                    wakeUps = screenOnCount,
                     lastPollMs = SystemClock.elapsedRealtime(),
                     clock = SystemClock::elapsedRealtime
                 )

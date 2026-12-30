@@ -3,18 +3,19 @@
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.6
 - **Current Task**: **IDLE** — awaiting next user instruction.
-- **Last Completed**: **T20.7** — Released `v0.2.13` (Android `versionCode = 15`) on 2026-12-30. Verified `pnpm typecheck`, `pnpm test` (46/46), `cargo test --offline` (80 passed / 2 ignored), `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.13`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (36/36; APK signed with the same certificate as `v0.2.12`). Packaged 3 Release-only artifacts and deleted the 3 `v0.2.12` files.
-- **Previous Release**: **T19.6** — `v0.2.12` (Android `versionCode = 14`).
+- **Last Completed**: **T26.1** — Released `v0.2.14` (Android `versionCode = 16`) on 2026-12-30 with Phases 21–25. Verified `pnpm typecheck`, `pnpm test` (63/63), `cargo test --offline` (118 passed / 2 ignored), clippy, `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.14`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (64/64; APK signed with the same certificate as `v0.2.13`). Packaged 3 Release-only artifacts and deleted the 3 `v0.2.13` files. The built apps were not launched.
+- **Previous Release**: **T20.7** — `v0.2.13` (Android `versionCode = 15`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the T25.9 commit.
-- **Releases**: `releases/` holds only the 3 `v0.2.13` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.12` files (`UsagePulse_Android_Release_v0.2.12.apk`, `UsagePulse_Windows_Portable_v0.2.12.exe`, `UsagePulse_Windows_Setup_v0.2.12_x64.exe`) were deleted per the Release Cleanup Rule.
+- **Working Tree State**: clean after the T26.1 commit.
+- **Releases**: `releases/` holds only the 3 `v0.2.14` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.13` files (`UsagePulse_Android_Release_v0.2.13.apk`, `UsagePulse_Windows_Portable_v0.2.13.exe`, `UsagePulse_Windows_Setup_v0.2.13_x64.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
 
 ## Phases 21–25 Work (2026-12-30 audit, Claude Opus 5.6)
-- **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. No release is registered; ask the user before releasing.
+- **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. Released as `v0.2.14` (T26.1).
 - **Log**:
+  - **T26.1** — Released v0.2.14 (Android versionCode 16); details in Last Completed.
   - **T25.9** — Android writes poll failures/recoveries, isolated step failures and crashes to a private diagnostic log (same redaction as Windows, 2 x 256 KB); settings show the latest 200 lines and can copy them. JUnit 64 passed, assembleRelease and vite build succeeded. Phases 21-25 are complete; no release was made (version still 0.2.13).
   - **T25.8** — Windows writes start, poll failure/recovery, save failures, command errors, panics and window errors to %APPDATA%/com.usagepulse.desktop/diagnostics.log (local only, redacted, 2 x 256 KB). ErrorBoundary offers reload and the log; dashboard footer opens the log. The Android part of O1 was split off as T25.9. cargo 118/2 ignored, Vitest 63, clippy clean.
   - **T25.7** — Android status bar service redraws and runs an overdue poll when the screen turns on (awaitNextPoll wakeUps); no automatic poll without an enabled account. UI_DATA_SPEC 7.7 updated. JUnit 62 passed.
@@ -187,6 +188,6 @@
   Set-Location apps/android; .\gradlew.bat --offline testDebugUnitTest assembleRelease
   ```
 - **Packaged Distributables (`releases/`, Release-only per 2026-12-08 rule)**:
-  - `releases/UsagePulse_Windows_Portable_v0.2.13.exe` (Standalone portable Windows `.exe`)
-  - `releases/UsagePulse_Windows_Setup_v0.2.13_x64.exe` (Windows NSIS installer)
-  - `releases/UsagePulse_Android_Release_v0.2.13.apk` (Signed installable Android Release `.apk`, `versionCode 15`)
+  - `releases/UsagePulse_Windows_Portable_v0.2.14.exe` (Standalone portable Windows `.exe`)
+  - `releases/UsagePulse_Windows_Setup_v0.2.14_x64.exe` (Windows NSIS installer)
+  - `releases/UsagePulse_Android_Release_v0.2.14.apk` (Signed installable Android Release `.apk`, `versionCode 16`)

@@ -251,3 +251,7 @@ Legend:
 - [x] **T25.7** (P4): Android: refresh when the screen turns on, skip polling without accounts.
 - [x] **T25.8** (O1): Windows: local-only diagnostic log with secret redaction and a React error boundary (N8).
 - [x] **T25.9** (O1): Android: local-only diagnostic log with the same redaction, readable from the settings.
+
+## Phase 26: v0.2.14 Release
+> The user approved this release on 2026-12-30.
+- [x] **T26.1**: Release `v0.2.14` (Android `versionCode = 16`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.13` files per Release Cleanup Rule, and report them.

@@ -204,3 +204,48 @@ Legend:
 - [x] **T20.5**: Windows scheduler (`RS-5`): per-account in-flight guard so a manual refresh and the automatic poll never request the same account concurrently + Rust tests.
 - [x] **T20.6**: Android (`AD-4`): accept the HTTP-date form of `Retry-After`, matching Rust + JUnit tests.
 - [x] **T20.7**: Release `v0.2.13` (Android `versionCode = 15`): bump versions via `scripts/bump-version.ps1`, update `README.md`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.12` files per Release Cleanup Rule, and report them.
+
+---
+
+## Phase 21: Data Protection & Hang Prevention (audit stage 1)
+> User request (2026-12-30): work through the 2026-12-30 architecture audit in the recommended order (Phases 21–25). Audit IDs are in parentheses (`C` critical, `M` important, `N` recommended, `U`/`P`/`O` roadmap); each line is self-contained. No release task is registered: ask the user before releasing.
+- [x] **T21.1** (C1): Windows: create the Claude login window from an `async` command (a synchronous command deadlocks WebView2 on Windows, per the Tauri docs) and allow only one login window at a time + Rust tests.
+- [ ] **T21.2** (C2): Windows: single-instance guard (`tauri-plugin-single-instance`); a second launch only shows the existing dashboard, so two processes never overwrite each other's `accounts.json` / `settings.json`.
+- [ ] **T21.3** (M1): Windows: save only the changed settings (`patch_app_settings`, merged in Rust) and disable setting controls until the saved state is loaded, so defaults never overwrite saved settings + Rust & Vitest tests.
+- [ ] **T21.4** (M2): Windows: an unreadable `accounts.json` no longer ends the app silently — retry transient reads, keep readable accounts, preserve the original file, and show a native error dialog if startup still fails + Rust tests.
+- [ ] **T21.5** (M3): Android: isolate every polling cycle, post-refresh hook and widget update from exceptions, and handle a refused `startForeground` + JUnit tests.
+- [ ] **T21.6** (M13): Windows: open the login window in incognito mode, delete its `%TEMP%/usagepulse-claude-*` profile when it closes, and sweep leftovers at startup + Rust tests.
+
+## Phase 22: Correct Numbers & Alerts (audit stage 2)
+- [ ] **T22.1** (M4): Android: widgets and the status bar notification mark stale / expired / failed values instead of showing them as live, and re-evaluate every minute + JUnit tests.
+- [ ] **T22.2** (M5): Android: record an alert as sent only after it was really posted; show a notice with a shortcut to system settings when notifications are blocked + JUnit tests.
+- [ ] **T22.3** (M6): Windows & Android + `UI_DATA_SPEC.md` §8: re-arm threshold alerts of windows without a reset time (Extra usage) when usage falls below 70% + Rust & JUnit tests.
+- [ ] **T22.4** (M10): Windows: a transient failure of Antigravity `RetrieveUserQuotaSummary` keeps the last windows as stale; the `GetUserStatus` fallback is used only for unsupported / missing Gemini groups + Rust tests.
+- [ ] **T22.5** (M14): `shared/pricing.json`: add Claude Opus 5.6 / Sonnet 5.6 / Haiku 5.5 rates as published, and stop an unknown newer minor version from silently inheriting an older price + Rust tests.
+- [ ] **T22.6** (M15): Windows: `자동 감지` is the default plan choice, and a plan detected for a CLI account replaces an import default the user never edited + Rust & Vitest tests.
+- [ ] **T22.7** (M16): Windows: count tokens of current Gemini CLI `chats/*.jsonl` records, merged by message id with older `.json` sessions + `PROVIDER_SPECS.md` §4.2 + Rust tests.
+- [ ] **T22.8** (M17): Windows: merging copies of one message recorded before and after the 5m/1h cache split never double counts cache-write tokens + Rust tests.
+
+## Phase 23: Account Management (audit stage 3)
+- [ ] **T23.1** (M7): Windows & Android: `다시 로그인` on an expired account updates it in place; connecting the same CLI source twice reuses the existing account + tests.
+- [ ] **T23.2** (M8): Android & Windows: re-login clears the cached organization id and rediscovers it + tests.
+- [ ] **T23.3** (M9): Android: a re-login notification is consumed once, is ignored for deleted accounts, and is cancelled on account deletion + JUnit tests.
+- [ ] **T23.4** (M12): Windows: allow sign-in popups (https only) inside the isolated login session + Rust tests.
+- [ ] **T23.5** (U1): account card actions: organization selection and per-account pause.
+- [ ] **T23.6** (U2): Windows: staged loading (quota first, tokens later), loading / error / empty states and a retry button + Vitest tests.
+
+## Phase 24: Foundation (audit stage 4)
+- [ ] **T24.1** (O2): tests for failure paths: `useUsagePulseState` hook, `QuotaRepository` state machine, provider error mapping.
+- [ ] **T24.2** (O3): CI: clippy, dependency advisories, release build and version check.
+- [ ] **T24.3** (M18, P1): Windows: keep the token index in memory, write compact JSON at most every few minutes, migrate (never reset) older index versions with a backup, split `parser.rs` + Rust tests.
+- [ ] **T24.4** (P3): Windows: debounce slider saves and write state files only when their content changed + tests.
+
+## Phase 25: Convenience Features (audit stage 5)
+- [ ] **T25.1** (U3): Windows: explain why a refresh was skipped or failed and when the next attempt runs.
+- [ ] **T25.2** (U4): Windows: optional start with Windows (tray only) and remembered widget position / visibility.
+- [ ] **T25.3** (U5): Android widgets: show the most critical window and the number of hidden accounts + spec.
+- [ ] **T25.4** (U6): Android: polling interval selection (1 / 3 / 5 minutes) + spec.
+- [ ] **T25.5** (U7): Windows: mark models billed at an estimated rate and show the price table date.
+- [ ] **T25.6** (P2): Windows: poll accounts with bounded concurrency and broadcast each result as it arrives.
+- [ ] **T25.7** (P4): Android: refresh when the screen turns on, skip polling without accounts.
+- [ ] **T25.8** (O1): local-only diagnostic log with secret redaction and a React error boundary (N8).

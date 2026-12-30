@@ -10,8 +10,9 @@ use crate::vault::{AccountCredentials, CredentialVault};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
@@ -30,6 +31,20 @@ pub enum AuthError {
     Vault(String),
     #[error("login window error: {0}")]
     LoginWindow(String),
+    #[error("이미 열려 있는 Claude 로그인 창이 있습니다. 그 창에서 로그인을 마치거나 창을 닫은 뒤 다시 시도해 주세요.")]
+    LoginWindowAlreadyOpen,
+}
+
+/// Window label prefix of the isolated Claude login WebView (also listed in `capabilities`).
+const CLAUDE_LOGIN_LABEL_PREFIX: &str = "claude-login-";
+/// Serializes "is a login window open?" + window creation across concurrent commands.
+static LOGIN_WINDOW_LOCK: Mutex<()> = Mutex::new(());
+
+/// Label of the login window that is already open, if any.
+fn find_open_login_label<'a>(labels: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    labels
+        .into_iter()
+        .find(|label| label.starts_with(CLAUDE_LOGIN_LABEL_PREFIX))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -248,6 +263,9 @@ pub fn resolve_claude_preset_selection(preset_id: Option<&str>) -> (Option<Strin
 /// Spawns an isolated Tauri WebView window pointed at `https://claude.ai/login`,
 /// watches cookies for `sessionKey`, encrypts it into the OS Credential Manager,
 /// and emits `usagepulse://accounts-updated`.
+///
+/// Never call this on the main thread (synchronous command, menu or window event handler): WebView2
+/// deadlocks there. Only one login window may be open; a second request focuses it instead.
 pub fn launch_claude_webview_login(
     app: AppHandle,
     alias: String,
@@ -255,8 +273,23 @@ pub fn launch_claude_webview_login(
     storage: std::sync::Arc<AppStorage>,
     vault: std::sync::Arc<dyn CredentialVault>,
 ) -> Result<(), AuthError> {
+    let _creating = LOGIN_WINDOW_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let open_windows = app.webview_windows();
+    if let Some(open_label) = find_open_login_label(open_windows.keys().map(String::as_str)) {
+        if let Some(existing) = open_windows.get(open_label) {
+            let _ = existing.unminimize();
+            let _ = existing.set_focus();
+        }
+        return Err(AuthError::LoginWindowAlreadyOpen);
+    }
+
     let session_uuid = Uuid::new_v4();
-    let label = format!("claude-login-{}", &session_uuid.to_string()[..8]);
+    let label = format!(
+        "{CLAUDE_LOGIN_LABEL_PREFIX}{}",
+        &session_uuid.to_string()[..8]
+    );
     let isolated_data_dir = std::env::temp_dir().join(format!("usagepulse-claude-{session_uuid}"));
     let (selected_plan_label, selected_monthly_usd) =
         resolve_claude_preset_selection(plan_preset_id.as_deref());
@@ -383,5 +416,22 @@ mod tests {
         assert_eq!(resolve_claude_preset_selection(Some("claude_pending")), (None, None));
         assert_eq!(resolve_claude_preset_selection(Some("unknown")), (None, None));
         assert_eq!(resolve_claude_preset_selection(None), (None, None));
+    }
+
+    #[test]
+    fn only_one_login_window_is_detected_by_label_prefix() {
+        assert_eq!(
+            find_open_login_label(["dashboard", "claude-login-1a2b3c4d", "widget"]),
+            Some("claude-login-1a2b3c4d")
+        );
+        assert_eq!(find_open_login_label(["dashboard", "widget"]), None);
+    }
+
+    /// The deadlock itself needs a live WebView2, so guard the rule in source: the command that
+    /// creates the login window must be `async`.
+    #[test]
+    fn login_window_command_is_async() {
+        let lib_rs = include_str!("lib.rs");
+        assert!(lib_rs.contains("async fn open_claude_webview_login("));
     }
 }

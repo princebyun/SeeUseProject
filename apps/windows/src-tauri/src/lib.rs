@@ -316,8 +316,10 @@ fn import_gemini_cli_account(
     Ok(acct)
 }
 
+/// Must stay `async`: building a WebView window inside a synchronous command deadlocks WebView2 on
+/// Windows (see "Known issues" of `tauri::WebviewWindowBuilder`).
 #[tauri::command]
-fn open_claude_webview_login(
+async fn open_claude_webview_login(
     app: AppHandle,
     services: State<'_, AppServices>,
     alias: String,

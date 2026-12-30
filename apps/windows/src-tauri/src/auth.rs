@@ -1,5 +1,6 @@
 use crate::events::emit_account_updated;
 use crate::models::{normalize_alias, AuthMethod, ProviderAccount, ProviderType};
+use crate::native_dialog;
 use crate::providers::cli_creds::{load_claude_cli, load_gemini_cli, CliCredsLoadError};
 use crate::storage::AppStorage;
 use crate::tokens::pricing::{
@@ -39,6 +40,43 @@ pub enum AuthError {
 const CLAUDE_LOGIN_LABEL_PREFIX: &str = "claude-login-";
 /// Serializes "is a login window open?" + window creation across concurrent commands.
 static LOGIN_WINDOW_LOCK: Mutex<()> = Mutex::new(());
+
+/// Directory name prefix (in `%TEMP%`) of the throwaway WebView2 profile of one login window.
+const LOGIN_PROFILE_DIR_PREFIX: &str = "usagepulse-claude-";
+
+fn is_login_profile_dir_name(name: &str) -> bool {
+    name.strip_prefix(LOGIN_PROFILE_DIR_PREFIX)
+        .is_some_and(|id| Uuid::parse_str(id).is_ok())
+}
+
+/// Deletes login profiles that an earlier run could not remove (crash, or WebView2 still holding
+/// them). Call only at startup, before a login window can exist. Returns how many were deleted.
+pub fn sweep_leftover_login_profiles(temp_dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(temp_dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && is_login_profile_dir_name(&entry.file_name().to_string_lossy())
+        })
+        .filter(|entry| std::fs::remove_dir_all(entry.path()).is_ok())
+        .count()
+}
+
+/// Deletes the profile of a closed login window. The WebView2 processes keep files open for a
+/// moment after the window is gone; whatever still remains is left to the next startup sweep.
+async fn remove_login_profile(profile_dir: PathBuf) {
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        match tokio::fs::remove_dir_all(&profile_dir).await {
+            Ok(()) => return,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {}
+        }
+    }
+}
 
 /// Label of the login window that is already open, if any.
 fn find_open_login_label<'a>(labels: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
@@ -290,7 +328,7 @@ pub fn launch_claude_webview_login(
         "{CLAUDE_LOGIN_LABEL_PREFIX}{}",
         &session_uuid.to_string()[..8]
     );
-    let isolated_data_dir = std::env::temp_dir().join(format!("usagepulse-claude-{session_uuid}"));
+    let profile_dir = std::env::temp_dir().join(format!("{LOGIN_PROFILE_DIR_PREFIX}{session_uuid}"));
     let (selected_plan_label, selected_monthly_usd) =
         resolve_claude_preset_selection(plan_preset_id.as_deref());
 
@@ -304,23 +342,27 @@ pub fn launch_claude_webview_login(
             normalize_alias(&alias, "Personal")
         ))
         .inner_size(520.0, 720.0)
-        .data_directory(isolated_data_dir)
+        // InPrivate keeps the session cookie in memory; the own directory isolates it from the
+        // app's profile and is deleted when the window closes.
+        .incognito(true)
+        .data_directory(profile_dir.clone())
         .center()
         .build()
         .map_err(|e| AuthError::LoginWindow(e.to_string()))?;
 
     tauri::async_runtime::spawn(async move {
         let claude_root: Url = "https://claude.ai/".parse().expect("valid static URL");
-        for _ in 0..240 {
+        // Watch as long as the window is open: signing in with e-mail codes can take a while.
+        while app.get_webview_window(&label).is_some() {
             tokio::time::sleep(Duration::from_millis(1500)).await;
             let Ok(cookies) = login_window.cookies_for_url(claude_root.clone()) else {
-                break;
+                continue;
             };
             if let Some(session_cookie) = cookies
                 .into_iter()
                 .find(|c| c.name() == "sessionKey" && !c.value().trim().is_empty())
             {
-                if let Ok(saved) = register_claude_web_session(
+                match register_claude_web_session(
                     &alias,
                     session_cookie.value(),
                     Some("claude.ai Web Session".to_string()),
@@ -331,12 +373,16 @@ pub fn launch_claude_webview_login(
                     storage.as_ref(),
                     vault.as_ref(),
                 ) {
-                    emit_account_updated(&app, &saved);
+                    Ok(saved) => emit_account_updated(&app, &saved),
+                    Err(err) => native_dialog::show_warning_in_background(format!(
+                        "Claude 계정을 저장하지 못했습니다. 다시 로그인해 주세요.\n\n{err}"
+                    )),
                 }
                 let _ = login_window.close();
                 break;
             }
         }
+        remove_login_profile(profile_dir).await;
     });
 
     Ok(())
@@ -416,6 +462,41 @@ mod tests {
         assert_eq!(resolve_claude_preset_selection(Some("claude_pending")), (None, None));
         assert_eq!(resolve_claude_preset_selection(Some("unknown")), (None, None));
         assert_eq!(resolve_claude_preset_selection(None), (None, None));
+    }
+
+    #[test]
+    fn sweep_deletes_only_login_profile_directories() {
+        let temp = tempdir().unwrap();
+        let profile = temp
+            .path()
+            .join(format!("{LOGIN_PROFILE_DIR_PREFIX}{}", Uuid::new_v4()));
+        fs::create_dir_all(profile.join("EBWebView")).unwrap();
+        fs::write(profile.join("EBWebView").join("Local State"), "{}").unwrap();
+        let unrelated = ["usagepulse-claude-notes", "usagepulse-backup", "other"];
+        for name in unrelated {
+            fs::create_dir_all(temp.path().join(name)).unwrap();
+        }
+        let same_name_file = temp
+            .path()
+            .join(format!("{LOGIN_PROFILE_DIR_PREFIX}{}", Uuid::new_v4()));
+        fs::write(&same_name_file, "file").unwrap();
+
+        assert_eq!(sweep_leftover_login_profiles(temp.path()), 1);
+        assert!(!profile.exists());
+        assert!(same_name_file.exists());
+        for name in unrelated {
+            assert!(temp.path().join(name).exists());
+        }
+        assert_eq!(sweep_leftover_login_profiles(&temp.path().join("missing")), 0);
+    }
+
+    #[tokio::test]
+    async fn closed_login_profile_is_deleted() {
+        let temp = tempdir().unwrap();
+        let profile = temp.path().join("profile");
+        fs::create_dir_all(profile.join("EBWebView")).unwrap();
+        remove_login_profile(profile.clone()).await;
+        assert!(!profile.exists());
     }
 
     #[test]

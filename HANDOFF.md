@@ -2,12 +2,12 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.6
-- **Current Task**: **T21.6** (READY)
+- **Current Task**: **T22.1** (READY)
 - **Last Completed**: **T20.7** — Released `v0.2.13` (Android `versionCode = 15`) on 2026-12-30. Verified `pnpm typecheck`, `pnpm test` (46/46), `cargo test --offline` (80 passed / 2 ignored), `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.13`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (36/36; APK signed with the same certificate as `v0.2.12`). Packaged 3 Release-only artifacts and deleted the 3 `v0.2.12` files.
 - **Previous Release**: **T19.6** — `v0.2.12` (Android `versionCode = 14`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the T21.5 commit.
+- **Working Tree State**: clean after the T21.6 commit.
 - **Releases**: `releases/` holds only the 3 `v0.2.13` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.12` files (`UsagePulse_Android_Release_v0.2.12.apk`, `UsagePulse_Windows_Portable_v0.2.12.exe`, `UsagePulse_Windows_Setup_v0.2.12_x64.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
@@ -15,6 +15,7 @@
 ## Phases 21–25 Work (2026-12-30 audit, Claude Opus 5.6)
 - **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. No release is registered; ask the user before releasing.
 - **Log**:
+  - **T21.6** — Windows: the Claude login window runs InPrivate in its own `%TEMP%/usagepulse-claude-<uuid>` profile, which is deleted after the window closes (retried for 10 s) and swept at startup; login is watched as long as the window is open (was 6 minutes) and a failed save shows a message. Tests: `cargo test` 90 passed / 2 ignored. **Phase 21 complete.**
   - **T21.5** — Android: `runIsolated` (logs, never swallows cancellation) wraps each account refresh, the alert hook, widget updates, status bar rendering and every polling cycle; a refused `startForeground` / `startForegroundService` stops the service instead of crashing (WorkManager keeps syncing); a failed manual refresh shows a banner. Tests: `testDebugUnitTest` 38/38, `compileDebugKotlin` pass.
   - **T21.4** — Windows: `accounts.json` is parsed entry by entry; damage is repaired from readable entries or `accounts.json.bak` only after an untouched `accounts.json.unreadable-<time>` copy was saved, with a notice to the user. Locked files are retried for about 1 s. If nothing is recoverable the file stays as is and a native error dialog names it (`native_dialog.rs`). Tests: `cargo test` 88 passed / 2 ignored.
   - **T21.3** — Windows: the UI saves only changed fields (`patch_app_settings` + `AppSettingsPatch`, merged in Rust; `save_app_settings` removed), setting controls and dialogs stay disabled until the saved settings load (`settingsReady`), saved state is applied before the slow token scan, and a failed save restores the previous value. New `src/hooks/__tests__`. Tests: typecheck pass, Vitest 51/51, `cargo test` 83 passed / 2 ignored.

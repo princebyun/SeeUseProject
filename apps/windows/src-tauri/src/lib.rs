@@ -18,8 +18,8 @@ pub mod widget;
 
 use auth::{
     detect_cli_credentials_in, import_claude_cli_from_home, import_gemini_cli_from_home,
-    launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir, AuthError,
-    DetectedCliCredentials,
+    launch_claude_webview_login, register_claude_web_session, resolve_user_home_dir,
+    sweep_leftover_login_profiles, AuthError, DetectedCliCredentials,
 };
 use chrono::{Local, NaiveDate, Utc};
 use events::{
@@ -544,6 +544,7 @@ pub fn run() {
             apply_widget_window_state(&handle, &initial_settings);
             register_click_through_hotkey(&handle, Arc::clone(&svc.storage));
             setup_system_tray(&handle)?;
+            std::thread::spawn(|| sweep_leftover_login_profiles(&std::env::temp_dir()));
             spawn_background_polling_loop(handle);
             Ok(())
         })

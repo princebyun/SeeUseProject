@@ -214,7 +214,7 @@ Legend:
 - [x] **T21.3** (M1): Windows: save only the changed settings (`patch_app_settings`, merged in Rust) and disable setting controls until the saved state is loaded, so defaults never overwrite saved settings + Rust & Vitest tests.
 - [x] **T21.4** (M2): Windows: an unreadable `accounts.json` no longer ends the app silently — retry transient reads, keep readable accounts, preserve the original file, and show a native error dialog if startup still fails + Rust tests.
 - [x] **T21.5** (M3): Android: isolate every polling cycle, post-refresh hook and widget update from exceptions, and handle a refused `startForeground` + JUnit tests.
-- [ ] **T21.6** (M13): Windows: open the login window in incognito mode, delete its `%TEMP%/usagepulse-claude-*` profile when it closes, and sweep leftovers at startup + Rust tests.
+- [x] **T21.6** (M13): Windows: open the login window in incognito mode, delete its `%TEMP%/usagepulse-claude-*` profile when it closes, and sweep leftovers at startup + Rust tests.
 
 ## Phase 22: Correct Numbers & Alerts (audit stage 2)
 - [ ] **T22.1** (M4): Android: widgets and the status bar notification mark stale / expired / failed values instead of showing them as live, and re-evaluate every minute + JUnit tests.

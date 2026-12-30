@@ -25,6 +25,9 @@ sealed class QuotaFetchException(message: String) : Exception(message) {
     class RateLimited(val retryAfterSeconds: Long?) : QuotaFetchException("HTTP 429 Rate Limited")
     class AuthExpired(msg: String) : QuotaFetchException(msg)
     class ServerError(val code: Int) : QuotaFetchException("HTTP $code Server Error")
+
+    /** Any other unsuccessful status (`4xx`). */
+    class UnexpectedStatus(val code: Int) : QuotaFetchException("HTTP $code")
     class NetworkError(msg: String) : QuotaFetchException(msg)
     class ParseError(msg: String) : QuotaFetchException(msg)
 }
@@ -35,49 +38,62 @@ data class ClaudeFetchResult(
     val discoveredPlanLabel: String? = null
 )
 
+/** Reads claude.ai usage with the web session of one account. */
 class ClaudeQuotaClient(
     private val httpClient: OkHttpClient = OkHttpClient()
 ) {
+    /**
+     * Polls the saved organization, or looks it up first. When the saved one is refused (`403`) or
+     * gone (`404`), it is looked up once more before the poll fails: the user may have left it or
+     * signed in with another login (T23.2).
+     */
     suspend fun fetchQuota(
         account: ProviderAccount,
         credential: StoredCredential.ClaudeWebCredential
     ): ClaudeFetchResult = withContext(Dispatchers.IO) {
         val cookieHeader = ClaudeWeb.cookieHeader(credential.sessionKey)
-        var discoveredOrgId: String? = null
-        var discoveredPlanLabel: String? = null
-
-        val orgId = account.organizationId?.takeIf { it.isNotBlank() } ?: run {
-            val orgBody = executeAndReadBody(claudeGet(ClaudeWeb.ORGANIZATIONS_URL, cookieHeader))
-            val orgs = try {
-                parserJson.decodeFromString<List<ClaudeOrganizationDto>>(orgBody)
-            } catch (e: Exception) {
-                throw QuotaFetchException.ParseError(e.message ?: "조직 응답 파싱 실패")
-            }
-
-            val best = orgs.maxByOrNull { org ->
-                var score = 0
-                if (org.capabilities.any { it.contains("claude_max") }) score += 100
-                if (org.capabilities.any { it.contains("claude_pro") }) score += 60
-                if (org.capabilities.any { it == "chat" }) score += 20
-                score
-            } ?: throw QuotaFetchException.ParseError("연결된 Claude 조직을 찾을 수 없습니다.")
-
-            discoveredOrgId = best.uuid
-            discoveredPlanLabel = inferPlanLabel(best.rateLimitTier)
-            best.uuid
-        }
-
-        val usageBody = executeAndReadBody(claudeGet(ClaudeWeb.usageUrl(orgId), cookieHeader))
-        val snapshot = parseUsageResponse(
+        fun fetchUsage(orgId: String): AccountQuotaSnapshot = parseUsageResponse(
             accountId = account.accountId,
-            rawJson = usageBody,
+            rawJson = executeAndReadBody(claudeGet(ClaudeWeb.usageUrl(orgId), cookieHeader)),
             fetchedAtIso = Instant.now().toString()
         )
+
+        val savedOrgId = account.organizationId?.takeIf { it.isNotBlank() }
+        var refusal: QuotaFetchException? = null
+        if (savedOrgId != null) {
+            try {
+                return@withContext ClaudeFetchResult(fetchUsage(savedOrgId))
+            } catch (e: QuotaFetchException) {
+                val organizationRefused = e is QuotaFetchException.AuthExpired ||
+                    (e is QuotaFetchException.UnexpectedStatus && e.code == 404)
+                if (!organizationRefused) throw e
+                refusal = e
+            }
+        }
+
+        val best = discoverOrganization(cookieHeader)
+        if (refusal != null && best.uuid == savedOrgId) throw refusal
         ClaudeFetchResult(
-            snapshot = snapshot,
-            discoveredOrgId = discoveredOrgId,
-            discoveredPlanLabel = discoveredPlanLabel
+            snapshot = fetchUsage(best.uuid),
+            discoveredOrgId = best.uuid,
+            discoveredPlanLabel = inferPlanLabel(best)
         )
+    }
+
+    private fun discoverOrganization(cookieHeader: String): ClaudeOrganizationDto {
+        val orgBody = executeAndReadBody(claudeGet(ClaudeWeb.ORGANIZATIONS_URL, cookieHeader))
+        val orgs = try {
+            parserJson.decodeFromString<List<ClaudeOrganizationDto>>(orgBody)
+        } catch (e: Exception) {
+            throw QuotaFetchException.ParseError(e.message ?: "조직 응답 파싱 실패")
+        }
+        return orgs.maxByOrNull { org ->
+            var score = 0
+            if (org.hasCapability("claude_max")) score += 100
+            if (org.hasCapability("claude_pro")) score += 60
+            if (org.capabilities.any { it == "chat" }) score += 20
+            score
+        } ?: throw QuotaFetchException.ParseError("연결된 Claude 조직을 찾을 수 없습니다.")
     }
 
     private fun claudeGet(url: String, cookieHeader: String): Request =
@@ -103,7 +119,7 @@ class ClaudeQuotaClient(
                     )
                     code == 401 || code == 403 -> throw QuotaFetchException.AuthExpired("HTTP $code")
                     code >= 500 -> throw QuotaFetchException.ServerError(code)
-                    else -> throw QuotaFetchException.NetworkError("HTTP $code")
+                    else -> throw QuotaFetchException.UnexpectedStatus(code)
                 }
             }
             return try {
@@ -114,13 +130,15 @@ class ClaudeQuotaClient(
         }
     }
 
-    private fun inferPlanLabel(tier: String?): String? {
-        val lower = tier?.lowercase() ?: return null
+    /** `null` when neither the tier nor the capabilities name a plan: a guess could be wrong. */
+    private fun inferPlanLabel(org: ClaudeOrganizationDto): String? {
+        val tier = org.rateLimitTier.orEmpty().lowercase()
         return when {
-            lower.contains("20x") -> "Claude Max (20x)"
-            lower.contains("5x") || lower.contains("max") -> "Claude Max (5x)"
-            lower.contains("team") -> "Claude Team"
-            lower.contains("pro") -> "Claude Pro"
+            tier.contains("20x") -> "Claude Max (20x)"
+            tier.contains("5x") || tier.contains("max") || org.hasCapability("claude_max") ->
+                "Claude Max (5x)"
+            tier.contains("team") -> "Claude Team"
+            tier.contains("pro") || org.hasCapability("claude_pro") -> "Claude Pro"
             else -> null
         }
     }
@@ -218,7 +236,9 @@ class ClaudeQuotaClient(
         val uuid: String,
         @SerialName("rate_limit_tier") val rateLimitTier: String? = null,
         val capabilities: List<String> = emptyList()
-    )
+    ) {
+        fun hasCapability(name: String): Boolean = capabilities.any { it.contains(name) }
+    }
 
     @Serializable
     private data class ClaudeWindowDto(

@@ -116,6 +116,17 @@ data class ProviderAccount(
 
     val providerWithAlias: String
         get() = "${provider.displayTitle} · $alias"
+
+    /**
+     * This account after a re-login. The organization is looked up again because the user may have
+     * signed in with another login (T23.2).
+     */
+    fun withRenewedSession(newAlias: String): ProviderAccount = copy(
+        alias = newAlias.trim().ifEmpty { alias },
+        organizationId = null,
+        authStatus = AuthStatus.ACTIVE,
+        backoffUntil = null
+    )
 }
 
 @Serializable

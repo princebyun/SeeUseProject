@@ -129,25 +129,17 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
         val existing = reloginAccountId?.let { id ->
             store.accountsFlow.value.find { it.accountId == id }
         }
-        val account = if (existing != null) {
-            existing.copy(
-                alias = alias.trim().ifEmpty { existing.alias },
-                authStatus = AuthStatus.ACTIVE,
-                backoffUntil = null
-            )
-        } else {
-            ProviderAccount(
-                accountId = UUID.randomUUID().toString(),
-                provider = ProviderType.CLAUDE,
-                alias = alias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
-                emailOrIdentifier = "claude.ai 보안 세션",
-                authMethod = AuthMethod.WEB_SESSION,
-                planLabel = DEFAULT_CLAUDE_PLAN_PLACEHOLDER,
-                enabled = true,
-                authStatus = AuthStatus.ACTIVE,
-                createdAt = Instant.now().toString()
-            )
-        }
+        val account = existing?.withRenewedSession(alias) ?: ProviderAccount(
+            accountId = UUID.randomUUID().toString(),
+            provider = ProviderType.CLAUDE,
+            alias = alias.trim().ifEmpty { DEFAULT_ACCOUNT_ALIAS },
+            emailOrIdentifier = "claude.ai 보안 세션",
+            authMethod = AuthMethod.WEB_SESSION,
+            planLabel = DEFAULT_CLAUDE_PLAN_PLACEHOLDER,
+            enabled = true,
+            authStatus = AuthStatus.ACTIVE,
+            createdAt = Instant.now().toString()
+        )
         store.upsertAccountWithCredential(
             account = account,
             credential = StoredCredential.ClaudeWebCredential(sessionKey = sessionKey)

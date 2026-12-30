@@ -29,6 +29,8 @@ Prevents OAuth `429` throttling by querying the first-party web usage endpoint w
      ]
      ```
    - Selection rule: Prefer the organization containing `"claude_max"` / `"claude_pro"` / `"chat"` capability (or user-selected `organizationId` if multiple paid orgs exist).
+   - Plan (T23.2): taken from `rate_limit_tier` (`20x`, `5x` / `max`, `team`, `pro`), else from the `claude_max` / `claude_pro` capability. When neither names a plan, keep the placeholder instead of guessing.
+   - The chosen id is cached per account. A re-login clears it. When usage of the cached organization answers `403` / `404`, look the organization up once more: continue with a different one, or report the original refusal when it is the same (T23.2).
 
 2. **Fetch Organization Usage**:
    - Request: `GET https://claude.ai/api/organizations/{org_id}/usage`

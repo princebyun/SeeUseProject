@@ -293,6 +293,8 @@ pub fn register_claude_web_session(
             .update_account(&target.account_id, |existing| {
                 existing.auth_status = AuthStatus::Active;
                 existing.backoff_until = None;
+                // The user may have signed in with another login: find the organization again.
+                existing.organization_id = None;
             })
             .map_err(|e| AuthError::Storage(e.to_string()))?
             .ok_or_else(|| {
@@ -552,6 +554,7 @@ mod tests {
             .update_account(&first.account_id, |a| {
                 a.alias = "Work".to_string();
                 a.plan_label = Some("Claude Team".to_string());
+                a.organization_id = Some("old-org".to_string());
                 a.auth_status = AuthStatus::AuthExpired;
             })
             .unwrap();
@@ -561,6 +564,7 @@ mod tests {
         assert_eq!(renewed.alias, "Work");
         assert_eq!(renewed.plan_label.as_deref(), Some("Claude Team"));
         assert_eq!(renewed.auth_status, AuthStatus::Active);
+        assert_eq!(renewed.organization_id, None);
         assert_eq!(storage.list_accounts().len(), 1);
         match vault
             .get_credentials(ProviderType::Claude, &first.account_id)

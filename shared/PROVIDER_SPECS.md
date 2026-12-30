@@ -259,7 +259,8 @@ Each local source (Claude Code file, Gemini CLI file, Antigravity) holds one log
 | Manual refresh (`refresh_account_quota` / `refresh_all_quotas`) | Per-account cooldown | Windows `5s`, Claude Code (`cli_oauth`) `60s`; Android `15s` |
 | Poll requested while the same account is already being polled (Windows, T20.5) | Skip it without recording an attempt or starting the manual cooldown; the running poll broadcasts its result | Unchanged |
 | Several accounts due at once (Windows, T25.6) | Ask at most 4 accounts at the same time and show each result as it arrives. An account that answers slowly holds back neither the others nor the next background round. States carry a growing `revision`; a receiver ignores an older one | Unchanged (per account) |
-| `401` / `403` (Claude `web_session`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
+| `403` with `Content-Type: text/html` or a `cf-mitigated` header, any remote source (T27.4) | A web firewall refused the request; it says nothing about the login. Same as `5xx`: keep last snapshot, set status `error`, never `auth_expired`, no organization lookup | Same as `5xx` |
+| `401` / other `403` (Claude `web_session`) | Keep last snapshot (`isStale = true`), set status `auth_expired` | Pause auto-poll until user re-authenticates |
 | Claude CLI file missing / expired / `401`/`403` (read-only `cli_oauth`) | Keep last snapshot (`isStale = true`), `errorMessage = "Claude Code를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no backoff) |
 | Antigravity not running / loopback refused (`antigravity_local`) | Keep last snapshot (`isStale = true`), `errorMessage = "Antigravity를 실행하면 갱신됩니다"`, keep status `active` | Normal interval (no backoff) |
 | Antigravity `401` (`antigravity_local`, rotated CSRF token) | Keep last snapshot (`isStale = true`), keep status `active` | Re-read hub file on next normal poll |

@@ -28,6 +28,7 @@ class QuotaRepositoryStateTest {
     private var answer: Int? = 200
     private var retryAfter: String? = null
 
+    private var contentType = "application/json"
     private val store = TestFixtures.createStore().store
     private val repository = QuotaRepository(
         store = store,
@@ -41,6 +42,7 @@ class QuotaRepositoryStateTest {
                     .code(code)
                     .message("test")
                     .apply { retryAfter?.let { header("Retry-After", it) } }
+                    .header("Content-Type", contentType)
                     .body(USAGE.toResponseBody("application/json".toMediaType()))
                     .build()
             }.build()
@@ -101,6 +103,21 @@ class QuotaRepositoryStateTest {
         assertNull(account.backoffUntil)
         assertFalse(snapshot.isStale)
         assertNull(snapshot.errorMessage)
+    }
+
+    @Test
+    fun firewallPageIsATemporaryFailureAndNotAnExpiredLogin() = runTest {
+        answer = 403
+        contentType = "text/html; charset=UTF-8"
+        assertTrue(poll(isManual = false))
+        assertEquals(AuthStatus.ERROR, account.authStatus)
+        assertTrue(backoffSeconds() in 60..75)
+        assertEquals("접속이 일시적으로 차단됨 (HTTP 403)", snapshot.errorMessage)
+        assertEquals("the organization is not looked up again", 1, requests)
+
+        contentType = "application/json"
+        assertTrue(poll(isManual = false, afterSeconds = 120))
+        assertEquals(AuthStatus.AUTH_EXPIRED, account.authStatus)
     }
 
     @Test

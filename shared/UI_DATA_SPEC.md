@@ -317,6 +317,7 @@ The card of every account has a pause / resume action (`enabled`).
 | :--- | :--- |
 | `429` | `요청 제한 (HTTP 429)` |
 | `401` / `403` | `로그인 만료 (HTTP ${code})` |
+| `403` from a web firewall (`PROVIDER_SPECS.md` §3) | `접속이 일시적으로 차단됨 (HTTP 403)` |
 | `5xx` | `서버 오류 (HTTP ${code})` |
 | any other status | `예상하지 못한 응답 (HTTP ${code})` |
 | no connection, timeout | `네트워크 연결 실패` |

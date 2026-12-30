@@ -28,6 +28,12 @@ sealed class QuotaFetchException(message: String, val userMessage: String) : Exc
     class RateLimited(val retryAfterSeconds: Long?) :
         QuotaFetchException("HTTP 429 Rate Limited", "요청 제한 (HTTP 429)")
     class AuthExpired(msg: String) : QuotaFetchException(msg, "로그인 만료 ($msg)")
+
+    /** A web firewall in front of claude.ai refused the request, not claude.ai itself. */
+    class TemporarilyBlocked : QuotaFetchException(
+        "blocked by a web firewall (HTTP 403)",
+        "접속이 일시적으로 차단됨 (HTTP 403)"
+    )
     class ServerError(val code: Int) :
         QuotaFetchException("HTTP $code Server Error", "서버 오류 (HTTP $code)")
 
@@ -138,6 +144,7 @@ class ClaudeQuotaClient(
                     code == 429 -> throw QuotaFetchException.RateLimited(
                         parseRetryAfterSeconds(r.header("Retry-After"))
                     )
+                    code == 403 && isFirewallPage(r) -> throw QuotaFetchException.TemporarilyBlocked()
                     code == 401 || code == 403 -> throw QuotaFetchException.AuthExpired("HTTP $code")
                     code >= 500 -> throw QuotaFetchException.ServerError(code)
                     else -> throw QuotaFetchException.UnexpectedStatus(code)
@@ -176,6 +183,14 @@ class ClaudeQuotaClient(
             .followSslRedirects(false)
             .callTimeout(20, TimeUnit.SECONDS)
             .build()
+
+        /**
+         * claude.ai explains a refused login in JSON. A web page or a `cf-mitigated` header comes
+         * from the firewall in front of it (`PROVIDER_SPECS.md` §3).
+         */
+        private fun isFirewallPage(response: Response): Boolean =
+            response.header("Content-Type").orEmpty().trim().startsWith("text/html", ignoreCase = true) ||
+                response.header("cf-mitigated") != null
 
         /** Accepts both `Retry-After` forms, seconds and HTTP-date (Windows parity, AD-4). */
         fun parseRetryAfterSeconds(rawHeader: String?, now: Instant = Instant.now()): Long? {

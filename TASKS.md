@@ -261,7 +261,7 @@ Legend:
 - [x] **T27.1** (M11): Windows: use the Windows proxy settings and certificate store for provider requests.
 - [x] **T27.2** (N2, N3): Windows & Android: never send the session cookie to another host (no redirects), check the `sessionKey` format before saving, hide the typed key on Android + tests.
 - [x] **T27.3** (N1): Windows: content security policy, and no app permissions for the remote login window.
-- [ ] **T27.4** (N6): Windows & Android + spec: a temporary block (`403` with an HTML challenge page) retries with backoff instead of counting as an expired login + tests.
+- [x] **T27.4** (N6): Windows & Android + spec: a temporary block (`403` with an HTML challenge page) retries with backoff instead of counting as an expired login + tests.
 - [ ] **T27.5** (N7): Windows & Android + spec: clock changes neither stop polling nor extend a backoff, and an extreme `Retry-After` is limited + tests.
 - [ ] **T27.6** (N10, N13, N14): Windows: remove unused dependencies and OAuth credential formats, reload once after an account change, cache the Gemini plan lookup + tests.
 - [ ] **T27.7**: Android: login screen with progress, error and retry; keeps its state on rotation; only sign-in hosts are allowed and the web session is cleared on close + tests.

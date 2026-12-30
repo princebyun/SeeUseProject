@@ -21,6 +21,9 @@ pub enum ProviderFetchError {
     SourceNotRunning(String),
     #[error("local source unauthorized: {0}")]
     LocalUnauthorized(String),
+    /// A web firewall in front of the provider refused the request, not the provider itself.
+    #[error("blocked by a web firewall (HTTP 403)")]
+    TemporarilyBlocked,
     #[error("provider server error (HTTP {0})")]
     ServerError(u16),
     /// Any other unsuccessful status (`4xx`), kept typed so callers can tell `404` apart.
@@ -63,6 +66,7 @@ impl ProviderFetchError {
             Self::RateLimited { .. } => "요청 제한 (HTTP 429)".to_string(),
             Self::AuthExpired(detail) => format!("로그인 만료 ({detail})"),
             Self::SourceNotRunning(hint) | Self::LocalUnauthorized(hint) => hint.clone(),
+            Self::TemporarilyBlocked => "접속이 일시적으로 차단됨 (HTTP 403)".to_string(),
             Self::ServerError(code) => format!("서버 오류 (HTTP {code})"),
             Self::UnexpectedStatus { code, .. } => format!("예상하지 못한 응답 (HTTP {code})"),
             Self::Network(_) => "네트워크 연결 실패".to_string(),
@@ -80,7 +84,8 @@ impl ProviderFetchError {
                 status: AuthStatus::RateLimited,
                 retry_after_seconds: *retry_after_seconds,
             },
-            Self::ServerError(_)
+            Self::TemporarilyBlocked
+            | Self::ServerError(_)
             | Self::UnexpectedStatus { .. }
             | Self::Network(_)
             | Self::Parse(_)
@@ -179,6 +184,16 @@ fn redact_secret_text(text: String, secret: Option<&str>) -> String {
     }
 }
 
+/// The provider APIs explain a refused login in JSON. A web page or a `cf-mitigated` header comes
+/// from the firewall in front of them (`PROVIDER_SPECS.md` §3).
+fn is_firewall_page(headers: &HeaderMap) -> bool {
+    let is_html = headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("text/html"));
+    is_html || headers.contains_key("cf-mitigated")
+}
+
 /// Sends a prepared `reqwest::RequestBuilder` and enforces a uniform HTTP status policy (P1).
 pub async fn send_checked(
     builder: reqwest::RequestBuilder,
@@ -207,6 +222,9 @@ pub async fn send_checked(
         return Err(ProviderFetchError::RateLimited {
             retry_after_seconds: parse_retry_after_header(resp.headers(), Utc::now()),
         });
+    }
+    if code == 403 && is_firewall_page(resp.headers()) {
+        return Err(ProviderFetchError::TemporarilyBlocked);
     }
     if code == 401 || code == 403 {
         return Err(match policy.unauthorized {
@@ -295,6 +313,9 @@ mod tests {
         for (status_line, expected) in [
             ("HTTP/1.1 401 Unauthorized", ErrorDisposition::AuthExpired),
             ("HTTP/1.1 403 Forbidden", ErrorDisposition::AuthExpired),
+            // A firewall page says nothing about the login: try again later.
+            ("HTTP/1.1 403 Forbidden\r\nContent-Type: text/html; charset=UTF-8", error),
+            ("HTTP/1.1 403 Forbidden\r\nCf-Mitigated: challenge", error),
             ("HTTP/1.1 404 Not Found", error),
             ("HTTP/1.1 429 Too Many Requests", limited(None)),
             ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120", limited(Some(120))),

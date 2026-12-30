@@ -449,11 +449,9 @@ impl QuotaScheduler {
                         Ok(c) => c,
                         Err(e) => {
                             let updated = storage
-                                .update_account(&account.account_id, |existing| {
+                                .record_account(&account.account_id, |existing| {
                                     existing.auth_status = AuthStatus::AuthExpired;
-                                })
-                                .ok()
-                                .flatten();
+                                });
                             if updated.is_none() {
                                 self.remove_account_runtime(&account.account_id);
                                 return PollOutcome::Skipped;
@@ -496,7 +494,7 @@ impl QuotaScheduler {
                 let discovered_plan_label = outcome.discovered_plan_label;
                 let discovered_email = outcome.discovered_email;
                 let updated = storage
-                    .update_account(&account.account_id, |existing| {
+                    .record_account(&account.account_id, |existing| {
                         existing.auth_status = AuthStatus::Active;
                         existing.backoff_until = None;
                         existing.last_success_at = Some(fetched_at);
@@ -506,17 +504,12 @@ impl QuotaScheduler {
                             discovered_plan_label,
                             discovered_email,
                         );
-                    })
-                    .ok()
-                    .flatten();
+                    });
                 if updated.is_none() {
                     self.remove_account_runtime(&account.account_id);
                     return PollOutcome::Skipped;
                 }
-                if storage
-                    .save_snapshot_if_account_exists(outcome.snapshot.clone())
-                    .unwrap_or(false)
-                {
+                if storage.record_snapshot(outcome.snapshot.clone()) {
                     PollOutcome::Fetched(outcome.snapshot)
                 } else {
                     self.remove_account_runtime(&account.account_id);
@@ -527,11 +520,9 @@ impl QuotaScheduler {
                 let now = Utc::now();
                 let mut error_message = String::new();
                 let updated = storage
-                    .update_account(&account.account_id, |existing| {
+                    .record_account(&account.account_id, |existing| {
                         error_message = apply_failure_to_account(existing, &err, now);
-                    })
-                    .ok()
-                    .flatten();
+                    });
                 if updated.is_none() {
                     self.remove_account_runtime(&account.account_id);
                     return PollOutcome::Skipped;
@@ -622,10 +613,7 @@ impl QuotaScheduler {
                 error_message,
             ),
         };
-        if storage
-            .save_snapshot_if_account_exists(stale.clone())
-            .unwrap_or(false)
-        {
+        if storage.record_snapshot(stale.clone()) {
             Some(stale)
         } else {
             self.remove_account_runtime(&account.account_id);
@@ -680,8 +668,7 @@ mod tests {
         );
         acct.last_success_at = Some("2026-12-08T00:00:00Z".to_string());
         storage.upsert_account(acct.clone()).unwrap();
-        storage
-            .save_snapshot(AccountQuotaSnapshot {
+        assert!(storage.record_snapshot(AccountQuotaSnapshot {
                 account_id: acct.account_id.clone(),
                 provider: ProviderType::Gemini,
                 fetched_at: "2026-12-08T00:00:00Z".to_string(),
@@ -701,8 +688,7 @@ mod tests {
                 peak_used_percent: 33.0,
                 is_stale: false,
                 error_message: None,
-            })
-            .unwrap();
+            }));
 
         let snap = scheduler
             .poll_account_with_home(acct.clone(), true, &storage, &vault, Some(fake_home.path()))
@@ -793,8 +779,7 @@ mod tests {
         rate_limited_acct.last_success_at = Some("2026-12-08T05:00:00Z".to_string());
         rate_limited_acct.backoff_until = Some(backoff_until.clone());
         storage.upsert_account(rate_limited_acct.clone()).unwrap();
-        storage
-            .save_snapshot(AccountQuotaSnapshot {
+        assert!(storage.record_snapshot(AccountQuotaSnapshot {
                 account_id: "claude-rl-1".to_string(),
                 provider: ProviderType::Claude,
                 fetched_at: "2026-12-08T05:00:00Z".to_string(),
@@ -802,8 +787,7 @@ mod tests {
                 peak_used_percent: 50.0,
                 is_stale: true,
                 error_message: Some("rate limited (HTTP 429)".to_string()),
-            })
-            .unwrap();
+            }));
 
         // Even manual refresh MUST skip while rate_limited backoff_until is still in the future.
         let outcome = scheduler

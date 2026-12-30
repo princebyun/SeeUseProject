@@ -239,7 +239,7 @@ Legend:
 - [x] **T24.1** (O2): tests for failure paths: `useUsagePulseState` hook, `QuotaRepository` state machine, provider error mapping.
 - [x] **T24.2** (O3): CI: clippy, dependency advisories, release build and version check.
 - [x] **T24.3** (M18, P1): Windows: keep the token index in memory, write compact JSON at most every few minutes, migrate (never reset) older index versions with a backup, split `parser.rs` + Rust tests.
-- [ ] **T24.4** (P3): Windows: debounce slider saves and write state files only when their content changed + tests.
+- [x] **T24.4** (P3): Windows: debounce slider saves and write state files only when their content changed + tests.
 
 ## Phase 25: Convenience Features (audit stage 5)
 - [ ] **T25.1** (U3): Windows: explain why a refresh was skipped or failed and when the next attempt runs.

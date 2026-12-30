@@ -120,6 +120,50 @@ describe("useUsagePulseState settings", () => {
     expect(pulse.isRefreshing).toBe(false);
   });
 
+  it("saves a slider once after its last change and undoes it when saving fails", async () => {
+    const patches: unknown[] = [];
+    let broken = false;
+    mockBackend({
+      patch_app_settings: (args) => {
+        patches.push(args?.patch);
+        if (broken) throw new Error("disk full");
+        return { ...SAVED, ...(args?.patch as object) };
+      },
+    });
+    await renderHook();
+    vi.useFakeTimers();
+    try {
+      const slide = (widgetOpacity: number) =>
+        act(async () => pulse.changeSettingsSoon({ widgetOpacity }));
+      const wait = (ms: number) =>
+        act(async () => vi.advanceTimersByTimeAsync(ms));
+
+      await slide(0.6);
+      await wait(100);
+      await slide(0.7);
+      expect(pulse.settings.widgetOpacity).toBe(0.7);
+      // Settings from the backend do not move the slider back while it is dragged.
+      await act(async () => {
+        pulse.applySettingsFromBackend({ ...SAVED, usdToKrwRate: 1400 });
+      });
+      expect(pulse.settings.widgetOpacity).toBe(0.7);
+      expect(pulse.settings.usdToKrwRate).toBe(1400);
+      expect(patches).toEqual([]);
+
+      await wait(300);
+      expect(patches).toEqual([{ widgetOpacity: 0.7 }]);
+      expect(pulse.settings.widgetOpacity).toBe(0.7);
+
+      broken = true;
+      await slide(0.9);
+      await wait(300);
+      expect(pulse.settings.widgetOpacity).toBe(0.7);
+      expect(pulse.actionStatus?.text).toContain("disk full");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("applies events of the backend and keeps token values when a later scan fails", async () => {
     const handlers = new Map<string, (event: { payload: unknown }) => void>();
     vi.mocked(listen).mockImplementation(async (name, handler) => {

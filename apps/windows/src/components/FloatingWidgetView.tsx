@@ -50,7 +50,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
     isRefreshing,
     nowMs,
     applySettingsFromBackend,
-    changeSettings,
+    changeSettingsSoon,
     toggleCompactResetMode,
     toggleQuotaDisplayMode,
     triggerRefreshAll,
@@ -272,7 +272,7 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
               quotaDisplayMode={settings.quotaDisplayMode}
               isRefreshing={isRefreshing}
               disabled={!settingsReady}
-              onChangeOpacity={(next) => changeSettings({ widgetOpacity: next })}
+              onChangeOpacity={(next) => changeSettingsSoon({ widgetOpacity: next })}
               onToggleQuotaDisplayMode={toggleQuotaDisplayMode}
               onRefreshAll={() => void runAction(triggerRefreshAll)}
             />

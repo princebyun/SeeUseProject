@@ -431,11 +431,11 @@ async fn select_claude_organization(
         .ok_or_else(|| account_not_found(&account_id))?;
     services
         .storage
-        .save_snapshot_if_account_exists(AccountQuotaSnapshot::stale_empty(
+        .record_snapshot(AccountQuotaSnapshot::stale_empty(
             account_id.clone(),
             ProviderType::Claude,
             "선택한 조직의 한도를 불러오는 중입니다.".to_string(),
-        ))?;
+        ));
     services.restart_account(&account_id);
     let _ = services
         .scheduler

@@ -15,7 +15,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -44,9 +44,63 @@ pub enum StorageError {
     AccountsUnreadable { path: String, reason: String },
 }
 
+/// JSON file that is written only when its content changed.
+struct StateFile {
+    path: PathBuf,
+    /// Content the file stands for. After a failed write it differs from the state in memory, so
+    /// the next save tries again.
+    saved: Vec<u8>,
+}
+
+impl StateFile {
+    /// `loaded` is the value that was just read from the file (or its default).
+    fn new<T: Serialize + ?Sized>(path: PathBuf, loaded: &T) -> Result<Self, StorageError> {
+        Ok(Self {
+            path,
+            saved: serde_json::to_vec_pretty(loaded)?,
+        })
+    }
+
+    /// Returns whether the file was written.
+    fn save<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<bool, StorageError> {
+        let content = serde_json::to_vec_pretty(value)?;
+        if content == self.saved {
+            return Ok(false);
+        }
+        write_bytes_atomic(&self.path, &content)?;
+        self.saved = content;
+        Ok(true)
+    }
+}
+
+struct Store {
+    state: PersistedState,
+    accounts_file: StateFile,
+    snapshots_file: StateFile,
+    settings_file: StateFile,
+}
+
+impl Store {
+    fn save_snapshots(&mut self) {
+        if let Err(err) = self.snapshots_file.save(&self.state.snapshots) {
+            eprintln!("[UsagePulse] {SNAPSHOTS_FILE} write failed: {err}");
+        }
+    }
+}
+
+/// `last_success_at` changes with every poll and equals `fetched_at` of the snapshot saved with it.
+/// It is read back from there, so that polling does not rewrite the account list.
+fn accounts_for_file(accounts: &[ProviderAccount]) -> Vec<ProviderAccount> {
+    let mut accounts = accounts.to_vec();
+    for account in &mut accounts {
+        account.last_success_at = None;
+    }
+    accounts
+}
+
 pub struct AppStorage {
     base_dir: PathBuf,
-    state: Mutex<PersistedState>,
+    store: Mutex<Store>,
     alert_state: Mutex<AlertState>,
     recovery_notice: Option<String>,
 }
@@ -111,13 +165,20 @@ impl AppStorage {
     pub fn with_base_dir(base_dir: PathBuf) -> Result<Self, StorageError> {
         fs::create_dir_all(&base_dir)?;
 
-        let (accounts, recovery_notice) = load_accounts(&base_dir)?;
+        let (mut accounts, recovery_notice) = load_accounts(&base_dir)?;
         let (snapshots, _): (HashMap<String, AccountQuotaSnapshot>, bool) =
             read_json_or_quarantine(
                 &base_dir.join(SNAPSHOTS_FILE),
                 SNAPSHOTS_CORRUPT_FILE,
                 HashMap::new,
             )?;
+        for account in &mut accounts {
+            if let Some(snapshot) = snapshots.get(&account.account_id) {
+                if !snapshot.fetched_at.is_empty() {
+                    account.last_success_at = Some(snapshot.fetched_at.clone());
+                }
+            }
+        }
         let (mut settings, _): (AppSettings, bool) = read_json_or_quarantine(
             &base_dir.join(SETTINGS_FILE),
             SETTINGS_CORRUPT_FILE,
@@ -138,12 +199,20 @@ impl AppStorage {
         alert_state.normalize_saved_cycles();
 
         Ok(Self {
-            base_dir,
-            state: Mutex::new(PersistedState {
-                accounts,
-                snapshots,
-                settings,
+            store: Mutex::new(Store {
+                accounts_file: StateFile::new(
+                    base_dir.join(ACCOUNTS_FILE),
+                    &accounts_for_file(&accounts),
+                )?,
+                snapshots_file: StateFile::new(base_dir.join(SNAPSHOTS_FILE), &snapshots)?,
+                settings_file: StateFile::new(base_dir.join(SETTINGS_FILE), &settings)?,
+                state: PersistedState {
+                    accounts,
+                    snapshots,
+                    settings,
+                },
             }),
+            base_dir,
             alert_state: Mutex::new(alert_state),
             recovery_notice,
         })
@@ -158,88 +227,93 @@ impl AppStorage {
         &self.base_dir
     }
 
-    fn mutate<R>(
-        &self,
-        f: impl FnOnce(&mut PersistedState, &Path) -> Result<R, StorageError>,
-    ) -> Result<R, StorageError> {
-        let mut guard = self.state.lock().expect("storage mutex poisoned");
-        f(&mut guard, &self.base_dir)
+    fn lock_store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().expect("storage mutex poisoned")
+    }
+
+    /// Changes made by the user. They take effect only when they could be saved, so that the app
+    /// never shows accounts or settings which a restart would lose.
+    fn change<R>(&self, f: impl FnOnce(&mut PersistedState) -> R) -> Result<R, StorageError> {
+        let mut store = self.lock_store();
+        let mut next = store.state.clone();
+        let result = f(&mut next);
+        if store
+            .accounts_file
+            .save(&accounts_for_file(&next.accounts))?
+        {
+            write_accounts_backup(&self.base_dir, &next.accounts);
+        }
+        store.state.accounts = next.accounts;
+        store.settings_file.save(&next.settings)?;
+        store.state.settings = next.settings;
+        store.state.snapshots = next.snapshots;
+        store.save_snapshots();
+        Ok(result)
+    }
+
+    /// Results of polling. They always take effect: a full disk must neither hide current values
+    /// nor drop a backoff. The next save writes what could not be written now.
+    fn record<R>(&self, f: impl FnOnce(&mut PersistedState) -> R) -> R {
+        let mut guard = self.lock_store();
+        let store = &mut *guard;
+        let result = f(&mut store.state);
+        if let Err(err) = store
+            .accounts_file
+            .save(&accounts_for_file(&store.state.accounts))
+        {
+            eprintln!("[UsagePulse] {ACCOUNTS_FILE} write failed: {err}");
+        }
+        store.save_snapshots();
+        result
     }
 
     pub fn get_state_snapshot(&self) -> PersistedState {
-        self.state.lock().expect("storage mutex poisoned").clone()
+        self.lock_store().state.clone()
     }
 
     pub fn list_accounts(&self) -> Vec<ProviderAccount> {
-        self.state
-            .lock()
-            .expect("storage mutex poisoned")
-            .accounts
-            .clone()
+        self.lock_store().state.accounts.clone()
     }
 
     pub fn find_account(&self, account_id: &str) -> Option<ProviderAccount> {
-        self.state
-            .lock()
-            .expect("storage mutex poisoned")
-            .accounts
-            .iter()
-            .find(|a| a.account_id == account_id)
-            .cloned()
+        find_account_mut(&mut self.lock_store().state, account_id).cloned()
     }
 
     pub fn upsert_account(&self, account: ProviderAccount) -> Result<ProviderAccount, StorageError> {
-        self.mutate(|state, base| {
-            if let Some(existing) = state
-                .accounts
-                .iter_mut()
-                .find(|a| a.account_id == account.account_id)
-            {
-                *existing = account.clone();
-            } else {
-                state.accounts.push(account.clone());
+        self.change(|state| {
+            match find_account_mut(state, &account.account_id) {
+                Some(existing) => *existing = account.clone(),
+                None => state.accounts.push(account.clone()),
             }
-            write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
-            write_accounts_backup(base, &state.accounts);
-            Ok(account)
+            account
         })
     }
 
-    /// Mutates an existing account in place and persists `accounts.json` (RS-1).
-    /// Returns `Ok(None)` without writing when `account_id` is absent (e.g., deleted concurrently),
-    /// preventing background polls or late updates from resurrecting removed accounts.
+    /// Changes an existing account. Returns `Ok(None)` when `account_id` is absent (e.g. deleted
+    /// concurrently), so that late updates never resurrect removed accounts (RS-1).
     pub fn update_account(
         &self,
         account_id: &str,
         f: impl FnOnce(&mut ProviderAccount),
     ) -> Result<Option<ProviderAccount>, StorageError> {
-        self.mutate(|state, base| {
-            let Some(existing) = state
-                .accounts
-                .iter_mut()
-                .find(|a| a.account_id == account_id)
-            else {
-                return Ok(None);
-            };
-            f(existing);
-            let updated = existing.clone();
-            write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
-            Ok(Some(updated))
-        })
+        self.change(|state| modify_account(state, account_id, f))
+    }
+
+    /// [`Self::update_account`] for the outcome of a poll, which holds even if it cannot be saved.
+    pub fn record_account(
+        &self,
+        account_id: &str,
+        f: impl FnOnce(&mut ProviderAccount),
+    ) -> Option<ProviderAccount> {
+        self.record(|state| modify_account(state, account_id, f))
     }
 
     pub fn remove_account(&self, account_id: &str) -> Result<bool, StorageError> {
-        let removed = self.mutate(|state, base| {
+        let removed = self.change(|state| {
             let before = state.accounts.len();
             state.accounts.retain(|a| a.account_id != account_id);
-            let removed = state.accounts.len() != before;
-            if removed {
-                state.snapshots.remove(account_id);
-                write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
-                write_accounts_backup(base, &state.accounts);
-                write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
-            }
-            Ok(removed)
+            state.snapshots.remove(account_id);
+            state.accounts.len() != before
         })?;
         if removed {
             let _ = self.mutate_alert_state(|alerts| {
@@ -273,35 +347,17 @@ impl AppStorage {
             .has_due_armed_reset(now)
     }
 
-    pub fn save_snapshot(&self, snapshot: AccountQuotaSnapshot) -> Result<(), StorageError> {
-        self.mutate(|state, base| {
-            state
-                .snapshots
-                .insert(snapshot.account_id.clone(), snapshot);
-            write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
-            Ok(())
-        })
-    }
-
-    /// Persists `snapshot` only if `snapshot.account_id` still exists in `accounts` (RS-1).
-    /// Returns `Ok(false)` without writing when the account has already been deleted.
-    pub fn save_snapshot_if_account_exists(
-        &self,
-        snapshot: AccountQuotaSnapshot,
-    ) -> Result<bool, StorageError> {
-        self.mutate(|state, base| {
-            if !state
-                .accounts
-                .iter()
-                .any(|a| a.account_id == snapshot.account_id)
-            {
-                return Ok(false);
+    /// Keeps the values of a poll unless the account was deleted meanwhile (RS-1). Returns whether
+    /// the account still exists.
+    pub fn record_snapshot(&self, snapshot: AccountQuotaSnapshot) -> bool {
+        self.record(|state| {
+            let exists = find_account_mut(state, &snapshot.account_id).is_some();
+            if exists {
+                state
+                    .snapshots
+                    .insert(snapshot.account_id.clone(), snapshot);
             }
-            state
-                .snapshots
-                .insert(snapshot.account_id.clone(), snapshot);
-            write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
-            Ok(true)
+            exists
         })
     }
 
@@ -310,12 +366,10 @@ impl AppStorage {
         &self,
         f: impl FnOnce(&mut AppSettings),
     ) -> Result<AppSettings, StorageError> {
-        self.mutate(|state, base| {
+        self.change(|state| {
             f(&mut state.settings);
             sanitize_settings(&mut state.settings);
-            let updated = state.settings.clone();
-            write_json_atomic(&base.join(SETTINGS_FILE), &updated)?;
-            Ok(updated)
+            state.settings.clone()
         })
     }
 
@@ -340,6 +394,26 @@ impl AppStorage {
             }
         })
     }
+}
+
+fn find_account_mut<'a>(
+    state: &'a mut PersistedState,
+    account_id: &str,
+) -> Option<&'a mut ProviderAccount> {
+    state
+        .accounts
+        .iter_mut()
+        .find(|a| a.account_id == account_id)
+}
+
+fn modify_account(
+    state: &mut PersistedState,
+    account_id: &str,
+    f: impl FnOnce(&mut ProviderAccount),
+) -> Option<ProviderAccount> {
+    let account = find_account_mut(state, account_id)?;
+    f(account);
+    Some(account.clone())
 }
 
 /// Best effort: a failed backup must never fail the account change it follows.
@@ -943,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn update_account_and_save_snapshot_if_exists_never_resurrect_deleted_accounts() {
+    fn late_results_never_resurrect_deleted_accounts() {
         let dir = tempdir().expect("tempdir");
         let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("init");
         let acct = sample_account("acct-race", ProviderType::Claude, "Original", AuthMethod::WebSession);
@@ -966,17 +1040,16 @@ mod tests {
             ProviderType::Claude,
             "err".to_string(),
         );
-        assert!(store.save_snapshot_if_account_exists(snap.clone()).expect("save"));
+        assert!(store.record_snapshot(snap.clone()));
 
-        // Delete the account; subsequent update_account / save_snapshot_if_account_exists must no-op.
+        // Delete the account; later results must not bring it back.
         assert!(store.remove_account("acct-race").expect("remove"));
         assert!(store
             .update_account("acct-race", |a| a.alias = "Ghost".to_string())
             .expect("update missing")
             .is_none());
-        assert!(!store
-            .save_snapshot_if_account_exists(snap)
-            .expect("save missing"));
+        assert!(store.record_account("acct-race", |a| a.enabled = true).is_none());
+        assert!(!store.record_snapshot(snap));
 
         let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
         assert!(reloaded.list_accounts().is_empty());
@@ -1056,5 +1129,96 @@ mod tests {
             .mutate_alert_state(|alerts| (alerts.has_fired("acct:five_hour:ts:70"), false))
             .expect("read alerts");
         assert!(fired);
+    }
+
+    fn success_snapshot(account_id: &str, fetched_at: &str) -> AccountQuotaSnapshot {
+        AccountQuotaSnapshot {
+            fetched_at: fetched_at.to_string(),
+            is_stale: false,
+            error_message: None,
+            ..AccountQuotaSnapshot::stale_empty(
+                account_id.to_string(),
+                ProviderType::Claude,
+                String::new(),
+            )
+        }
+    }
+
+    #[test]
+    fn files_are_written_only_when_their_content_changed() {
+        let dir = tempdir().expect("tempdir");
+        seed_two_accounts(dir.path());
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("load");
+        let files = [ACCOUNTS_FILE, SNAPSHOTS_FILE, SETTINGS_FILE];
+        let clear = || {
+            for file in files {
+                let _ = fs::remove_file(dir.path().join(file));
+            }
+        };
+        let written = || files.map(|file| dir.path().join(file).exists());
+
+        clear();
+        store.modify_settings(|s| s.widget_opacity = DEFAULT_WIDGET_OPACITY).unwrap();
+        store.update_account("acct-a", |_| {}).unwrap();
+        assert_eq!(written(), [false, false, false]);
+
+        // A successful poll changes the values, not the account list.
+        let fetched_at = "2026-12-30T01:00:00Z";
+        store.record_account("acct-a", |a| a.last_success_at = Some(fetched_at.to_string()));
+        assert!(store.record_snapshot(success_snapshot("acct-a", fetched_at)));
+        assert_eq!(written(), [false, true, false]);
+
+        clear();
+        store.modify_settings(|s| s.widget_opacity = 0.5).unwrap();
+        assert_eq!(written(), [false, false, true]);
+
+        clear();
+        store.record_account("acct-a", |a| a.backoff_until = Some(fetched_at.to_string()));
+        assert_eq!(written(), [true, false, false]);
+    }
+
+    #[test]
+    fn time_of_the_last_success_is_restored_from_the_snapshot() {
+        let dir = tempdir().expect("tempdir");
+        seed_two_accounts(dir.path());
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("load");
+        store.record_snapshot(success_snapshot("acct-a", "2026-12-30T01:00:00Z"));
+
+        let reloaded = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("reload");
+        let last_success = |id: &str| reloaded.find_account(id).unwrap().last_success_at;
+        assert_eq!(last_success("acct-a").as_deref(), Some("2026-12-30T01:00:00Z"));
+        assert_eq!(last_success("acct-b"), None);
+    }
+
+    #[test]
+    fn unsaved_user_changes_are_undone_but_poll_results_hold_and_are_saved_later() {
+        let dir = tempdir().expect("tempdir");
+        seed_two_accounts(dir.path());
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("load");
+        // A folder in place of the file makes every write fail.
+        let block = |file: &str| {
+            let path = dir.path().join(file);
+            let _ = fs::remove_file(&path);
+            fs::create_dir(&path).unwrap();
+        };
+        block(ACCOUNTS_FILE);
+        block(SETTINGS_FILE);
+
+        assert!(store.modify_settings(|s| s.widget_opacity = 0.5).is_err());
+        assert!(store.update_account("acct-a", |a| a.enabled = false).is_err());
+        assert!(store.remove_account("acct-b").is_err());
+        let state = store.get_state_snapshot();
+        assert_eq!(state.settings.widget_opacity, DEFAULT_WIDGET_OPACITY);
+        assert!(state.accounts[0].enabled);
+        assert_eq!(account_ids(&store), ["acct-a", "acct-b"]);
+
+        let until = "2026-12-30T01:00:00Z";
+        let limited = store.record_account("acct-a", |a| a.backoff_until = Some(until.to_string()));
+        assert!(limited.is_some());
+
+        fs::remove_dir(dir.path().join(ACCOUNTS_FILE)).unwrap();
+        store.record_account("acct-a", |_| {});
+        let (accounts, _) = load_accounts(dir.path()).unwrap();
+        assert_eq!(accounts[0].backoff_until.as_deref(), Some(until));
     }
 }

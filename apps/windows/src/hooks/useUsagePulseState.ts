@@ -70,6 +70,8 @@ export function useTauriEvent<T>(
   }, [eventName, subscribe]);
 }
 
+const SLIDER_SAVE_DELAY_MS = 300;
+
 export function useUsagePulseState() {
   const [accounts, setAccounts] = useState<ProviderAccount[]>([]);
   const [snapshots, setSnapshots] = useState<
@@ -78,6 +80,10 @@ export function useUsagePulseState() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   settingsRef.current = settings;
+  const savedSettingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  /** Slider values that are shown but not sent yet; they win over settings from the backend. */
+  const sliderPatchRef = useRef<SettingsPatch>({});
+  const sliderTimerRef = useRef<number | undefined>(undefined);
   /** `false` while `settings` still holds the built-in defaults instead of the saved values. */
   const [settingsReady, setSettingsReady] = useState(false);
   /** `false` while `accounts` is empty only because the saved state has not arrived yet. */
@@ -116,9 +122,9 @@ export function useUsagePulseState() {
 
   const applySettingsFromBackend = useCallback(
     (saved: AppSettings) => {
-      const normalized = applySettings(saved);
+      savedSettingsRef.current = saved;
       setSettingsReady(true);
-      return normalized;
+      return applySettings({ ...saved, ...sliderPatchRef.current });
     },
     [applySettings],
   );
@@ -256,12 +262,11 @@ export function useUsagePulseState() {
 
   const updateSettings = useCallback(
     async (patch: SettingsPatch) => {
-      const previous = settingsRef.current;
-      applySettings({ ...previous, ...patch });
+      applySettings({ ...settingsRef.current, ...patch });
       try {
         return applySettingsFromBackend(await patchAppSettings(patch));
       } catch (err) {
-        applySettings(previous);
+        applySettings({ ...savedSettingsRef.current, ...sliderPatchRef.current });
         throw new Error(`설정을 저장하지 못했습니다. (${toErrorMessage(err)})`);
       }
     },
@@ -273,6 +278,23 @@ export function useUsagePulseState() {
     (patch: SettingsPatch) => void runAction(() => updateSettings(patch)),
     [runAction, updateSettings],
   );
+
+  /** `changeSettings` for sliders: shown at once, saved once the value stops changing. */
+  const changeSettingsSoon = useCallback(
+    (patch: SettingsPatch) => {
+      sliderPatchRef.current = { ...sliderPatchRef.current, ...patch };
+      applySettings({ ...settingsRef.current, ...patch });
+      window.clearTimeout(sliderTimerRef.current);
+      sliderTimerRef.current = window.setTimeout(() => {
+        const latest = sliderPatchRef.current;
+        sliderPatchRef.current = {};
+        changeSettings(latest);
+      }, SLIDER_SAVE_DELAY_MS);
+    },
+    [applySettings, changeSettings],
+  );
+
+  useEffect(() => () => window.clearTimeout(sliderTimerRef.current), []);
 
   const toggleCompactResetMode = useCallback(() => {
     changeSettings({
@@ -336,6 +358,7 @@ export function useUsagePulseState() {
     applySettingsFromBackend,
     updateSettings,
     changeSettings,
+    changeSettingsSoon,
     toggleCompactResetMode,
     toggleQuotaDisplayMode,
     triggerRefreshAll,

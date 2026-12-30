@@ -60,6 +60,7 @@ export function makePulse(
     applySettingsFromBackend: (saved) => saved,
     updateSettings: async (patch) => ({ ...DEFAULT_SETTINGS, ...patch }),
     changeSettings: () => {},
+    changeSettingsSoon: () => {},
     toggleCompactResetMode: () => {},
     toggleQuotaDisplayMode: () => {},
     triggerRefreshAll: async () => {},

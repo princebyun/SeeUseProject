@@ -15,6 +15,7 @@ import com.usagepulse.android.core.ProviderType
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
+import com.usagepulse.android.notification.NotificationAccess
 import com.usagepulse.android.notification.QuotaAlertManager
 import com.usagepulse.android.sync.QuotaSyncCoordinator
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,14 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _notificationAccess = MutableStateFlow(NotificationAccess.current(appContext))
+    val notificationAccess: StateFlow<NotificationAccess> = _notificationAccess.asStateFlow()
+
+    /** Call when the app returns to the foreground: the user may have changed system settings. */
+    fun refreshNotificationAccess() {
+        _notificationAccess.value = NotificationAccess.current(appContext)
+    }
 
     private val _nowEpochMs = MutableStateFlow(System.currentTimeMillis())
     val nowEpochMs: StateFlow<Long> = _nowEpochMs.asStateFlow()

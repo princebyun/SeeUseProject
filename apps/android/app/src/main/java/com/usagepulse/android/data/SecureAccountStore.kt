@@ -267,6 +267,22 @@ class SecureAccountStore(
         return true
     }
 
+    /**
+     * Runs [post] once per [dedupKey] and keeps it marked as fired only when [post] really posted
+     * the notification, so an alert blocked by a missing permission is delivered later instead of
+     * being lost (AN-5). Returns `true` when it was posted now.
+     */
+    inline fun fireAlertOnce(dedupKey: String, post: () -> Boolean): Boolean {
+        if (!markAlertFiredIfNew(dedupKey)) return false
+        var posted = false
+        try {
+            posted = post()
+        } finally {
+            if (!posted) clearAlertFired(dedupKey)
+        }
+        return posted
+    }
+
     private fun loadSettingsFromDisk(): AndroidAppSettings {
         val raw = metadataStore.getString(KEY_SETTINGS) ?: return AndroidAppSettings()
         return try {

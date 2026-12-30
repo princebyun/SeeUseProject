@@ -263,4 +263,35 @@ class QuotaAlertEvaluatorTest {
         )
         assertEquals("auth_expired:c-web", second?.dedupKey)
     }
+
+    @Test
+    fun alertIsRecordedOnlyAfterItWasReallyPosted() {
+        val (_, _, store) = TestFixtures.createStore()
+        val key = "c-1:five_hour:ts:70"
+
+        // Notifications are off: nothing is recorded, so the alert is still due.
+        assertFalse(store.fireAlertOnce(key) { false })
+        assertFalse(store.hasAlertFired(key))
+        // A crash while posting does not swallow the alert either.
+        val failed = runCatching { store.fireAlertOnce(key) { error("notify failed") } }
+        assertTrue(failed.isFailure)
+        assertFalse(store.hasAlertFired(key))
+
+        // Once allowed it is posted exactly once.
+        var posts = 0
+        assertTrue(store.fireAlertOnce(key) { posts++; true })
+        assertFalse(store.fireAlertOnce(key) { posts++; true })
+        assertEquals(1, posts)
+    }
+
+    @Test
+    fun notificationAccessDistinguishesAppAndChannelBlocks() {
+        val none = android.app.NotificationManager.IMPORTANCE_NONE
+        val high = android.app.NotificationManager.IMPORTANCE_HIGH
+        assertEquals(NotificationAccess.ALLOWED, NotificationAccess.resolve(true, high))
+        assertEquals(NotificationAccess.ALLOWED, NotificationAccess.resolve(true, null))
+        assertEquals(NotificationAccess.ALERTS_BLOCKED, NotificationAccess.resolve(true, none))
+        assertEquals(NotificationAccess.APP_BLOCKED, NotificationAccess.resolve(false, high))
+        assertNull(NotificationAccess.ALLOWED.messageKo)
+    }
 }

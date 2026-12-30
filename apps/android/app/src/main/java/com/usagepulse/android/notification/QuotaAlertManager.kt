@@ -1,15 +1,11 @@
 package com.usagepulse.android.notification
 
-import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.usagepulse.android.core.AccountQuotaSnapshot
 import com.usagepulse.android.core.AuthMethod
 import com.usagepulse.android.core.AuthStatus
@@ -171,8 +167,10 @@ object QuotaAlertManager {
                 hasAlertFired = store::hasAlertFired,
                 clearAlertFired = store::clearAlertFired
             )
-            if (authExpiryAlert != null && store.markAlertFiredIfNew(authExpiryAlert.dedupKey)) {
-                postAuthExpiredNotification(context, authExpiryAlert)
+            if (authExpiryAlert != null) {
+                store.fireAlertOnce(authExpiryAlert.dedupKey) {
+                    postAuthExpiredNotification(context, authExpiryAlert)
+                }
             }
 
             val snap = snapshots[acct.accountId] ?: continue
@@ -185,14 +183,15 @@ object QuotaAlertManager {
                     hasAlertFired = store::hasAlertFired
                 )
                 for (alert in alerts) {
-                    if (!store.markAlertFiredIfNew(alert.dedupKey)) continue
-                    alert.alsoSuppressKey?.let { store.markAlertFired(it) }
-                    postPushNotification(
-                        context = context,
-                        notificationId = alert.dedupKey.hashCode(),
-                        title = alert.title,
-                        body = alert.body
-                    )
+                    val posted = store.fireAlertOnce(alert.dedupKey) {
+                        postPushNotification(
+                            context = context,
+                            notificationId = alert.dedupKey.hashCode(),
+                            title = alert.title,
+                            body = alert.body
+                        )
+                    }
+                    if (posted) alert.alsoSuppressKey?.let { store.markAlertFired(it) }
                 }
             }
 
@@ -286,19 +285,14 @@ object QuotaAlertManager {
     fun buildResetDedupKey(accountId: String, windowId: String, resetsAt: String?): String =
         "reset_done:$accountId:$windowId:$resetsAt"
 
+    /** Returns `false` without posting while the user has notifications turned off. */
     fun postAuthExpiredNotification(
         context: Context,
         alert: PendingAuthExpiryAlert
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
-
+    ): Boolean {
         NotificationChannels.ensureAlertChannel(context)
+        if (NotificationAccess.current(context) != NotificationAccess.ALLOWED) return false
+
         val notificationId = alert.dedupKey.hashCode()
         val reloginPendingIntent = PendingIntents.openAppForRelogin(
             context = context,
@@ -319,23 +313,19 @@ object QuotaAlertManager {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notificationId, notification)
+        return true
     }
 
+    /** Returns `false` without posting while the user has notifications turned off. */
     fun postPushNotification(
         context: Context,
         notificationId: Int,
         title: String,
         body: String
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
-
+    ): Boolean {
         NotificationChannels.ensureAlertChannel(context)
+        if (NotificationAccess.current(context) != NotificationAccess.ALLOWED) return false
+
         val openPendingIntent = PendingIntents.openApp(context, requestCode = notificationId)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_ALERTS)
@@ -350,5 +340,6 @@ object QuotaAlertManager {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notificationId, notification)
+        return true
     }
 }

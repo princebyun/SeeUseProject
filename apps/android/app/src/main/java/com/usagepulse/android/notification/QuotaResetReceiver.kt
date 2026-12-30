@@ -36,18 +36,20 @@ class QuotaResetReceiver : BroadcastReceiver() {
             return
         }
 
-        if (!store.markAlertFiredIfNew(dedupKey)) return
+        if (store.hasAlertFired(dedupKey)) return
 
         val alias = intent.getStringExtra(EXTRA_ACCOUNT_ALIAS) ?: "계정"
         val provider = intent.getStringExtra(EXTRA_PROVIDER_TITLE) ?: "AI"
         val windowLabel = intent.getStringExtra(EXTRA_WINDOW_LABEL) ?: "사용 한도"
 
-        QuotaAlertManager.postPushNotification(
-            context = context,
-            notificationId = dedupKey.hashCode(),
-            title = "[한도 리셋 완료] $alias ($provider)",
-            body = "$windowLabel 주기가 초기화되었습니다. 지금 다시 사용할 수 있습니다."
-        )
+        store.fireAlertOnce(dedupKey) {
+            QuotaAlertManager.postPushNotification(
+                context = context,
+                notificationId = dedupKey.hashCode(),
+                title = "[한도 리셋 완료] $alias ($provider)",
+                body = "$windowLabel 주기가 초기화되었습니다. 지금 다시 사용할 수 있습니다."
+            )
+        }
 
         // Immediately trigger a fresh poll bypassing the interval gate so status bar & Glance
         // widgets reflect the reset quota right away (XC-2).

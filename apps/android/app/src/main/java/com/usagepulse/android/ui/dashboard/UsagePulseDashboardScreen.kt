@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,7 @@ import com.usagepulse.android.auth.ClaudeLoginScreen
 import com.usagepulse.android.core.CompactResetMode
 import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.QuotaDisplayMode
+import com.usagepulse.android.notification.NotificationAccess
 import com.usagepulse.android.ui.UsagePulseColors
 
 @Composable
@@ -55,6 +57,8 @@ fun UsagePulseDashboardScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     val nowMs by viewModel.nowEpochMs.collectAsState()
+    val notificationAccess by viewModel.notificationAccess.collectAsState()
+    val context = LocalContext.current
     val reloginAccountId by viewModel.reloginAccountId.collectAsState()
 
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -167,6 +171,23 @@ fun UsagePulseDashboardScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val wantsNotifications = settings.thresholdAlertsEnabled ||
+                settings.resetCompletedAlertsEnabled ||
+                settings.statusBarEnabled
+            val accessMessage = notificationAccess.messageKo
+            if (wantsNotifications && accessMessage != null) {
+                item {
+                    NotificationBlockedCard(
+                        message = accessMessage,
+                        onOpenSettings = {
+                            context.startActivity(
+                                NotificationAccess.settingsIntent(context, notificationAccess)
+                            )
+                        }
+                    )
+                }
+            }
+
             if (statusBanner != null) {
                 item {
                     Card(
@@ -277,6 +298,31 @@ private fun DisplayModeChip(
         onClick = onClick,
         label = { Text(label) }
     )
+}
+
+@Composable
+private fun NotificationBlockedCard(message: String, onOpenSettings: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = UsagePulseColors.WarningAmber,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onOpenSettings) {
+                Text("설정 열기")
+            }
+        }
+    }
 }
 
 @Composable

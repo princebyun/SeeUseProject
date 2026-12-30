@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* handled gracefully */ }
+    ) { viewModel.refreshNotificationAccess() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +38,11 @@ class MainActivity : ComponentActivity() {
                 UsagePulseDashboardScreen(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshNotificationAccess()
     }
 
     override fun onNewIntent(intent: Intent) {

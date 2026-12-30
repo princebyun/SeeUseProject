@@ -4,6 +4,7 @@ pub mod events;
 #[cfg(test)]
 mod ipc_schema;
 pub mod models;
+mod native_dialog;
 pub mod net_diag;
 pub mod providers;
 pub mod quota_display;
@@ -502,8 +503,12 @@ fn open_dashboard_window(app: AppHandle) {
 fn app_services_plugin() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("usagepulse-services")
         .setup(|app, _api| {
+            let storage = AppStorage::from_default_appdata()?;
+            if let Some(notice) = storage.recovery_notice() {
+                native_dialog::show_warning_in_background(notice.to_string());
+            }
             app.manage(AppServices {
-                storage: Arc::new(AppStorage::from_default_appdata()?),
+                storage: Arc::new(storage),
                 vault: Arc::new(OsKeyringVault::new()),
                 scheduler: Arc::new(QuotaScheduler::new()),
                 pricing_catalog: Arc::new(load_embedded_pricing_catalog()),
@@ -516,7 +521,7 @@ fn app_services_plugin() -> TauriPlugin<Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         // Must stay the first plugin: a second process would keep its own copy of accounts.json /
         // settings.json in memory and overwrite this one's changes.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -565,6 +570,14 @@ pub fn run() {
             save_widget_size,
             open_dashboard_window
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running UsagePulse Windows application");
+        .run(tauri::generate_context!());
+
+    if let Err(err) = result {
+        let reason = match err {
+            tauri::Error::PluginInitialization(_plugin, reason) => reason,
+            other => other.to_string(),
+        };
+        native_dialog::show_error(&format!("UsagePulse를 시작할 수 없습니다.\n\n{reason}"));
+        std::process::exit(1);
+    }
 }

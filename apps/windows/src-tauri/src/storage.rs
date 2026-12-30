@@ -21,6 +21,10 @@ use thiserror::Error;
 
 const APP_DIR_NAME: &str = APP_IDENTIFIER;
 const ACCOUNTS_FILE: &str = "accounts.json";
+/// Copy of the last account list that was read or changed successfully.
+const ACCOUNTS_BACKUP_FILE: &str = "accounts.json.bak";
+/// Prefix of the untouched copy kept when `accounts.json` could not be read completely.
+const ACCOUNTS_UNREADABLE_PREFIX: &str = "accounts.json.unreadable-";
 const SNAPSHOTS_FILE: &str = "snapshots.json";
 const SNAPSHOTS_CORRUPT_FILE: &str = "snapshots.json.corrupt";
 const SETTINGS_FILE: &str = "settings.json";
@@ -36,12 +40,15 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("계정 목록 파일을 읽을 수 없습니다.\n{path}\n\n원인: {reason}\n\n파일은 그대로 두었습니다. 다른 프로그램이 파일을 사용 중이면 닫고 다시 실행해 주세요. 파일이 손상됐다면 다른 폴더로 옮긴 뒤 다시 실행하면 빈 계정 목록으로 시작합니다.")]
+    AccountsUnreadable { path: String, reason: String },
 }
 
 pub struct AppStorage {
     base_dir: PathBuf,
     state: Mutex<PersistedState>,
     alert_state: Mutex<AlertState>,
+    recovery_notice: Option<String>,
 }
 
 fn clamp_dimension(val: f64, fallback: f64, min: f64, max: f64) -> f64 {
@@ -104,8 +111,7 @@ impl AppStorage {
     pub fn with_base_dir(base_dir: PathBuf) -> Result<Self, StorageError> {
         fs::create_dir_all(&base_dir)?;
 
-        let accounts: Vec<ProviderAccount> =
-            read_json_or_default(&base_dir.join(ACCOUNTS_FILE))?;
+        let (accounts, recovery_notice) = load_accounts(&base_dir)?;
         let (snapshots, _): (HashMap<String, AccountQuotaSnapshot>, bool) =
             read_json_or_quarantine(
                 &base_dir.join(SNAPSHOTS_FILE),
@@ -138,7 +144,13 @@ impl AppStorage {
                 settings,
             }),
             alert_state: Mutex::new(alert_state),
+            recovery_notice,
         })
+    }
+
+    /// Message for the user when `accounts.json` was damaged and only partly recovered.
+    pub fn recovery_notice(&self) -> Option<&str> {
+        self.recovery_notice.as_deref()
     }
 
     pub fn base_dir(&self) -> &Path {
@@ -187,6 +199,7 @@ impl AppStorage {
                 state.accounts.push(account.clone());
             }
             write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
+            write_accounts_backup(base, &state.accounts);
             Ok(account)
         })
     }
@@ -222,6 +235,7 @@ impl AppStorage {
             if removed {
                 state.snapshots.remove(account_id);
                 write_json_atomic(&base.join(ACCOUNTS_FILE), &state.accounts)?;
+                write_accounts_backup(base, &state.accounts);
                 write_json_atomic(&base.join(SNAPSHOTS_FILE), &state.snapshots)?;
             }
             Ok(removed)
@@ -327,18 +341,106 @@ impl AppStorage {
     }
 }
 
-pub fn read_json_or_default<T>(path: &Path) -> Result<T, StorageError>
-where
-    T: DeserializeOwned + Default,
-{
-    if !path.exists() {
-        return Ok(T::default());
+/// Best effort: a failed backup must never fail the account change it follows.
+fn write_accounts_backup(base_dir: &Path, accounts: &[ProviderAccount]) {
+    if let Err(err) = write_json_atomic(&base_dir.join(ACCOUNTS_BACKUP_FILE), accounts) {
+        eprintln!("[UsagePulse] {ACCOUNTS_BACKUP_FILE} write failed: {err}");
     }
-    let content = fs::read_to_string(path)?;
-    if content.trim().is_empty() {
-        return Ok(T::default());
+}
+
+/// Reads a file, waiting out short locks by antivirus, backup or sync tools.
+/// Returns `None` when the file does not exist.
+fn read_with_retry(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    const RETRY_DELAYS_MS: [u64; 5] = [20, 50, 100, 250, 500];
+    let mut delays = RETRY_DELAYS_MS.iter();
+    loop {
+        match fs::read(path) {
+            Ok(raw) => return Ok(Some(raw)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => match delays.next() {
+                Some(ms) if is_transient_file_error(&err) => {
+                    std::thread::sleep(Duration::from_millis(*ms));
+                }
+                _ => return Err(err),
+            },
+        }
     }
-    Ok(serde_json::from_str(&content)?)
+}
+
+fn is_blank(raw: &[u8]) -> bool {
+    raw.iter().all(u8::is_ascii_whitespace)
+}
+
+/// Parses an account list entry by entry. Returns the readable accounts and how many entries were
+/// not readable, or an error when the file is not a JSON list at all.
+fn parse_accounts(raw: &[u8]) -> Result<(Vec<ProviderAccount>, usize), serde_json::Error> {
+    let entries: Vec<serde_json::Value> = serde_json::from_slice(raw)?;
+    let total = entries.len();
+    let accounts: Vec<ProviderAccount> = entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect();
+    let unreadable = total - accounts.len();
+    Ok((accounts, unreadable))
+}
+
+/// Loads `accounts.json` without ever discarding it: damage is repaired from the readable entries
+/// or the last good backup only after an untouched copy was saved next to it. Otherwise startup
+/// fails with a message that names the file. The second value is a notice for the user.
+fn load_accounts(base_dir: &Path) -> Result<(Vec<ProviderAccount>, Option<String>), StorageError> {
+    let path = base_dir.join(ACCOUNTS_FILE);
+    let unreadable = |reason: String| StorageError::AccountsUnreadable {
+        path: path.display().to_string(),
+        reason,
+    };
+
+    let Some(raw) = read_with_retry(&path).map_err(|err| unreadable(err.to_string()))? else {
+        return Ok((Vec::new(), None));
+    };
+    let parsed = if is_blank(&raw) {
+        None
+    } else {
+        Some(parse_accounts(&raw))
+    };
+    if let Some(Ok((accounts, 0))) = parsed {
+        write_accounts_backup(base_dir, &accounts);
+        return Ok((accounts, None));
+    }
+
+    let backup = read_with_retry(&base_dir.join(ACCOUNTS_BACKUP_FILE))
+        .ok()
+        .flatten()
+        .filter(|raw| !is_blank(raw))
+        .and_then(|raw| parse_accounts(&raw).ok())
+        .map(|(accounts, _)| accounts);
+    let accounts = match (parsed, backup) {
+        // Entries this version cannot read are taken from the backup when it still has them.
+        (Some(Ok((mut accounts, _))), Some(backup)) => {
+            for saved in backup {
+                if !accounts.iter().any(|a| a.account_id == saved.account_id) {
+                    accounts.push(saved);
+                }
+            }
+            accounts
+        }
+        (Some(Ok((accounts, _))), None) => accounts,
+        (_, Some(backup)) => backup,
+        (None, None) => return Ok((Vec::new(), None)),
+        (Some(Err(err)), None) => return Err(unreadable(err.to_string())),
+    };
+
+    let copy_name = format!(
+        "{ACCOUNTS_UNREADABLE_PREFIX}{}",
+        Utc::now().format("%Y%m%d%H%M%S")
+    );
+    fs::copy(&path, base_dir.join(&copy_name)).map_err(|err| unreadable(err.to_string()))?;
+    write_json_atomic(&path, &accounts)?;
+    let notice = format!(
+        "계정 목록 파일이 손상되어 읽을 수 있는 계정 {}개를 복구했습니다.\n빠진 계정이 있으면 다시 연결해 주세요.\n\n원본 보관 위치:\n{}",
+        accounts.len(),
+        base_dir.join(&copy_name).display()
+    );
+    Ok((accounts, Some(notice)))
 }
 
 /// Reads JSON from `path`; if parsing fails, quarantines the corrupt file to `corrupt_filename`
@@ -353,13 +455,10 @@ pub fn read_json_or_quarantine<T>(
 where
     T: DeserializeOwned,
 {
-    if !path.exists() {
-        return Ok((default_fn(), false));
-    }
-    let raw = fs::read(path)?;
-    if raw.iter().all(|b| b.is_ascii_whitespace()) {
-        return Ok((default_fn(), false));
-    }
+    let raw = match read_with_retry(path)? {
+        Some(raw) if !is_blank(&raw) => raw,
+        _ => return Ok((default_fn(), false)),
+    };
     match serde_json::from_slice::<T>(&raw) {
         Ok(val) => Ok((val, false)),
         Err(parse_err) => {
@@ -397,11 +496,10 @@ fn build_unique_temp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{file_name}.{pid}-{seq}.tmp"))
 }
 
-fn is_transient_rename_error(err: &std::io::Error) -> bool {
-    if err.kind() == std::io::ErrorKind::PermissionDenied {
-        return true;
-    }
-    matches!(err.raw_os_error(), Some(5) | Some(32))
+/// Access denied (5), sharing violation (32) or lock violation (33).
+fn is_transient_file_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33))
 }
 
 pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), std::io::Error> {
@@ -409,7 +507,7 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), std::io::Error> {
     for attempt in 0..6 {
         match fs::rename(from, to) {
             Ok(()) => return Ok(()),
-            Err(err) if attempt < 5 && is_transient_rename_error(&err) => {
+            Err(err) if attempt < 5 && is_transient_file_error(&err) => {
                 last_err = Some(err);
                 std::thread::sleep(Duration::from_millis(5 * (attempt as u64 + 1)));
             }
@@ -417,7 +515,7 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), std::io::Error> {
         }
     }
     Err(last_err
-        .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "atomic rename failed")))
+        .unwrap_or_else(|| std::io::Error::other("atomic rename failed")))
 }
 
 pub fn write_json_atomic<T>(path: &Path, value: &T) -> Result<(), StorageError>
@@ -488,6 +586,125 @@ mod tests {
             reloaded.get_state_snapshot().settings.polling_interval_seconds,
             MIN_POLLING_INTERVAL_SECONDS
         );
+    }
+
+    fn seed_two_accounts(dir: &Path) -> serde_json::Value {
+        let store = AppStorage::with_base_dir(dir.to_path_buf()).expect("seed");
+        for id in ["acct-a", "acct-b"] {
+            store
+                .upsert_account(sample_account(
+                    id,
+                    ProviderType::Claude,
+                    id,
+                    AuthMethod::WebSession,
+                ))
+                .expect("upsert");
+        }
+        serde_json::from_slice(&fs::read(dir.join(ACCOUNTS_FILE)).unwrap()).unwrap()
+    }
+
+    fn account_ids(store: &AppStorage) -> Vec<String> {
+        store.list_accounts().into_iter().map(|a| a.account_id).collect()
+    }
+
+    fn unreadable_copies(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(ACCOUNTS_UNREADABLE_PREFIX)
+            })
+            .map(|e| e.path())
+            .collect()
+    }
+
+    #[test]
+    fn one_unreadable_account_entry_does_not_lose_the_others() {
+        let dir = tempdir().expect("tempdir");
+        let mut json = seed_two_accounts(dir.path());
+        json[1]["provider"] = "some_future_provider".into();
+        json[1]["accountId"] = "acct-future".into();
+        let damaged = serde_json::to_vec(&json).unwrap();
+        fs::write(dir.path().join(ACCOUNTS_FILE), &damaged).unwrap();
+        fs::remove_file(dir.path().join(ACCOUNTS_BACKUP_FILE)).unwrap();
+
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("recover");
+        assert_eq!(account_ids(&store), ["acct-a"]);
+        assert!(store.recovery_notice().is_some());
+        let copies = unreadable_copies(dir.path());
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), damaged);
+
+        // The repaired list was saved, so the next start is normal and makes no further copy.
+        let again = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("restart");
+        assert_eq!(account_ids(&again), ["acct-a"]);
+        assert!(again.recovery_notice().is_none());
+        assert_eq!(unreadable_copies(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn truncated_or_blank_accounts_file_is_restored_from_the_backup() {
+        for damaged in ["[{\"accountId\": \"acct-a\", \"prov", "  "] {
+            let dir = tempdir().expect("tempdir");
+            seed_two_accounts(dir.path());
+            fs::write(dir.path().join(ACCOUNTS_FILE), damaged).unwrap();
+
+            let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("recover");
+            assert_eq!(account_ids(&store), ["acct-a", "acct-b"]);
+            assert!(store.recovery_notice().is_some());
+            assert_eq!(unreadable_copies(dir.path()).len(), 1);
+        }
+    }
+
+    #[test]
+    fn unreadable_accounts_without_backup_stop_startup_and_keep_the_file() {
+        let dir = tempdir().expect("tempdir");
+        fs::write(dir.path().join(ACCOUNTS_FILE), "{broken").unwrap();
+
+        let err = AppStorage::with_base_dir(dir.path().to_path_buf())
+            .err()
+            .expect("startup must report the problem");
+        assert!(matches!(err, StorageError::AccountsUnreadable { .. }));
+        assert!(err.to_string().contains(ACCOUNTS_FILE));
+        assert_eq!(
+            fs::read_to_string(dir.path().join(ACCOUNTS_FILE)).unwrap(),
+            "{broken"
+        );
+    }
+
+    #[test]
+    fn removed_account_is_not_restored_from_the_backup() {
+        let dir = tempdir().expect("tempdir");
+        seed_two_accounts(dir.path());
+        let store = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("load");
+        assert!(store.remove_account("acct-b").expect("remove"));
+        fs::write(dir.path().join(ACCOUNTS_FILE), "[{").unwrap();
+
+        let recovered = AppStorage::with_base_dir(dir.path().to_path_buf()).expect("recover");
+        assert_eq!(account_ids(&recovered), ["acct-a"]);
+    }
+
+    #[test]
+    fn read_retry_waits_for_a_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("locked.json");
+        fs::write(&path, "[]").unwrap();
+        let exclusive = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("lock file");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(exclusive);
+        });
+        assert_eq!(read_with_retry(&path).unwrap(), Some(b"[]".to_vec()));
+        release.join().unwrap();
+        assert!(read_with_retry(&dir.path().join("missing.json")).unwrap().is_none());
     }
 
     #[test]
@@ -593,7 +810,8 @@ mod tests {
         }
 
         let parsed: HashMap<String, usize> =
-            read_json_or_default(&target).expect("final JSON must be valid");
+            serde_json::from_slice(&fs::read(target.as_path()).expect("read final JSON"))
+                .expect("final JSON must be valid");
         let t = parsed.get("thread").copied().expect("thread key");
         let i = parsed.get("iter").copied().expect("iter key");
         let c = parsed.get("checksum").copied().expect("checksum key");

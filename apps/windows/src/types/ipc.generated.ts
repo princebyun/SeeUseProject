@@ -124,6 +124,19 @@ export interface AccountPollStatus {
   pollState: PollState;
 }
 
+export type RefreshSkipReason = "rate_limited" | "cooldown" | "in_progress";
+
+export interface SkippedRefresh {
+  accountId: string;
+  reason: RefreshSkipReason;
+  retryAt?: string | null;
+}
+
+export interface RefreshReport {
+  skipped: SkippedRefresh[];
+  state: PersistedState;
+}
+
 export interface DetectedCliCredentials {
   claudeCliFound: boolean;
   claudeRateLimitTier?: string | null;
@@ -290,8 +303,8 @@ export interface TauriCommandMap {
   import_claude_cli_account: { args: { alias: string }; result: ProviderAccount };
   import_gemini_cli_account: { args: { alias: string }; result: ProviderAccount };
   open_claude_webview_login: { args: { alias: string; planPresetId?: string | null; accountId?: string | null }; result: void };
-  refresh_all_quotas: { args: undefined; result: PersistedState };
-  refresh_account_quota: { args: { accountId: string }; result: AccountQuotaSnapshot | null };
+  refresh_all_quotas: { args: undefined; result: RefreshReport };
+  refresh_account_quota: { args: { accountId: string }; result: RefreshReport };
   add_claude_session_account: { args: { input: AddClaudeSessionInput }; result: ProviderAccount };
   update_account_metadata: { args: { input: UpdateAccountMetadataInput }; result: ProviderAccount };
   set_account_enabled: { args: { accountId: string; enabled: boolean }; result: ProviderAccount };

@@ -17,7 +17,7 @@ class AccountStatusFormatterTest {
     @Test
     fun formatsBannersAndRateLimitBackoffCheckAcrossAllAuthStatuses() {
         val active = TestFixtures.sampleAccount(authStatus = AuthStatus.ACTIVE)
-        assertNull(AccountStatusFormatter.formatBanner(active, nowMs, kst))
+        assertNull(AccountStatusFormatter.formatBanner(active, null, nowMs, kst))
         assertFalse(AccountStatusFormatter.isRateLimitedBackoffActive(active, nowMs))
 
         val rateLimited = TestFixtures.sampleAccount(authStatus = AuthStatus.RATE_LIMITED).copy(
@@ -25,7 +25,7 @@ class AccountStatusFormatterTest {
             backoffUntil = "2026-12-10T01:05:00Z" // 10:05 KST
         )
         assertTrue(AccountStatusFormatter.isRateLimitedBackoffActive(rateLimited, nowMs))
-        val rlBanner = AccountStatusFormatter.formatBanner(rateLimited, nowMs, kst)!!
+        val rlBanner = AccountStatusFormatter.formatBanner(rateLimited, null, nowMs, kst)!!
         assertEquals(AccountStatusTone.WARNING, rlBanner.tone)
         assertEquals("429 요청 제한 — 마지막 성공 09:45 · 10:05 이후 재시도", rlBanner.text)
 
@@ -35,13 +35,13 @@ class AccountStatusFormatterTest {
         val authExpired = TestFixtures.sampleAccount(authStatus = AuthStatus.AUTH_EXPIRED).copy(
             lastSuccessAt = "2026-12-09T14:00:00Z" // 12/09 23:00 KST
         )
-        val expBanner = AccountStatusFormatter.formatBanner(authExpired, nowMs, kst)!!
+        val expBanner = AccountStatusFormatter.formatBanner(authExpired, null, nowMs, kst)!!
         assertEquals(AccountStatusTone.ERROR, expBanner.tone)
         assertEquals("인증이 만료되었습니다. 계정을 다시 연결해 주세요. (마지막 성공 12/09 23:00)", expBanner.text)
 
         // Paused by the user: takes precedence over every other state (§7.4).
         val paused = authExpired.copy(enabled = false)
-        val pausedBanner = AccountStatusFormatter.formatBanner(paused, nowMs, kst)!!
+        val pausedBanner = AccountStatusFormatter.formatBanner(paused, null, nowMs, kst)!!
         assertEquals(AccountStatusTone.INFO, pausedBanner.tone)
         assertTrue(pausedBanner.text.startsWith("일시 중지됨"))
         val pausedContext = StaleContext.of(paused, null)
@@ -52,9 +52,18 @@ class AccountStatusFormatterTest {
         )
 
         val errored = TestFixtures.sampleAccount(authStatus = AuthStatus.ERROR)
-        val errBanner = AccountStatusFormatter.formatBanner(errored, nowMs, kst)!!
+        val errBanner = AccountStatusFormatter.formatBanner(errored, null, nowMs, kst)!!
         assertEquals(AccountStatusTone.ERROR, errBanner.tone)
         assertEquals("조회 오류 — 연결 확인 후 자동 재시도", errBanner.text)
+        val failed = AccountQuotaSnapshot.staleEmpty(errored.accountId, errored.provider, "서버 오류 (HTTP 503)")
+        val retrying = errored.copy(
+            lastSuccessAt = "2026-12-10T00:45:00Z",
+            backoffUntil = "2026-12-10T01:05:00Z"
+        )
+        assertEquals(
+            "조회 오류 — 서버 오류 (HTTP 503) · 마지막 성공 09:45 · 10:05 이후 자동 재시도",
+            AccountStatusFormatter.formatBanner(retrying, failed, nowMs, kst)!!.text
+        )
     }
 
     @Test

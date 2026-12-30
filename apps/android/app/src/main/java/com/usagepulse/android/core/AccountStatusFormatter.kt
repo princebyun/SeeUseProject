@@ -55,6 +55,7 @@ object AccountStatusFormatter {
 
     fun formatBanner(
         account: ProviderAccount,
+        snapshot: AccountQuotaSnapshot?,
         nowEpochMs: Long,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): AccountStatusBanner? {
@@ -95,6 +96,7 @@ object AccountStatusFormatter {
             }
             AuthStatus.ERROR -> {
                 val parts = listOfNotNull(
+                    snapshot?.errorMessage,
                     lastSuccessText?.let { "마지막 성공 $it" },
                     retryTimeText?.let { "$it 이후 자동 재시도" } ?: "연결 확인 후 자동 재시도"
                 ).joinToString(" · ")

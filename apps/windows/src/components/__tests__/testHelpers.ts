@@ -63,8 +63,8 @@ export function makePulse(
     changeSettingsSoon: () => {},
     toggleCompactResetMode: () => {},
     toggleQuotaDisplayMode: () => {},
-    triggerRefreshAll: async () => {},
-    triggerRefreshAccount: async () => {},
+    triggerRefreshAll: async () => null,
+    triggerRefreshAccount: async () => null,
     ...overrides,
   };
 }

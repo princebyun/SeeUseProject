@@ -242,7 +242,7 @@ Legend:
 - [x] **T24.4** (P3): Windows: debounce slider saves and write state files only when their content changed + tests.
 
 ## Phase 25: Convenience Features (audit stage 5)
-- [ ] **T25.1** (U3): Windows: explain why a refresh was skipped or failed and when the next attempt runs.
+- [x] **T25.1** (U3): Windows: explain why a refresh was skipped or failed and when the next attempt runs.
 - [ ] **T25.2** (U4): Windows: optional start with Windows (tray only) and remembered widget position / visibility.
 - [ ] **T25.3** (U5): Android widgets: show the most critical window and the number of hidden accounts + spec.
 - [ ] **T25.4** (U6): Android: polling interval selection (1 / 3 / 5 minutes) + spec.

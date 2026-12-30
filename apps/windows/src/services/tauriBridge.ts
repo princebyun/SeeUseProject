@@ -13,7 +13,6 @@ import {
 } from "../core/settingsLimits";
 import type {
   AccountPollStatus,
-  AccountQuotaSnapshot,
   AddClaudeSessionInput,
   AntigravityDetection,
   AppSettings,
@@ -27,6 +26,7 @@ import type {
   PricingCatalog,
   ProviderAccount,
   QuotaDisplayMode,
+  RefreshReport,
   TauriCommandMap,
   TauriEventName,
   TokenBucket,
@@ -297,14 +297,21 @@ export function deleteAccount(accountId: string): Promise<boolean> {
   return invokeTyped("delete_account", { accountId });
 }
 
-export function refreshAllQuotas(): Promise<PersistedStatePayload> {
-  return invokeOr("refresh_all_quotas", () => EMPTY_PERSISTED_STATE);
+const EMPTY_REFRESH_REPORT: RefreshReport = {
+  state: EMPTY_PERSISTED_STATE,
+  skipped: [],
+};
+
+export function refreshAllQuotas(): Promise<RefreshReport> {
+  return invokeOr("refresh_all_quotas", () => EMPTY_REFRESH_REPORT);
 }
 
 export function refreshAccountQuota(
   accountId: string,
-): Promise<AccountQuotaSnapshot | null> {
-  return invokeOr("refresh_account_quota", () => null, { accountId });
+): Promise<RefreshReport> {
+  return invokeOr("refresh_account_quota", () => EMPTY_REFRESH_REPORT, {
+    accountId,
+  });
 }
 
 /** Saves only the changed fields; Rust merges them into the settings on disk. */

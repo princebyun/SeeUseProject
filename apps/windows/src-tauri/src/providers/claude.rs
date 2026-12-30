@@ -374,9 +374,7 @@ async fn fetch_claude_web_quota_at(
             return Err(err);
         }
     }
-    let chosen = select_best_organization(&orgs).ok_or_else(|| {
-        ProviderFetchError::Parse("no Claude organizations found for session".into())
-    })?;
+    let chosen = select_best_organization(&orgs).ok_or(ProviderFetchError::NoOrganization)?;
     let raw = claude_web_get(http, &usage_url(&chosen.uuid), session_key).await?;
     Ok(ClaudeFetchOutcome {
         snapshot: parse(&raw)?,

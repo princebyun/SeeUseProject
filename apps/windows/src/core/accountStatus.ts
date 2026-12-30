@@ -155,13 +155,16 @@ export function resolveAccountStatus(
       showClaudeCodeRateLimitTip: isClaudeCodeConnection(account),
     };
   } else if (account.authStatus === "error") {
+    const cause = snapshot?.errorMessage || null;
     const cardParts = [
+      cause,
       lastSuccessText ? `마지막 성공 ${lastSuccessText}` : null,
       retryTimeText
         ? `${retryTimeText} 이후 자동 재시도`
         : "연결 확인 후 자동 재시도",
     ].filter(Boolean);
     const widgetParts = [
+      cause,
       lastSuccessText ? `마지막 ${lastSuccessText}` : null,
       retryTimeText ? `${retryTimeText} 재시도` : "연결 확인 후 재시도",
     ].filter(Boolean);

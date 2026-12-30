@@ -75,13 +75,19 @@ class QuotaRepositoryStateTest {
         assertTrue(poll(isManual = false))
         assertEquals(AuthStatus.ACTIVE, account.authStatus)
 
-        for (failure in listOf(500, 404, null)) {
+        val causes = mapOf(
+            500 to "서버 오류 (HTTP 500)",
+            404 to "예상하지 못한 응답 (HTTP 404)",
+            null to "네트워크 연결 실패"
+        )
+        for ((failure, cause) in causes) {
             answer = failure
             retryAfter = "3600" // Only honored for 429.
             assertTrue("$failure", poll(isManual = false, afterSeconds = 120))
             assertEquals(AuthStatus.ERROR, account.authStatus)
             assertTrue("$failure", backoffSeconds() in 60..75)
             assertTrue(snapshot.isStale)
+            assertEquals(cause, snapshot.errorMessage)
             assertEquals(20.0, snapshot.windows.single().usedPercent, 0.01)
 
             // The automatic poll waits for the backoff.

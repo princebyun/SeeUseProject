@@ -1,5 +1,7 @@
 use crate::alerts::process_alerts_for_state;
-use crate::models::{AccountPollStatus, AppSettings, PersistedState, ProviderAccount};
+use crate::models::{
+    AccountPollStatus, AppSettings, PersistedState, ProviderAccount, RefreshReport,
+};
 use crate::tray::refresh_tray_from_state;
 use crate::AppServices;
 use chrono::Utc;
@@ -49,17 +51,20 @@ pub async fn poll_and_broadcast(
     app: &AppHandle,
     is_manual: bool,
     only_when_updated: bool,
-) -> PersistedState {
+) -> RefreshReport {
     let svc = app.state::<AppServices>();
-    let updated = svc
+    let round = svc
         .scheduler
         .poll_all_due(is_manual, svc.storage.as_ref(), svc.vault.as_ref())
         .await;
     let state = svc.storage.get_state_snapshot();
-    if !only_when_updated || !updated.is_empty() {
+    if !only_when_updated || !round.fetched.is_empty() {
         broadcast_state(app, &state);
     } else if svc.storage.has_due_armed_reset(Utc::now()) {
         process_alerts_for_state(svc.storage.as_ref(), &state);
     }
-    state
+    RefreshReport {
+        state,
+        skipped: round.postponed,
+    }
 }

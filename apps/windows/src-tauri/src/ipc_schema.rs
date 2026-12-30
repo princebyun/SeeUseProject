@@ -11,7 +11,8 @@ use crate::events::{
 use crate::models::{
     AccountPollStatus, AccountQuotaSnapshot, AppSettings, AppSettingsPatch, AuthMethod, AuthStatus,
     CompactResetMode, ModelPricingOverride, PersistedState, PollState, ProviderAccount,
-    ProviderType, QuotaDisplayMode, QuotaWindow, TokenBucket, WindowKind,
+    ProviderType, QuotaDisplayMode, QuotaWindow, RefreshReport, RefreshSkipReason, SkippedRefresh,
+    TokenBucket, WindowKind,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
     DEFAULT_WIDGET_EXPANDED_HEIGHT, DEFAULT_WIDGET_OPACITY, DEFAULT_WIDGET_WIDTH,
     MAX_WIDGET_OPACITY, MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS, MIN_POLLING_INTERVAL_SECONDS,
@@ -251,6 +252,9 @@ pub fn generate_ipc_typescript() -> String {
     register_type::<PersistedState>(&mut gen, &mut defs);
     register_type::<PollState>(&mut gen, &mut defs);
     register_type::<AccountPollStatus>(&mut gen, &mut defs);
+    register_type::<RefreshSkipReason>(&mut gen, &mut defs);
+    register_type::<SkippedRefresh>(&mut gen, &mut defs);
+    register_type::<RefreshReport>(&mut gen, &mut defs);
     register_type::<DetectedCliCredentials>(&mut gen, &mut defs);
     register_type::<AntigravityDetection>(&mut gen, &mut defs);
     register_type::<CurrencyDefaults>(&mut gen, &mut defs);
@@ -284,6 +288,9 @@ pub fn generate_ipc_typescript() -> String {
         "PersistedState",
         "PollState",
         "AccountPollStatus",
+        "RefreshSkipReason",
+        "SkippedRefresh",
+        "RefreshReport",
         "DetectedCliCredentials",
         "AntigravityDetection",
         "CurrencyDefaults",
@@ -416,8 +423,8 @@ const TAURI_COMMAND_SPECS: &[(&str, &str)] = &[
     ("import_claude_cli_account", "{ args: { alias: string }; result: ProviderAccount }"),
     ("import_gemini_cli_account", "{ args: { alias: string }; result: ProviderAccount }"),
     ("open_claude_webview_login", "{ args: { alias: string; planPresetId?: string | null; accountId?: string | null }; result: void }"),
-    ("refresh_all_quotas", "{ args: undefined; result: PersistedState }"),
-    ("refresh_account_quota", "{ args: { accountId: string }; result: AccountQuotaSnapshot | null }"),
+    ("refresh_all_quotas", "{ args: undefined; result: RefreshReport }"),
+    ("refresh_account_quota", "{ args: { accountId: string }; result: RefreshReport }"),
     ("add_claude_session_account", "{ args: { input: AddClaudeSessionInput }; result: ProviderAccount }"),
     ("update_account_metadata", "{ args: { input: UpdateAccountMetadataInput }; result: ProviderAccount }"),
     ("set_account_enabled", "{ args: { accountId: string; enabled: boolean }; result: ProviderAccount }"),

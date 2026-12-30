@@ -2,12 +2,12 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.6
-- **Current Task**: **T25.1** (READY)
+- **Current Task**: **T25.2** (READY)
 - **Last Completed**: **T20.7** — Released `v0.2.13` (Android `versionCode = 15`) on 2026-12-30. Verified `pnpm typecheck`, `pnpm test` (46/46), `cargo test --offline` (80 passed / 2 ignored), `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.13`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (36/36; APK signed with the same certificate as `v0.2.12`). Packaged 3 Release-only artifacts and deleted the 3 `v0.2.12` files.
 - **Previous Release**: **T19.6** — `v0.2.12` (Android `versionCode = 14`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the T24.4 commit.
+- **Working Tree State**: clean after the T25.1 commit.
 - **Releases**: `releases/` holds only the 3 `v0.2.13` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.12` files (`UsagePulse_Android_Release_v0.2.12.apk`, `UsagePulse_Windows_Portable_v0.2.12.exe`, `UsagePulse_Windows_Setup_v0.2.12_x64.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
@@ -15,6 +15,7 @@
 ## Phases 21–25 Work (2026-12-30 audit, Claude Opus 5.6)
 - **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. No release is registered; ask the user before releasing.
 - **Log**:
+  - **T25.1** — Manual refresh returns a RefreshReport (state + skipped accounts with reason and retry time); the dashboard shows it for 10 s, the widget as a badge. Failure causes are named in Korean on both platforms (UI_DATA_SPEC 7.2.8, 7.5) and appear in the error banner; technical details no longer reach the UI. cargo test 111, Vitest 61, JUnit 58 passed, clippy clean.
   - **T24.4** — State files are written only when their content changed; polling no longer rewrites accounts.json (last_success_at is restored from the snapshot). Failed settings / account changes are undone in memory, poll results (backoff, values) always hold and are saved with the next write. Opacity slider: shown at once, saved 300 ms after the last change, not moved back by backend events. cargo test 111 passed, clippy clean, Vitest 58 passed.
   - **T24.3** — tokens/parser.rs split into index.rs, log_lines.rs, scanner.rs, usage.rs and tests.rs. LocalTokenScanner keeps the token index in memory, shares scans for 5 s and saves compact JSON at most every 5 minutes. Other index versions are backed up (token_index.v<N>.bak.json) and migrated; turns of deleted logs are kept. Checked on a copy of the real index: monthly totals identical before and after migration, repeated scan about 0.1 s in a debug build. cargo test 108 passed, clippy clean.
   - **T24.2** — CI: version check, clippy with -D warnings on Rust 1.91, --locked, actions pinned to commits, read-only token. New release-check.yml (weekly, manual, or when dependencies / build settings / version change): npm and Rust advisories, Windows installer and Android release build, nothing published. zbus / zvariant (Linux only, not in the Windows build) updated for 3 advisories. gen/schemas is no longer tracked. The workflow runs on GitHub were not observed (gh is not logged in).

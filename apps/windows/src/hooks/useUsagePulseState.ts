@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toErrorMessage } from "../core/errors";
-import { indexPollStatuses } from "../core/refreshStatus";
+import { formatSkippedRefreshes, indexPollStatuses } from "../core/refreshStatus";
 import { MIN_POLLING_INTERVAL_SECONDS } from "../core/settingsLimits";
 import {
   DEFAULT_SETTINGS,
@@ -22,7 +22,7 @@ import {
   type PersistedStatePayload,
   type PricingCatalogPayload,
 } from "../services/tauriBridge";
-import { useAsyncAction } from "./useAsyncAction";
+import { InfoResult, useAsyncAction } from "./useAsyncAction";
 import {
   TAURI_EVENTS,
   type AccountPollStatus,
@@ -31,6 +31,7 @@ import {
   type SettingsPatch,
   type LocalTokenAnalytics,
   type ProviderAccount,
+  type RefreshReport,
   type TauriEventName,
 } from "../types/models";
 
@@ -312,26 +313,34 @@ export function useUsagePulseState() {
     });
   }, [changeSettings]);
 
+  /** Returns what to tell the user when accounts were left out. */
+  const applyRefreshReport = useCallback(
+    (report: RefreshReport) => {
+      applyPersistedState(report.state, { includeSettings: false, bumpNow: true });
+      const skipped = formatSkippedRefreshes(report);
+      return skipped ? new InfoResult(skipped) : null;
+    },
+    [applyPersistedState],
+  );
+
   const triggerRefreshAll = useCallback(
     () =>
       withRefreshing(async () => {
-        const [nextState] = await Promise.all([
+        const [report] = await Promise.all([
           refreshAllQuotas(),
           refreshTokenAnalytics(),
         ]);
-        applyPersistedState(nextState, { includeSettings: false, bumpNow: true });
+        return applyRefreshReport(report);
       }),
-    [applyPersistedState, refreshTokenAnalytics, withRefreshing],
+    [applyRefreshReport, refreshTokenAnalytics, withRefreshing],
   );
 
   const triggerRefreshAccount = useCallback(
     (accountId: string) =>
-      withRefreshing(async () => {
-        await refreshAccountQuota(accountId);
-        const persisted = await fetchPersistedState();
-        applyPersistedState(persisted, { includeSettings: false, bumpNow: true });
-      }),
-    [applyPersistedState, withRefreshing],
+      withRefreshing(async () =>
+        applyRefreshReport(await refreshAccountQuota(accountId)),
+      ),
+    [applyRefreshReport, withRefreshing],
   );
 
   return {

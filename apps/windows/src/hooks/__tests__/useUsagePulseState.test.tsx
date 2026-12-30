@@ -120,6 +120,33 @@ describe("useUsagePulseState settings", () => {
     expect(pulse.isRefreshing).toBe(false);
   });
 
+  it("explains a skipped refresh for a while and shows the returned state", async () => {
+    mockBackend({
+      refresh_account_quota: () => ({
+        state: {
+          accounts: [{ accountId: "a", alias: "Personal" }],
+          snapshots: {},
+          settings: SAVED,
+        },
+        skipped: [{ accountId: "a", reason: "in_progress", retryAt: null }],
+      }),
+    });
+    await renderHook();
+    vi.useFakeTimers();
+    try {
+      await act(async () => pulse.runAction(() => pulse.triggerRefreshAccount("a")));
+      expect(pulse.accounts).toHaveLength(1);
+      expect(pulse.actionStatus).toEqual({
+        tone: "info",
+        text: "새로고침을 건너뛰었습니다: Personal (이미 조회하는 중)",
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(pulse.actionStatus).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("saves a slider once after its last change and undoes it when saving fails", async () => {
     const patches: unknown[] = [];
     let broken = false;

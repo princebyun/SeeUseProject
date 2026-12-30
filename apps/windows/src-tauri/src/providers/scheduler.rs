@@ -2,7 +2,7 @@ use crate::auth::resolve_user_home_dir;
 use crate::events::poll_and_broadcast;
 use crate::models::{
     AccountPollStatus, AccountQuotaSnapshot, AuthMethod, AuthStatus, PersistedState, PollState,
-    ProviderAccount, ProviderType, MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
+    ProviderAccount, ProviderType, RefreshSkipReason, SkippedRefresh, MIN_CLAUDE_CLI_POLLING_INTERVAL_SECONDS,
     MIN_POLLING_INTERVAL_SECONDS,
 };
 use crate::providers::antigravity::fetch_antigravity_quota_from_home;
@@ -32,14 +32,35 @@ const BACKGROUND_TICK_SECS: u64 = 5;
 #[derive(Debug, Clone)]
 pub enum PollOutcome {
     Fetched(AccountQuotaSnapshot),
+    /// Not asked now, for a reason the user should know after a manual refresh.
+    Postponed(SkippedRefresh),
+    /// Nothing to tell: the account is paused, was deleted or changed meanwhile.
     Skipped,
 }
 
+/// Outcomes of one round over all accounts.
+#[derive(Debug, Default)]
+pub struct PollRound {
+    pub fetched: Vec<AccountQuotaSnapshot>,
+    pub postponed: Vec<SkippedRefresh>,
+}
+
+impl PollRound {
+    pub fn add(&mut self, outcome: PollOutcome) {
+        match outcome {
+            PollOutcome::Fetched(snapshot) => self.fetched.push(snapshot),
+            PollOutcome::Postponed(skipped) => self.postponed.push(skipped),
+            PollOutcome::Skipped => {}
+        }
+    }
+}
+
+#[cfg(test)]
 impl PollOutcome {
-    pub fn into_snapshot(self) -> Option<AccountQuotaSnapshot> {
+    fn into_snapshot(self) -> Option<AccountQuotaSnapshot> {
         match self {
             PollOutcome::Fetched(snap) => Some(snap),
-            PollOutcome::Skipped => None,
+            _ => None,
         }
     }
 }
@@ -243,6 +264,18 @@ fn account_after_failure(
     (updated, error_message)
 }
 
+fn postponed(
+    account: &ProviderAccount,
+    reason: RefreshSkipReason,
+    retry_at: Option<DateTime<Utc>>,
+) -> PollOutcome {
+    PollOutcome::Postponed(SkippedRefresh {
+        account_id: account.account_id.clone(),
+        reason,
+        retry_at: retry_at.map(|at| at.to_rfc3339()),
+    })
+}
+
 #[derive(Debug, Default, Clone)]
 struct AccountRuntimePollState {
     last_attempt_at: Option<DateTime<Utc>>,
@@ -370,7 +403,11 @@ impl QuotaScheduler {
             if let Some(backoff_str) = &account.backoff_until {
                 if let Ok(until_dt) = DateTime::parse_from_rfc3339(backoff_str) {
                     if now < until_dt.with_timezone(&Utc) {
-                        return PollOutcome::Skipped;
+                        return postponed(
+                            &account,
+                            RefreshSkipReason::RateLimited,
+                            Some(until_dt.with_timezone(&Utc)),
+                        );
                     }
                 }
             }
@@ -380,7 +417,7 @@ impl QuotaScheduler {
         // Checked before the cooldown so a skipped click does not consume it; the running poll
         // broadcasts its own result.
         let Some(_in_flight) = self.begin_poll(&account.account_id) else {
-            return PollOutcome::Skipped;
+            return postponed(&account, RefreshSkipReason::InProgress, None);
         };
 
         // Enforce the per-account manual refresh cooldown (5s; 60s for Claude Code `cli_oauth`).
@@ -390,8 +427,9 @@ impl QuotaScheduler {
             let entry = guard.entry(account.account_id.clone()).or_default();
             if is_manual {
                 if let Some(last_manual) = entry.last_manual_at {
-                    if (now - last_manual).num_seconds() < cooldown_secs {
-                        return PollOutcome::Skipped;
+                    let retry_at = last_manual + ChronoDuration::seconds(cooldown_secs);
+                    if now < retry_at {
+                        return postponed(&account, RefreshSkipReason::Cooldown, Some(retry_at));
                     }
                 }
                 entry.last_manual_at = Some(now);
@@ -541,7 +579,7 @@ impl QuotaScheduler {
         is_manual: bool,
         storage: &AppStorage,
         vault: &dyn CredentialVault,
-    ) -> Vec<AccountQuotaSnapshot> {
+    ) -> PollRound {
         let home = resolve_user_home_dir().ok();
         self.poll_all_due_with_home(is_manual, storage, vault, home.as_deref())
             .await
@@ -553,12 +591,12 @@ impl QuotaScheduler {
         storage: &AppStorage,
         vault: &dyn CredentialVault,
         home_dir: Option<&Path>,
-    ) -> Vec<AccountQuotaSnapshot> {
+    ) -> PollRound {
         let state = storage.get_state_snapshot();
         let configured_interval_secs = state.settings.polling_interval_seconds;
         let now = Utc::now();
 
-        let mut results = Vec::new();
+        let mut round = PollRound::default();
         for account in state.accounts {
             if !account.enabled {
                 continue;
@@ -580,14 +618,12 @@ impl QuotaScheduler {
                     continue;
                 }
             }
-            if let PollOutcome::Fetched(snap) = self
-                .poll_account_with_home(account, is_manual, storage, vault, home_dir)
-                .await
-            {
-                results.push(snap);
-            }
+            round.add(
+                self.poll_account_with_home(account, is_manual, storage, vault, home_dir)
+                    .await,
+            );
         }
-        results
+        round
     }
 
     fn mark_stale_snapshot(
@@ -799,13 +835,16 @@ mod tests {
                 Some(fake_home.path()),
             )
             .await;
-        assert!(matches!(outcome, PollOutcome::Skipped));
+        assert_eq!(
+            skip_of(outcome),
+            (RefreshSkipReason::RateLimited, Some(ts(&backoff_until)))
+        );
 
         // B5: poll_all_due MUST return empty while accounts are in backoff (prevents 5s redraw/broadcast spam).
         let bg_updated = scheduler
             .poll_all_due_with_home(false, &storage, &vault, Some(fake_home.path()))
             .await;
-        assert!(bg_updated.is_empty());
+        assert!(bg_updated.fetched.is_empty());
 
         let persisted = storage.get_state_snapshot();
         let saved = persisted
@@ -904,7 +943,7 @@ mod tests {
         for _ in 0..6 {
             let (next, message) = account_after_failure(&cli, &rate_limited, now);
             assert_eq!(next.auth_status, AuthStatus::RateLimited);
-            assert_eq!(message, "rate limited (HTTP 429)");
+            assert_eq!(message, "요청 제한 (HTTP 429)");
             assert!((60..=75).contains(&backoff_secs(&next)));
             cli = next;
         }
@@ -964,12 +1003,24 @@ mod tests {
         let cli_outcome = scheduler
             .poll_account_with_home(cli, true, &storage, &vault, Some(fake_home.path()))
             .await;
-        assert!(matches!(cli_outcome, PollOutcome::Skipped));
+        let (reason, retry_at) = skip_of(cli_outcome);
+        assert_eq!(reason, RefreshSkipReason::Cooldown);
+        let wait = (retry_at.unwrap() - Utc::now()).num_seconds();
+        assert!((40..=50).contains(&wait), "60s cooldown, 10s passed: {wait}");
 
         let agy_outcome = scheduler
             .poll_account_with_home(agy, true, &storage, &vault, Some(fake_home.path()))
             .await;
         assert!(matches!(agy_outcome, PollOutcome::Fetched(_)));
+    }
+
+    fn skip_of(outcome: PollOutcome) -> (RefreshSkipReason, Option<DateTime<Utc>>) {
+        match outcome {
+            PollOutcome::Postponed(skipped) => {
+                (skipped.reason, skipped.retry_at.as_deref().map(ts))
+            }
+            other => panic!("expected a postponed poll, got {other:?}"),
+        }
     }
 
     fn ts(raw: &str) -> DateTime<Utc> {
@@ -1240,7 +1291,8 @@ mod tests {
 
         let running = scheduler.begin_poll("busy").expect("first poll claims the account");
         for is_manual in [true, false] {
-            assert!(matches!(poll(&busy, is_manual).await, PollOutcome::Skipped));
+            let skipped = skip_of(poll(&busy, is_manual).await);
+            assert_eq!(skipped, (RefreshSkipReason::InProgress, None));
         }
         assert!(
             !scheduler.runtime.lock().unwrap().contains_key("busy"),

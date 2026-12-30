@@ -65,7 +65,7 @@ internal fun MobileAccountCard(
     val accent = threshold.toComposeColor()
 
     val isRateLimitedBackoffActive = AccountStatusFormatter.isRateLimitedBackoffActive(account, nowEpochMs)
-    val statusBanner = AccountStatusFormatter.formatBanner(account, nowEpochMs)
+    val statusBanner = AccountStatusFormatter.formatBanner(account, snapshot, nowEpochMs)
 
     Card(
         modifier = Modifier.fillMaxWidth(),

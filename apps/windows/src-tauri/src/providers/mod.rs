@@ -30,6 +30,8 @@ pub enum ProviderFetchError {
     Network(String),
     #[error("response parse error: {0}")]
     Parse(String),
+    #[error("no Claude organization belongs to this login")]
+    NoOrganization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,37 +57,43 @@ impl ProviderFetchError {
         Self::SourceNotRunning(antigravity::ANTIGRAVITY_NOT_RUNNING_HINT.to_string())
     }
 
-    /// Maps a fetch error to its scheduler state transition and user-facing snapshot message.
-    /// Local-source errors emit their raw Korean hint; remote errors emit `Display`.
-    pub fn disposition(&self) -> (ErrorDisposition, String) {
+    /// Cause shown to the user (`UI_DATA_SPEC.md` §7.5). `Display` has the technical details.
+    pub fn user_message(&self) -> String {
         match self {
-            ProviderFetchError::RateLimited {
-                retry_after_seconds,
-            } => (
-                ErrorDisposition::Backoff {
-                    status: AuthStatus::RateLimited,
-                    retry_after_seconds: *retry_after_seconds,
-                },
-                self.to_string(),
-            ),
-            ProviderFetchError::ServerError(_)
-            | ProviderFetchError::UnexpectedStatus { .. }
-            | ProviderFetchError::Network(_)
-            | ProviderFetchError::Parse(_) => (
-                ErrorDisposition::Backoff {
-                    status: AuthStatus::Error,
-                    retry_after_seconds: None,
-                },
-                self.to_string(),
-            ),
-            ProviderFetchError::AuthExpired(_) => {
-                (ErrorDisposition::AuthExpired, self.to_string())
-            }
-            ProviderFetchError::SourceNotRunning(msg)
-            | ProviderFetchError::LocalUnauthorized(msg) => {
-                (ErrorDisposition::LocalSourceHint, msg.clone())
-            }
+            Self::RateLimited { .. } => "요청 제한 (HTTP 429)".to_string(),
+            Self::AuthExpired(detail) => format!("로그인 만료 ({detail})"),
+            Self::SourceNotRunning(hint) | Self::LocalUnauthorized(hint) => hint.clone(),
+            Self::ServerError(code) => format!("서버 오류 (HTTP {code})"),
+            Self::UnexpectedStatus { code, .. } => format!("예상하지 못한 응답 (HTTP {code})"),
+            Self::Network(_) => "네트워크 연결 실패".to_string(),
+            Self::Parse(_) => "응답 형식을 해석하지 못함".to_string(),
+            Self::NoOrganization => "연결된 Claude 조직을 찾을 수 없음".to_string(),
         }
+    }
+
+    /// Maps a fetch error to its scheduler state transition and [`Self::user_message`].
+    pub fn disposition(&self) -> (ErrorDisposition, String) {
+        let disposition = match self {
+            Self::RateLimited {
+                retry_after_seconds,
+            } => ErrorDisposition::Backoff {
+                status: AuthStatus::RateLimited,
+                retry_after_seconds: *retry_after_seconds,
+            },
+            Self::ServerError(_)
+            | Self::UnexpectedStatus { .. }
+            | Self::Network(_)
+            | Self::Parse(_)
+            | Self::NoOrganization => ErrorDisposition::Backoff {
+                status: AuthStatus::Error,
+                retry_after_seconds: None,
+            },
+            Self::AuthExpired(_) => ErrorDisposition::AuthExpired,
+            Self::SourceNotRunning(_) | Self::LocalUnauthorized(_) => {
+                ErrorDisposition::LocalSourceHint
+            }
+        };
+        (disposition, self.user_message())
     }
 }
 
@@ -307,6 +315,11 @@ mod tests {
             ProviderFetchError::UnexpectedStatus { code: 429, .. }
         ));
         assert!(err.to_string().contains("local HTTP 429"));
+        assert_eq!(err.disposition().1, "예상하지 못한 응답 (HTTP 429)");
+        assert_eq!(
+            failure(&REMOTE, "HTTP/1.1 503 Service Unavailable").await.0.user_message(),
+            "서버 오류 (HTTP 503)"
+        );
     }
 
     #[tokio::test]
@@ -327,6 +340,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.disposition().0, backoff(AuthStatus::Error, None));
+        assert_eq!(err.disposition().1, "네트워크 연결 실패");
         assert!(!err.to_string().contains("top-secret"), "{err}");
     }
 

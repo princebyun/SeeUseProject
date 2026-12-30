@@ -22,15 +22,21 @@ import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
-sealed class QuotaFetchException(message: String) : Exception(message) {
-    class RateLimited(val retryAfterSeconds: Long?) : QuotaFetchException("HTTP 429 Rate Limited")
-    class AuthExpired(msg: String) : QuotaFetchException(msg)
-    class ServerError(val code: Int) : QuotaFetchException("HTTP $code Server Error")
+/** [userMessage] names the cause for the user (UI_DATA_SPEC.md §7.5); `message` has the details. */
+sealed class QuotaFetchException(message: String, val userMessage: String) : Exception(message) {
+    class RateLimited(val retryAfterSeconds: Long?) :
+        QuotaFetchException("HTTP 429 Rate Limited", "요청 제한 (HTTP 429)")
+    class AuthExpired(msg: String) : QuotaFetchException(msg, "로그인 만료 ($msg)")
+    class ServerError(val code: Int) :
+        QuotaFetchException("HTTP $code Server Error", "서버 오류 (HTTP $code)")
 
     /** Any other unsuccessful status (`4xx`). */
-    class UnexpectedStatus(val code: Int) : QuotaFetchException("HTTP $code")
-    class NetworkError(msg: String) : QuotaFetchException(msg)
-    class ParseError(msg: String) : QuotaFetchException(msg)
+    class UnexpectedStatus(val code: Int) :
+        QuotaFetchException("HTTP $code", "예상하지 못한 응답 (HTTP $code)")
+    class NetworkError(msg: String) : QuotaFetchException(msg, "네트워크 연결 실패")
+    class ParseError(msg: String) : QuotaFetchException(msg, "응답 형식을 해석하지 못함")
+    class NoOrganization :
+        QuotaFetchException("no organization", "연결된 Claude 조직을 찾을 수 없음")
 }
 
 data class ClaudeFetchResult(
@@ -108,7 +114,7 @@ class ClaudeQuotaClient(
             if (org.hasCapability("claude_pro")) score += 60
             if (org.capabilities.any { it == "chat" }) score += 20
             score
-        } ?: throw QuotaFetchException.ParseError("연결된 Claude 조직을 찾을 수 없습니다.")
+        } ?: throw QuotaFetchException.NoOrganization()
 
     private fun claudeGet(url: String, cookieHeader: String): Request =
         Request.Builder()

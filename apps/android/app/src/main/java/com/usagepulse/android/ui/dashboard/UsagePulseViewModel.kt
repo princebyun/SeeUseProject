@@ -13,6 +13,7 @@ import com.usagepulse.android.core.DEFAULT_ACCOUNT_ALIAS
 import com.usagepulse.android.core.DEFAULT_CLAUDE_PLAN_PLACEHOLDER
 import com.usagepulse.android.core.ProviderAccount
 import com.usagepulse.android.core.ProviderType
+import com.usagepulse.android.data.QuotaFetchException
 import com.usagepulse.android.data.QuotaRepository
 import com.usagepulse.android.data.SecureAccountStore
 import com.usagepulse.android.data.StoredCredential
@@ -98,9 +99,10 @@ class UsagePulseViewModel(application: Application) : AndroidViewModel(applicati
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val cause = (e as? QuotaFetchException)?.userMessage ?: e.javaClass.simpleName
                 OrganizationChooser(
                     accountId,
-                    error = "조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. (${e.message})"
+                    error = "조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. ($cause)"
                 )
             }
         }

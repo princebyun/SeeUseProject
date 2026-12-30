@@ -5,6 +5,7 @@ import type {
   AccountQuotaSnapshot,
   ProviderAccount,
 } from "../../types/models";
+import { formatSkippedRefreshes, resolveAccountStatus } from "../../core";
 import { AccountQuotaCard } from "../AccountQuotaCard";
 import { DashboardView } from "../DashboardView";
 import { FloatingWidgetView } from "../FloatingWidgetView";
@@ -381,5 +382,51 @@ describe("Floating widget refresh status (T13.3)", () => {
     expect(title).toContain("다음 확인 18초 후");
     expect(title).toContain("30초 주기");
     view.unmount();
+  });
+});
+
+describe("refresh explanations (UI_DATA_SPEC §7.2.8 & §7.5)", () => {
+  const state = {
+    accounts: [account, { ...account, accountId: "acct-2", alias: "Work" }],
+    snapshots: {},
+    settings: makePulse().settings,
+  };
+
+  it("names the skipped accounts, the reason and when a refresh is possible", () => {
+    const explain = (skipped: Parameters<typeof formatSkippedRefreshes>[0]["skipped"]) =>
+      formatSkippedRefreshes({ state, skipped }, NOW, "Asia/Seoul");
+
+    expect(explain([])).toBeNull();
+    expect(
+      explain([
+        { accountId: "acct-1", reason: "rate_limited", retryAt: "2026-12-07T05:53:00Z" },
+        { accountId: "acct-2", reason: "cooldown", retryAt: "2026-12-07T05:48:41.500Z" },
+      ]),
+    ).toBe(
+      "새로고침을 건너뛰었습니다: Personal (요청 제한 중 · 14:53 이후 가능), Work (방금 조회함 · 42초 뒤 가능)",
+    );
+    expect(explain([{ accountId: "acct-1", reason: "in_progress", retryAt: null }])).toBe(
+      "새로고침을 건너뛰었습니다: Personal (이미 조회하는 중)",
+    );
+  });
+
+  it("puts the cause of a failure into the banner", () => {
+    const { banner } = resolveAccountStatus(
+      {
+        ...account,
+        authStatus: "error",
+        lastSuccessAt: "2026-12-07T05:30:00Z",
+        backoffUntil: "2026-12-07T05:49:00Z",
+      },
+      { ...snapshot, isStale: true, errorMessage: "네트워크 연결 실패" },
+      Date.parse(NOW),
+      "Asia/Seoul",
+    );
+    expect(banner?.cardText).toBe(
+      "조회 오류 — 네트워크 연결 실패 · 마지막 성공 14:30 · 14:49 이후 자동 재시도",
+    );
+    expect(banner?.widgetBannerText).toBe(
+      "조회 오류 · 네트워크 연결 실패 · 마지막 14:30 · 14:49 재시도",
+    );
   });
 });

@@ -197,7 +197,7 @@ class QuotaRepository(
                 runtimeMap.remove(account.accountId)
                 return null
             }
-            markStaleSnapshot(updated, err.message ?: "조회 오류")
+            markStaleSnapshot(updated, err.userMessage)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -208,7 +208,7 @@ class QuotaRepository(
                 runtimeMap.remove(account.accountId)
                 return null
             }
-            markStaleSnapshot(updated, e.message ?: "예기치 않은 조회 오류")
+            markStaleSnapshot(updated, "예기치 않은 오류 (${e.javaClass.simpleName})")
         }
     }
 

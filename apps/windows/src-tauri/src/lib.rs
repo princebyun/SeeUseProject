@@ -29,12 +29,12 @@ use events::{
 };
 use models::{
     normalize_alias, AccountPollStatus, AccountQuotaSnapshot, AppSettings, AppSettingsPatch, AuthMethod,
-    AuthStatus, PersistedState, ProviderAccount, ProviderType, WINDOW_DASHBOARD,
+    AuthStatus, PersistedState, ProviderAccount, ProviderType, RefreshReport, WINDOW_DASHBOARD,
 };
 use providers::antigravity::{detect_antigravity_in_home, AntigravityDetection};
 use providers::claude::{list_claude_organizations as fetch_organizations, ClaudeOrganizationOption};
 use providers::scheduler::{
-    apply_selected_organization, spawn_background_polling_loop, QuotaScheduler,
+    apply_selected_organization, spawn_background_polling_loop, PollRound, QuotaScheduler,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -307,7 +307,7 @@ async fn open_claude_webview_login(
 }
 
 #[tauri::command]
-async fn refresh_all_quotas(app: AppHandle) -> Result<PersistedState, CommandError> {
+async fn refresh_all_quotas(app: AppHandle) -> Result<RefreshReport, CommandError> {
     Ok(poll_and_broadcast(&app, true, false).await)
 }
 
@@ -316,24 +316,29 @@ async fn refresh_account_quota(
     app: AppHandle,
     services: State<'_, AppServices>,
     account_id: String,
-) -> Result<Option<AccountQuotaSnapshot>, CommandError> {
+) -> Result<RefreshReport, CommandError> {
     let account = services
         .storage
         .find_account(&account_id)
         .ok_or_else(|| account_not_found(&account_id))?;
-    let snap = services
-        .scheduler
-        .poll_account(
-            account,
-            true,
-            services.storage.as_ref(),
-            services.vault.as_ref(),
-        )
-        .await
-        .into_snapshot();
-    let next_state = services.storage.get_state_snapshot();
-    broadcast_state(&app, &next_state);
-    Ok(snap)
+    let mut round = PollRound::default();
+    round.add(
+        services
+            .scheduler
+            .poll_account(
+                account,
+                true,
+                services.storage.as_ref(),
+                services.vault.as_ref(),
+            )
+            .await,
+    );
+    let state = services.storage.get_state_snapshot();
+    broadcast_state(&app, &state);
+    Ok(RefreshReport {
+        state,
+        skipped: round.postponed,
+    })
 }
 
 #[tauri::command]
@@ -411,7 +416,7 @@ async fn list_claude_organizations(
     };
     fetch_organizations(services.scheduler.http(), &session_key)
         .await
-        .map_err(|e| format!("조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. ({e})").into())
+        .map_err(|e| format!("조직 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. ({})", e.user_message()).into())
 }
 
 /// Monitors another organization of the same login. The previous values are dropped at once because

@@ -586,6 +586,35 @@ pub struct AccountPollStatus {
     pub manual_refresh_cooldown_seconds: u64,
 }
 
+/// Why a refresh did not ask the provider (`UI_DATA_SPEC.md` §7.2.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshSkipReason {
+    // The provider asked to wait (`429`).
+    RateLimited,
+    // The account was refreshed by hand a moment ago.
+    Cooldown,
+    // Another refresh of the account is running.
+    InProgress,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedRefresh {
+    pub account_id: String,
+    pub reason: RefreshSkipReason,
+    /// When a refresh is possible again; `None` when the running one is about to end.
+    pub retry_at: Option<String>,
+}
+
+/// Result of a refresh the user asked for.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshReport {
+    pub state: PersistedState,
+    pub skipped: Vec<SkippedRefresh>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedState {

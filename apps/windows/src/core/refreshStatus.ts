@@ -2,6 +2,9 @@ import type {
   AccountPollStatus,
   AccountQuotaSnapshot,
   ProviderAccount,
+  RefreshReport,
+  RefreshSkipReason,
+  SkippedRefresh,
 } from "../types/models";
 import {
   formatShortLocalTime,
@@ -142,6 +145,43 @@ export function describeIntervalFloors(
 /** §7.2.6: refresh button tooltip, e.g. `이 계정 즉시 새로고침 (1분 쿨다운)`. */
 export function formatManualRefreshHint(cooldownSeconds: number): string {
   return `이 계정 즉시 새로고침 (${formatIntervalLabel(cooldownSeconds)} 쿨다운)`;
+}
+
+const SKIP_REASON_TEXT: Record<RefreshSkipReason, string> = {
+  rate_limited: "요청 제한 중",
+  cooldown: "방금 조회함",
+  in_progress: "이미 조회하는 중",
+};
+
+function formatSkippedRefresh(
+  { reason, retryAt }: SkippedRefresh,
+  nowMs: number,
+  timeZone?: string,
+): string {
+  const text = SKIP_REASON_TEXT[reason];
+  const retryMs = parseIsoEpochMs(retryAt);
+  if (retryMs === null) return text;
+  const wait =
+    reason === "cooldown"
+      ? `${formatIntervalLabel(Math.max(1, Math.ceil((retryMs - nowMs) / 1000)))} 뒤`
+      : `${formatShortLocalTime(retryAt, nowMs, timeZone)} 이후`;
+  return `${text} · ${wait} 가능`;
+}
+
+/** §7.2.8: which accounts a refresh by the user left out and why; `null` when it asked them all. */
+export function formatSkippedRefreshes(
+  { state, skipped }: RefreshReport,
+  nowInput: Date | number | string = Date.now(),
+  timeZone?: string,
+): string | null {
+  if (skipped.length === 0) return null;
+  const nowMs = toEpochMs(nowInput);
+  const items = skipped.map((skip) => {
+    const account = state.accounts.find((a) => a.accountId === skip.accountId);
+    const reason = formatSkippedRefresh(skip, nowMs, timeZone);
+    return account ? `${account.alias} (${reason})` : reason;
+  });
+  return `새로고침을 건너뛰었습니다: ${items.join(", ")}`;
 }
 
 /** §7.2.7: extra line under the `429` banner of Claude Code connections. */

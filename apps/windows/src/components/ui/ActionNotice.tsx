@@ -13,7 +13,7 @@ export function ActionNotice({
   const isError = status.tone === "error";
   return (
     <NoticeBanner
-      tone={isError ? "rose" : "emerald"}
+      tone={isError ? "rose" : status.tone === "info" ? "sky" : "emerald"}
       role={isError ? "alert" : "status"}
       testId={testId}
     >

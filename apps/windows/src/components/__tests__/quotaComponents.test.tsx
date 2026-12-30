@@ -405,7 +405,7 @@ describe("AccountQuotaCard & QuotaBarWithPace UI rendering", () => {
     );
     expect(text()).toContain("모든 계정이 일시 중지되었습니다");
     expect(
-      view.container.querySelector('[data-testid="widget-action-error"]')
+      view.container.querySelector('[data-testid="widget-action-status"]')
         ?.getAttribute("title"),
     ).toContain("저장하지 못했습니다");
 

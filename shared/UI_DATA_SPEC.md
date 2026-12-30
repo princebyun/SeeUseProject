@@ -285,6 +285,10 @@ Each account card shows one live line (re-rendered every second), e.g. `● 12�
 5. **Interval selector hint**: for every non-paused account with `intervalFloorApplied == true`, show `${source} 최소 ${formatIntervalLabel(effectiveIntervalSeconds)}` next to the Dashboard `갱신` selector, deduplicated and joined with ` · ` (`source` = `Claude Code` for Claude `cli_oauth`, otherwise `Claude` / `Gemini`), e.g. `Claude Code 최소 1분`.
 6. **Manual refresh tooltip** (T14.3): the card refresh button title is `이 계정 즉시 새로고침 (${formatIntervalLabel(manualRefreshCooldownSeconds)} 쿨다운)` — `5초`, or `1분` for Claude Code (`cli_oauth`). During an active `429` backoff it stays `${shortTime(backoffUntil)} 이후 재시도 가능 (429 요청 제한)`.
 7. **Claude Code `429` tip** (T14.3): under the `429 요청 제한 — …` banner of a Claude `cli_oauth` card, add the line `Claude Code 연결은 요청 제한이 엄격해 최소 1분 간격으로 조회합니다. 더 자주 갱신하려면 계정 관리 → Claude 내장 WebView 로그인(claude.ai)으로 연결해 보세요.`
+8. **Skipped refresh notice** (T25.1): when a refresh by the user leaves accounts out, the Dashboard shows `새로고침을 건너뛰었습니다: ${alias} (${reason})` for 10 seconds, accounts joined with `, `. The floating widget shows the badge `건너뜀` with the same text as tooltip. Reasons:
+   - active `429` backoff: `요청 제한 중 · ${shortTime(backoffUntil)} 이후 가능`
+   - manual cooldown: `방금 조회함 · ${formatIntervalLabel(remaining)} 뒤 가능`
+   - another refresh of the account is running: `이미 조회하는 중`
 
 ### 7.3 Outdated Value Notice on Narrow Surfaces (Android widgets & status bar notification, T22.1)
 Widgets and the status bar notification have no room for the account banner, so they show one short notice when the values are no longer live:
@@ -305,6 +309,21 @@ The card of every account has a pause / resume action (`enabled`).
 - A paused account is not polled (automatic or manual) and raises no alerts; armed reset alerts are dropped. Resuming polls it at once. A new login resumes it.
 - Its card keeps the last values, treats them as stale (§3.4), shows the badge `일시 중지` in place of the threshold badge and the banner `일시 중지됨 — 자동 갱신과 알림이 멈춰 있습니다.` in place of any other status banner, and disables its refresh button.
 - It is hidden in the floating widget, the tray, the Android widgets and the status bar notification. When every account is paused, the widgets and the notification say `모든 계정이 일시 중지되었습니다`.
+
+### 7.5 Failure Causes (Windows & Android Parity, T25.1)
+`errorMessage` of a failed remote poll names the cause without technical details:
+
+| Failure | `errorMessage` |
+| :--- | :--- |
+| `429` | `요청 제한 (HTTP 429)` |
+| `401` / `403` | `로그인 만료 (HTTP ${code})` |
+| `5xx` | `서버 오류 (HTTP ${code})` |
+| any other status | `예상하지 못한 응답 (HTTP ${code})` |
+| no connection, timeout | `네트워크 연결 실패` |
+| unreadable answer | `응답 형식을 해석하지 못함` |
+| login without an organization | `연결된 Claude 조직을 찾을 수 없음` |
+
+The banner of an account with `authStatus == "error"` is `조회 오류 — ${errorMessage} · 마지막 성공 ${shortTime} · ${shortTime(backoffUntil)} 이후 자동 재시도`; unknown parts are left out.
 
 ---
 

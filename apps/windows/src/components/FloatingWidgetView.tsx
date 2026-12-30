@@ -159,14 +159,18 @@ export function FloatingWidgetView({ pulse }: FloatingWidgetViewProps) {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {actionStatus?.tone === "error" && (
+            {actionStatus && actionStatus.tone !== "success" && (
               <span
-                role="alert"
-                data-testid="widget-action-error"
+                role={actionStatus.tone === "error" ? "alert" : "status"}
+                data-testid="widget-action-status"
                 title={actionStatus.text}
-                className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300"
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  actionStatus.tone === "error"
+                    ? "bg-rose-500/20 text-rose-300"
+                    : "bg-sky-500/20 text-sky-300"
+                }`}
               >
-                오류
+                {actionStatus.tone === "error" ? "오류" : "건너뜀"}
               </span>
             )}
             <span className="mr-1 text-[11px] tabular-nums text-slate-400">

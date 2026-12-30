@@ -2,6 +2,8 @@ package com.usagepulse.android.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.usagepulse.android.core.AccountQuotaSnapshot
@@ -16,6 +18,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.AEADBadTagException
 
 @Serializable
 sealed interface StoredCredential {
@@ -157,8 +160,9 @@ class SecureAccountStore(
     }
 
     fun getCredential(provider: ProviderType, accountId: String): StoredCredential? {
-        val raw = secretVault.getString(vaultKey(provider, accountId)) ?: return null
         return try {
+            // EncryptedSharedPreferences throws SecurityException for a value it cannot decrypt.
+            val raw = secretVault.getString(vaultKey(provider, accountId)) ?: return null
             json.decodeFromString<StoredCredential>(raw)
         } catch (_: Exception) {
             null
@@ -278,6 +282,9 @@ class SecureAccountStore(
     }
 
     companion object {
+        private const val TAG = "SecureAccountStore"
+        private const val VAULT_PREFS_NAME = "usagepulse_encrypted_credentials"
+        private const val MAX_CAUSE_DEPTH = 10
         private const val KEY_ACCOUNTS = "accounts_v1"
         private const val KEY_SNAPSHOTS = "snapshots_v1"
         private const val KEY_SETTINGS = "settings_v1"
@@ -294,25 +301,67 @@ class SecureAccountStore(
         }
 
         private fun createAndroidKeystoreInstance(appContext: Context): SecureAccountStore {
-            val masterKey = MasterKey.Builder(appContext)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-
-            val encryptedVaultPrefs = EncryptedSharedPreferences.create(
-                appContext,
-                "usagepulse_encrypted_credentials",
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            val secretVault = openVaultOrFallback(
+                open = { openEncryptedVault(appContext) },
+                reset = { appContext.deleteSharedPreferences(VAULT_PREFS_NAME) }
             )
             val metadataPrefs = appContext.getSharedPreferences(
                 "usagepulse_metadata_store",
                 Context.MODE_PRIVATE
             )
             return SecureAccountStore(
-                secretVault = SharedPrefsBackend(encryptedVaultPrefs),
+                secretVault = secretVault,
                 metadataStore = SharedPrefsBackend(metadataPrefs)
             )
         }
+
+        private fun openEncryptedVault(appContext: Context): KeyValueBackend {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return SharedPrefsBackend(
+                EncryptedSharedPreferences.create(
+                    appContext,
+                    VAULT_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            )
+        }
+
+        /**
+         * Opens the credential vault without ever crashing the app (XS-2):
+         * - Undecryptable vault (its Keystore key is gone): [reset] it once, so the accounts stay
+         *   listed and only ask for a new login.
+         * - Any other failure (e.g. Keystore temporarily unavailable): keep the file untouched and
+         *   use an in-memory vault until the next app start.
+         */
+        internal fun openVaultOrFallback(
+            open: () -> KeyValueBackend,
+            reset: () -> Unit
+        ): KeyValueBackend {
+            try {
+                return open()
+            } catch (e: Exception) {
+                Log.w(TAG, "Credential vault could not be opened: ${e.javaClass.simpleName}")
+                if (!isUndecryptable(e)) return InMemoryKeyValueBackend()
+            }
+            return try {
+                reset()
+                open()
+            } catch (e: Exception) {
+                Log.w(TAG, "Credential vault reset failed: ${e.javaClass.simpleName}")
+                InMemoryKeyValueBackend()
+            }
+        }
+
+        private fun isUndecryptable(error: Throwable): Boolean =
+            generateSequence(error) { it.cause }.take(MAX_CAUSE_DEPTH).any {
+                it is AEADBadTagException ||
+                    it is KeyPermanentlyInvalidatedException ||
+                    // Shaded protobuf class inside Tink: the stored keyset itself is corrupt.
+                    it.javaClass.simpleName == "InvalidProtocolBufferException"
+            }
     }
 }

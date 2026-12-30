@@ -7,8 +7,11 @@ import com.usagepulse.android.core.StatusBarHeaderMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.GeneralSecurityException
+import javax.crypto.AEADBadTagException
 
 class SecureAccountStoreTest {
 
@@ -208,5 +211,51 @@ class SecureAccountStoreTest {
         assertFalse(store.saveSnapshotIfAccountExists(snap))
         assertTrue(store.accountsFlow.value.isEmpty())
         assertTrue(store.snapshotsFlow.value.isEmpty())
+    }
+
+    @Test
+    fun undecryptableVaultIsResetOnceAndReopened() {
+        val reopened = InMemoryKeyValueBackend()
+        val undecryptable = GeneralSecurityException("keyset", AEADBadTagException("mac mismatch"))
+        var resets = 0
+
+        val vault = SecureAccountStore.openVaultOrFallback(
+            open = { if (resets == 0) throw undecryptable else reopened },
+            reset = { resets++ }
+        )
+
+        assertSame(reopened, vault)
+        assertEquals(1, resets)
+
+        // Still failing after the reset: fall back to memory instead of crashing or looping
+        resets = 0
+        val fallback = SecureAccountStore.openVaultOrFallback(
+            open = { throw undecryptable },
+            reset = { resets++ }
+        )
+        assertTrue(fallback is InMemoryKeyValueBackend)
+        assertEquals(1, resets)
+    }
+
+    @Test
+    fun temporaryKeystoreFailureNeverResetsTheVault() {
+        var resets = 0
+        val vault = SecureAccountStore.openVaultOrFallback(
+            open = { throw GeneralSecurityException("Keystore busy") },
+            reset = { resets++ }
+        )
+        assertTrue(vault is InMemoryKeyValueBackend)
+        assertEquals(0, resets)
+    }
+
+    @Test
+    fun undecryptableCredentialValueReadsAsMissing() {
+        val brokenVault = object : KeyValueBackend {
+            override fun getString(key: String): String? = throw SecurityException("decrypt failed")
+            override fun putString(key: String, value: String) = Unit
+            override fun remove(key: String) = Unit
+        }
+        val store = SecureAccountStore(brokenVault, InMemoryKeyValueBackend())
+        assertNull(store.getCredential(ProviderType.CLAUDE, "c-any"))
     }
 }

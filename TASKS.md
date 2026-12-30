@@ -200,6 +200,6 @@ Legend:
 - [x] **T20.1**: Windows token analytics (`RT-3`): count a Claude message once when resumed/forked sessions re-write the same `message.id` into several JSONL files (cross-file max-merge at aggregation, earliest date wins, file-local `offset:` ids never merged) + `shared/PROVIDER_SPECS.md` §4.1 + Rust tests.
 - [x] **T20.2**: Account deletion confirmation (`AD-9`, `WC-5`): ask before deleting an account on Windows (`AccountManagerModal`, with a busy guard) and Android (dashboard) + tests.
 - [x] **T20.3**: Android (`AD-8`): restore the status bar foreground service after device boot and app update when it is enabled in settings + JUnit tests.
-- [ ] **T20.4**: Android (`XS-2`): guard `EncryptedSharedPreferences` creation so an unreadable vault no longer crashes the app on launch + JUnit tests.
+- [x] **T20.4**: Android (`XS-2`): guard `EncryptedSharedPreferences` creation so an unreadable vault no longer crashes the app on launch + JUnit tests.
 - [ ] **T20.5**: Windows scheduler (`RS-5`): per-account in-flight guard so a manual refresh and the automatic poll never request the same account concurrently + Rust tests.
 - [ ] **T20.6**: Android (`AD-4`): accept the HTTP-date form of `Retry-After`, matching Rust + JUnit tests.

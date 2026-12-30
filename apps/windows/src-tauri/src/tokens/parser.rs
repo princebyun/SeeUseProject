@@ -18,6 +18,8 @@ const CURRENT_INDEX_VERSION: u32 = 2;
 const RETENTION_DAYS: i64 = 400;
 /// Prefix of the fallback id for Claude lines without any id; unique only within one file.
 const CLAUDE_OFFSET_ID_PREFIX: &str = "offset:";
+/// Same for Gemini records without any id.
+const GEMINI_OFFSET_ID_PREFIX: &str = "otel_offset:";
 
 static TOKEN_SCAN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -39,6 +41,10 @@ pub struct JsonlFileCursor {
     pub last_size: u64,
     #[serde(default)]
     pub turns: HashMap<String, RecordedTokenTurn>,
+    /// `true` once a Gemini file was read by a version that knows chat records (T22.7). Earlier
+    /// versions skipped over them, so files that yielded nothing are read once more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_gemini_chat: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -48,6 +54,10 @@ pub struct JsonSessionCursor {
     pub modified_ms: u128,
     #[serde(default)]
     pub turns: Vec<RecordedTokenTurn>,
+    /// Message id of each entry of `turns` (empty when the message has none). Missing in indexes
+    /// written before T22.7, in which case the file is read once more.
+    #[serde(default)]
+    pub message_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -177,8 +187,8 @@ fn merge_turn_max(existing: &mut RecordedTokenTurn, incoming: RecordedTokenTurn)
     existing.tokens.max_assign(&incoming.tokens);
 }
 
-/// Merges the same Claude message found in another JSONL file (resumed/forked sessions copy
-/// earlier messages). The earliest copy decides the date and model, whatever the file order.
+/// Merges the same message found in another file (resumed/forked Claude sessions copy earlier
+/// messages; Gemini CLI copies a resumed `.json` session into a `.jsonl` file). The earliest copy decides the date and model, whatever the file order.
 fn merge_cross_file_copy(existing: &mut RecordedTokenTurn, incoming: &RecordedTokenTurn) {
     if (&incoming.date_key, &incoming.model_id) < (&existing.date_key, &existing.model_id) {
         existing.date_key = incoming.date_key.clone();
@@ -262,13 +272,81 @@ fn parse_claude_jsonl_line(
     ))
 }
 
-fn parse_gemini_otel_jsonl_line(
+/// Reads one Gemini CLI chat message (`type == "gemini"` with `tokens`) and its id.
+fn parse_gemini_chat_message(
+    msg: &Value,
+    fallback_date: NaiveDate,
+) -> Option<(Option<String>, RecordedTokenTurn)> {
+    let tokens = msg.get("tokens").filter(|t| t.is_object())?;
+    let cached = u64_field(tokens, &["cached"]);
+    let bucket = TokenBucket::new(
+        u64_field(tokens, &["input"]).saturating_sub(cached),
+        u64_field(tokens, &["output"]).saturating_add(u64_field(tokens, &["tool"])),
+        0,
+        cached,
+        u64_field(tokens, &["thoughts"]),
+    );
+    if bucket.total_tokens == 0 {
+        return None;
+    }
+
+    let ts = msg.get("timestamp").and_then(Value::as_str);
+    Some((
+        msg.get("id").and_then(Value::as_str).map(str::to_string),
+        RecordedTokenTurn {
+            date_key: format_date_key(parse_timestamp_to_local_date(ts, fallback_date)),
+            provider: ProviderType::Gemini,
+            model_id: msg
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("gemini-3.1-pro")
+                .to_string(),
+            tokens: bucket,
+        },
+    ))
+}
+
+/// Reads one line of a Gemini `.jsonl` file: a chat session record (`chats/**/*.jsonl`, one message
+/// per line or a full-history checkpoint) or an OpenTelemetry log record.
+fn parse_gemini_jsonl_line(
     line: &str,
     line_byte_start: u64,
     fallback_date: NaiveDate,
+) -> Vec<(String, RecordedTokenTurn)> {
+    let Ok(val) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let checkpoint = val
+        .get("messages")
+        .or_else(|| val.pointer("/$set/messages"))
+        .and_then(Value::as_array);
+    let messages = match checkpoint {
+        Some(list) => list.as_slice(),
+        None if val.get("tokens").is_some() => std::slice::from_ref(&val),
+        None => {
+            return parse_gemini_otel_record(&val, line_byte_start, fallback_date)
+                .into_iter()
+                .collect()
+        }
+    };
+    messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, msg)| {
+            let (id, turn) = parse_gemini_chat_message(msg, fallback_date)?;
+            let id =
+                id.unwrap_or_else(|| format!("{GEMINI_OFFSET_ID_PREFIX}{line_byte_start}:{index}"));
+            Some((id, turn))
+        })
+        .collect()
+}
+
+fn parse_gemini_otel_record(
+    val: &Value,
+    line_byte_start: u64,
+    fallback_date: NaiveDate,
 ) -> Option<(String, RecordedTokenTurn)> {
-    let val: Value = serde_json::from_str(line).ok()?;
-    let attrs = val.get("attributes").unwrap_or(&val);
+    let attrs = val.get("attributes").unwrap_or(val);
 
     let raw_input = u64_field(attrs, &["input_token_count", "gen_ai.usage.input_tokens"]);
     let output_tokens = u64_field(attrs, &["output_token_count", "gen_ai.usage.output_tokens"]);
@@ -299,7 +377,7 @@ fn parse_gemini_otel_jsonl_line(
         .or_else(|| val.get("id"))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .unwrap_or_else(|| format!("otel_offset:{line_byte_start}"));
+        .unwrap_or_else(|| format!("{GEMINI_OFFSET_ID_PREFIX}{line_byte_start}"));
 
     let ts = val
         .get("timestamp")
@@ -334,6 +412,13 @@ fn scan_jsonl_file_incremental(
         // File was truncated or rewritten -> reset cursor cleanly
         cursor.byte_offset = 0;
         cursor.turns.clear();
+        dirty = true;
+    }
+    if provider == ProviderType::Gemini && !cursor.reads_gemini_chat {
+        cursor.reads_gemini_chat = true;
+        if cursor.turns.is_empty() {
+            cursor.byte_offset = 0;
+        }
         dirty = true;
     }
 
@@ -373,13 +458,17 @@ fn scan_jsonl_file_incremental(
             if trimmed.is_empty() {
                 continue;
             }
-            let parsed_turn = match provider {
-                ProviderType::Claude => parse_claude_jsonl_line(trimmed, abs_line_start, fallback_date),
+            let parsed_turns = match provider {
+                ProviderType::Claude => {
+                    parse_claude_jsonl_line(trimmed, abs_line_start, fallback_date)
+                        .into_iter()
+                        .collect()
+                }
                 ProviderType::Gemini => {
-                    parse_gemini_otel_jsonl_line(trimmed, abs_line_start, fallback_date)
+                    parse_gemini_jsonl_line(trimmed, abs_line_start, fallback_date)
                 }
             };
-            if let Some((dedup_id, turn)) = parsed_turn {
+            for (dedup_id, turn) in parsed_turns {
                 cursor
                     .turns
                     .entry(dedup_id)
@@ -401,7 +490,8 @@ fn scan_gemini_session_json(path: &Path, cursor: &mut JsonSessionCursor) -> bool
     let size = meta.len();
     let (mtime_ms, fallback_date) = file_modified_ms_and_local_date(&meta);
 
-    if size == cursor.last_size && mtime_ms == cursor.modified_ms && size > 0 {
+    let has_message_ids = cursor.message_ids.len() == cursor.turns.len();
+    if size == cursor.last_size && mtime_ms == cursor.modified_ms && size > 0 && has_message_ids {
         return false; // Unchanged session file -> O(1) skip
     }
 
@@ -412,54 +502,18 @@ fn scan_gemini_session_json(path: &Path, cursor: &mut JsonSessionCursor) -> bool
         return false;
     };
 
-    let mut extracted = Vec::new();
-    if let Some(messages) = doc.get("messages").and_then(Value::as_array) {
-        for msg in messages {
-            let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
-            if msg_type != "gemini" && msg.get("tokens").is_none() {
-                continue;
-            }
-            let Some(tokens_obj) = msg.get("tokens") else {
-                continue;
-            };
-
-            let raw_input = u64_field(tokens_obj, &["input"]);
-            let output = u64_field(tokens_obj, &["output"]);
-            let cached = u64_field(tokens_obj, &["cached"]);
-            let thoughts = u64_field(tokens_obj, &["thoughts"]);
-            let tool = u64_field(tokens_obj, &["tool"]);
-
-            let bucket = TokenBucket::new(
-                raw_input.saturating_sub(cached),
-                output.saturating_add(tool),
-                0,
-                cached,
-                thoughts,
-            );
-            if bucket.total_tokens == 0 {
-                continue;
-            }
-
-            let model_id = msg
-                .get("model")
-                .and_then(Value::as_str)
-                .unwrap_or("gemini-3.1-pro")
-                .to_string();
-            let ts = msg.get("timestamp").and_then(Value::as_str);
-            let local_date = parse_timestamp_to_local_date(ts, fallback_date);
-
-            extracted.push(RecordedTokenTurn {
-                date_key: format_date_key(local_date),
-                provider: ProviderType::Gemini,
-                model_id,
-                tokens: bucket,
-            });
-        }
-    }
+    let messages = doc.get("messages").and_then(Value::as_array);
+    let (message_ids, turns) = messages
+        .into_iter()
+        .flatten()
+        .filter_map(|msg| parse_gemini_chat_message(msg, fallback_date))
+        .map(|(id, turn)| (id.unwrap_or_default(), turn))
+        .unzip();
 
     cursor.last_size = size;
     cursor.modified_ms = mtime_ms;
-    cursor.turns = extracted;
+    cursor.turns = turns;
+    cursor.message_ids = message_ids;
     true
 }
 
@@ -520,7 +574,8 @@ pub fn scan_and_aggregate_local_tokens(
         }
     }
 
-    // 2. Scan Gemini CLI session chats (`~/.gemini/tmp/**/chats/*.json`) & OTel `.jsonl`
+    // 2. Scan Gemini CLI session chats (`~/.gemini/tmp/**/chats/*.json`, `chats/**/*.jsonl`) & OTel
+    //    `.jsonl`.
     //    Prune Antigravity-owned directories (`~/.gemini/antigravity*`) and `~/.gemini/bin`.
     let gemini_root = home_dir.join(".gemini");
     if gemini_root.exists() {
@@ -651,28 +706,36 @@ pub fn scan_and_aggregate_local_tokens(
         }
     };
 
-    let mut claude_messages: HashMap<&str, Cow<RecordedTokenTurn>> = HashMap::new();
-    for cursor in index.jsonl_files.values() {
-        for (dedup_id, turn) in &cursor.turns {
-            if turn.provider != ProviderType::Claude
-                || dedup_id.starts_with(CLAUDE_OFFSET_ID_PREFIX)
-            {
-                absorb_turn(turn);
-                continue;
-            }
-            claude_messages
-                .entry(dedup_id.as_str())
-                .and_modify(|existing| merge_cross_file_copy(existing.to_mut(), turn))
-                .or_insert(Cow::Borrowed(turn));
-        }
-    }
-    for turn in claude_messages.values() {
-        absorb_turn(turn);
-    }
-    for cursor in index.session_json_files.values() {
-        for turn in &cursor.turns {
+    // The same message can sit in several files, so messages with an id are merged before counting.
+    let jsonl_turns = index
+        .jsonl_files
+        .values()
+        .flat_map(|cursor| &cursor.turns)
+        .map(|(id, turn)| (id.as_str(), turn));
+    let session_turns = index.session_json_files.values().flat_map(|cursor| {
+        let ids = cursor.message_ids.iter().map(String::as_str);
+        cursor
+            .turns
+            .iter()
+            .zip(ids.chain(std::iter::repeat("")))
+            .map(|(turn, id)| (id, turn))
+    });
+    let mut messages: HashMap<(ProviderType, &str), Cow<RecordedTokenTurn>> = HashMap::new();
+    for (id, turn) in jsonl_turns.chain(session_turns) {
+        let is_file_local = id.is_empty()
+            || id.starts_with(CLAUDE_OFFSET_ID_PREFIX)
+            || id.starts_with(GEMINI_OFFSET_ID_PREFIX);
+        if is_file_local {
             absorb_turn(turn);
+            continue;
         }
+        messages
+            .entry((turn.provider, id))
+            .and_modify(|existing| merge_cross_file_copy(existing.to_mut(), turn))
+            .or_insert(Cow::Borrowed(turn));
+    }
+    for turn in messages.values() {
+        absorb_turn(turn);
     }
 
     let current_month_usage = monthly_buckets
@@ -1075,6 +1138,76 @@ mod tests {
         // Per-file cursors stay intact, so a truncated file can still be re-read on its own.
         let index = read_token_index(cache.path());
         assert_eq!(index.jsonl_files[&*original.to_string_lossy()].turns.len(), 2);
+    }
+
+    #[test]
+    fn counts_gemini_chat_jsonl_once_with_the_json_session_it_was_resumed_from() {
+        let home = tempdir().unwrap();
+        let cache = tempdir().unwrap();
+        let chats = home.path().join(".gemini").join("tmp").join("proj").join("chats");
+        let subagent_dir = chats.join("parent-session");
+        fs::create_dir_all(&subagent_dir).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let iso = local_iso(2026, 12, 8, 10, 30);
+        let message = |id: &str, output: u64| {
+            format!(
+                r#"{{"id":"{id}","type":"gemini","timestamp":"{iso}","model":"gemini-4-carbon","tokens":{{"input":1000,"output":{output},"cached":400,"thoughts":20,"tool":5,"total":0}}}}"#
+            )
+        };
+
+        // Old session (m1), then resumed into `.jsonl`: m1 copied, m2 added and re-appended once its
+        // tokens are known.
+        fs::write(
+            chats.join("session-a.json"),
+            gemini_chat_json("m1", &iso, "gemini-4-carbon", 1000, 100, 400, 20, 5, 1125),
+        )
+        .unwrap();
+        let jsonl = chats.join("session-a.jsonl");
+        fs::write(
+            &jsonl,
+            [
+                r#"{"sessionId":"s","projectHash":"h","startTime":"x","lastUpdated":"x"}"#.to_string(),
+                message("m1", 100),
+                format!(r#"{{"id":"u1","type":"user","timestamp":"{iso}","content":"hi"}}"#),
+                format!(r#"{{"id":"m2","type":"gemini","timestamp":"{iso}","content":"","tokens":null}}"#),
+                message("m2", 200),
+                r#"{"$set":{"lastUpdated":"x"}}"#.to_string(),
+                r#"{"$rewindTo":"m2"}"#.to_string(),
+                String::new(),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        // Subagent session, written as a full-history checkpoint.
+        fs::write(
+            subagent_dir.join("sub.jsonl"),
+            format!("{{\"$set\":{{\"messages\":[{}]}}}}\n", message("m3", 300)),
+        )
+        .unwrap();
+
+        let scan = || {
+            scan_and_aggregate_local_tokens(home.path(), cache.path(), today)
+                .unwrap()
+                .today_tokens
+        };
+        let first = scan();
+        assert_eq!(first.input_tokens, 3 * 600);
+        assert_eq!(first.cache_read_tokens, 3 * 400);
+        assert_eq!(first.output_tokens, 100 + 200 + 300 + 3 * 5);
+        assert_eq!(first.thinking_tokens, 3 * 20);
+
+        // An index written before T22.7: chat lines skipped, `.json` messages stored without ids.
+        let mut index = read_token_index(cache.path());
+        for cursor in index.jsonl_files.values_mut() {
+            cursor.turns.clear();
+            cursor.reads_gemini_chat = false;
+        }
+        for cursor in index.session_json_files.values_mut() {
+            cursor.message_ids.clear();
+        }
+        write_json_atomic(&cache.path().join(TOKEN_INDEX_FILENAME), &index).unwrap();
+        assert_eq!(scan(), first);
+        assert_eq!(scan(), first);
     }
 
     #[test]

@@ -312,6 +312,8 @@ Reads Gemini pool utilization directly from the locally running Antigravity agen
      - `output = (tokens.output ?? 0) + (tokens.tool ?? 0)`
      - `thinking = tokens.thoughts ?? 0`
      - `cache_write = 0`
+   - **Appended sessions (T22.7, `chats/**/*.jsonl`, current Gemini CLI)**: one JSON record per line; subagent sessions sit in `chats/<parentSessionId>/`. Read the same `type == "gemini"` messages with `tokens`, also inside `messages` / `$set.messages` checkpoints. Ignore every other record (metadata, `$set`, `$patch`, `$rewindTo`: rewound turns were still billed). A message is appended again when its tokens become known, so keep the maximum per `id`.
+   - **Cross-file rule (T22.7)**: resuming an old `.json` session copies its messages, with the same `id`, into a `.jsonl` file and keeps the old file. Merge messages with the same `id` across all Gemini files into one turn, as in the cross-file rule of §4.1.
    - **Incremental File Caching**: Track `(fileSize, modifiedEpochMs)` and per-file aggregated bucket contributions in `token_index.json`. Skip unchanged files in `O(1)` via `std::fs::metadata` without opening them!
 2. **Gemini OpenTelemetry JSONL (`%USERPROFILE%\.gemini\**\*.jsonl` / telemetry logs if present)**:
    - Parsed incrementally via `byteOffset` whenever records contain `gen_ai.usage.input_tokens` / `input_token_count`, `output_token_count`, `cached_content_token_count`, `thoughts_token_count`, deduplicated against session `message.id` if present.

@@ -272,4 +272,4 @@ Legend:
 > User request (2026-12-30): say on the card that a security program may be waiting for permission, correct the documents that blamed the missing code signature, then release `v0.2.15`.
 - [x] **T28.1**: Windows: below a `네트워크 연결 실패` banner, say that a security program may be asking whether UsagePulse is allowed to connect; same advice in the diagnostic log + spec + Vitest tests.
 - [x] **T28.2**: Docs: correct the description of the `S1 VP` firewall (it asks once per new program and does not judge by signature) in `README.md`, `HANDOFF.md` and the phase briefs.
-- [ ] **T28.3**: Release `v0.2.15` (Android `versionCode = 17`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.14` files per Release Cleanup Rule, and report them.
+- [x] **T28.3**: Release `v0.2.15` (Android `versionCode = 17`): bump versions via `scripts/bump-version.ps1`, full monorepo verification, Release-only `releases/` packaging, delete `v0.2.14` files per Release Cleanup Rule, and report them.

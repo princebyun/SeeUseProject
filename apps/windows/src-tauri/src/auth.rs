@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use thiserror::Error;
 use url::Url;
@@ -346,6 +347,11 @@ pub fn resolve_claude_preset_selection(preset_id: Option<&str>) -> (Option<Strin
     }
 }
 
+/// Sign-in popups must use an encrypted connection; other schemes could start external programs.
+fn is_allowed_login_popup(url: &Url) -> bool {
+    url.scheme() == "https"
+}
+
 /// Spawns an isolated Tauri WebView window pointed at `https://claude.ai/login`,
 /// watches cookies for `sessionKey`, encrypts it into the OS Credential Manager,
 /// and emits `usagepulse://accounts-updated`.
@@ -393,6 +399,15 @@ pub fn launch_claude_webview_login(
         // app's profile and is deleted when the window closes.
         .incognito(true)
         .data_directory(profile_dir.clone())
+        // Without a handler every popup is silently blocked, and with it "Continue with Google".
+        // `Allow` keeps the popup in this window's isolated profile, without access to the app.
+        .on_new_window(|url, _features| {
+            if is_allowed_login_popup(&url) {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
         .center()
         .build()
         .map_err(|e| AuthError::LoginWindow(e.to_string()))?;
@@ -641,6 +656,21 @@ mod tests {
             Some("claude-login-1a2b3c4d")
         );
         assert_eq!(find_open_login_label(["dashboard", "widget"]), None);
+    }
+
+    #[test]
+    fn login_popups_are_limited_to_https() {
+        let allowed = |raw: &str| is_allowed_login_popup(&raw.parse().unwrap());
+        assert!(allowed("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"));
+        for blocked in [
+            "http://accounts.google.com/",
+            "about:blank",
+            "file:///C:/Windows/System32/calc.exe",
+            "ms-settings:privacy",
+            "javascript:alert(1)",
+        ] {
+            assert!(!allowed(blocked), "{blocked} must stay blocked");
+        }
     }
 
     /// The deadlock itself needs a live WebView2, so guard the rule in source: the command that

@@ -231,7 +231,7 @@ Legend:
 - [x] **T23.1** (M7): Windows & Android: `다시 로그인` on an expired account updates it in place; connecting the same CLI source twice reuses the existing account + tests.
 - [x] **T23.2** (M8): Android & Windows: re-login clears the cached organization id and rediscovers it + tests.
 - [x] **T23.3** (M9): Android: a re-login notification is consumed once, is ignored for deleted accounts, and is cancelled on account deletion + JUnit tests.
-- [ ] **T23.4** (M12): Windows: allow sign-in popups (https only) inside the isolated login session + Rust tests.
+- [x] **T23.4** (M12): Windows: allow sign-in popups (https only) inside the isolated login session + Rust tests.
 - [ ] **T23.5** (U1): account card actions: organization selection and per-account pause.
 - [ ] **T23.6** (U2): Windows: staged loading (quota first, tokens later), loading / error / empty states and a retry button + Vitest tests.
 

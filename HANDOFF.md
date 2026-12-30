@@ -2,12 +2,12 @@
 
 ## Current Relay Status
 - **Active Agent**: Claude Opus 5.6
-- **Current Task**: **T23.4** (READY)
+- **Current Task**: **T23.5** (READY)
 - **Last Completed**: **T20.7** — Released `v0.2.13` (Android `versionCode = 15`) on 2026-12-30. Verified `pnpm typecheck`, `pnpm test` (46/46), `cargo test --offline` (80 passed / 2 ignored), `pnpm tauri build --bundles nsis` (`ProductVersion 0.2.13`), `.\gradlew.bat --offline testDebugUnitTest assembleRelease` (36/36; APK signed with the same certificate as `v0.2.12`). Packaged 3 Release-only artifacts and deleted the 3 `v0.2.12` files.
 - **Previous Release**: **T19.6** — `v0.2.12` (Android `versionCode = 14`).
 - **Phase 16 (user request, 2026-12-09)**: `5xx` / network / parse errors also retry at a fixed `max(Retry-After ?? 0, 60s, source floor) + jitter(0..15s)` (no escalation), like `429` since Phase 15. `T16.1` (`1364517`) Windows (single `compute_backoff_delay_seconds`, runtime `consecutive_failures` removed), `T16.2` (`7e340e3`) Android parity (single `computeBackoffSeconds`), `T16.3` `v0.2.9` release. No backoff path grows with consecutive failures anymore.
 - **Phase 15 (user decision, 2026-12-09)**: `T15.1` (`e581918`) Windows `429` retry fixed at `max(Retry-After, 60s) + jitter` with no escalation (5xx/network keep exponential), Claude Code (`cli_oauth`) floor 300s → 60s; `T15.2` (`b84ac27`) Android parity; `T15.3` release. The user accepted that `429` may repeat every minute until the server lifts the limit; the `claude.ai` login connection remains the recommendation for frequent updates.
-- **Working Tree State**: clean after the T23.3 commit.
+- **Working Tree State**: clean after the T23.4 commit.
 - **Releases**: `releases/` holds only the 3 `v0.2.13` Release-only artifacts built on 2026-12-30 (not tracked in git); the 3 `v0.2.12` files (`UsagePulse_Android_Release_v0.2.12.apk`, `UsagePulse_Windows_Portable_v0.2.12.exe`, `UsagePulse_Windows_Setup_v0.2.12_x64.exe`) were deleted per the Release Cleanup Rule.
 - **Remote (user instruction, 2026-12-07)**: `origin` = `https://github.com/princebyun/SeeUseProject.git` (branch `main`). After each atomic commit (written in Korean), run `git push origin main`.
 - **Next Command**: `git status -sb; git log -n 5 --oneline; .\scripts\bump-version.ps1 -Check` when starting the next user request.
@@ -15,6 +15,7 @@
 ## Phases 21–25 Work (2026-12-30 audit, Claude Opus 5.6)
 - **User request**: work through the 2026-12-30 architecture audit in the recommended order. Task list: `TASKS.md` Phases 21–25. No release is registered; ask the user before releasing.
 - **Log**:
+  - **T23.4** — Windows: the Claude login window opens https sign-in popups (WebView2 default popup in the same isolated profile, no Tauri access); without a handler wry blocked every popup silently. Tests: `cargo test` 103 passed / 2 ignored.
   - **T23.3** — Android: a `다시 로그인` notification opens the login screen once per tap (not after rotation, process restore or from recent apps), is ignored for deleted accounts, and is removed on re-login or account deletion. Tests: `testDebugUnitTest` 52/52.
   - **T23.2** — Windows & Android: a re-login clears the saved Claude organization id, and a `403` / `404` for the saved organization triggers one new lookup before the poll fails; an organization whose tier and capabilities name no plan keeps the placeholder plan instead of `Claude Pro`. Tests: `cargo test` 102 passed / 2 ignored, `testDebugUnitTest` 50/50 (new `ClaudeQuotaClientTest`).
   - **T23.1** — Windows & Android: an `auth_expired` web account has a `다시 로그인` button and keeps its id, alias, plan and history (Windows also accepts a new `sessionKey` in the account edit row); connecting the same CLI login or Antigravity again reuses the existing account and keeps its alias. Tests: `cargo test` 100 passed / 2 ignored, Vitest 52/52, `testDebugUnitTest` 48/48.

@@ -440,6 +440,8 @@ const TAURI_COMMAND_SPECS: &[(&str, &str)] = &[
     ("get_autostart", "{ args: undefined; result: boolean }"),
     ("set_autostart", "{ args: { enabled: boolean }; result: boolean }"),
     ("open_dashboard_window", "{ args: undefined; result: void }"),
+    ("open_diagnostic_log", "{ args: undefined; result: void }"),
+    ("report_ui_error", "{ args: { message: string }; result: void }"),
 ];
 
 fn extract_generate_handler_commands(lib_rs: &str) -> Vec<String> {

@@ -166,7 +166,7 @@ impl WidgetPositionSaver {
                 while let Ok(Ok(())) = tokio::time::timeout(SETTLE_TIME, moves.changed()).await {}
                 let position = *moves.borrow();
                 if let Err(err) = storage.modify_settings(|s| s.widget_position = Some(position)) {
-                    eprintln!("[UsagePulse] widget position not saved: {err}");
+                    crate::diagnostics::log(format_args!("widget position not saved: {err}"));
                 }
             }
         });

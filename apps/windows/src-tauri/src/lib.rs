@@ -1,6 +1,7 @@
 pub mod alerts;
 pub mod auth;
 mod autostart;
+mod diagnostics;
 pub mod events;
 #[cfg(test)]
 mod ipc_schema;
@@ -68,33 +69,40 @@ impl Serialize for CommandError {
     }
 }
 
+impl CommandError {
+    fn new(message: String) -> Self {
+        diagnostics::log(format_args!("command failed: {message}"));
+        Self(message)
+    }
+}
+
 impl From<String> for CommandError {
     fn from(s: String) -> Self {
-        Self(s)
+        Self::new(s)
     }
 }
 
 impl From<AuthError> for CommandError {
     fn from(e: AuthError) -> Self {
-        Self(e.to_string())
+        Self::new(e.to_string())
     }
 }
 
 impl From<StorageError> for CommandError {
     fn from(e: StorageError) -> Self {
-        Self(e.to_string())
+        Self::new(e.to_string())
     }
 }
 
 impl From<VaultError> for CommandError {
     fn from(e: VaultError) -> Self {
-        Self(e.to_string())
+        Self::new(e.to_string())
     }
 }
 
 impl From<tokio::task::JoinError> for CommandError {
     fn from(e: tokio::task::JoinError) -> Self {
-        Self(e.to_string())
+        Self::new(e.to_string())
     }
 }
 
@@ -563,6 +571,19 @@ fn open_dashboard_window(app: AppHandle) {
     show_and_focus_dashboard(&app);
 }
 
+/// Opens the local diagnostic log in the program Windows uses for text files.
+#[tauri::command]
+fn open_diagnostic_log() -> Result<(), CommandError> {
+    let path = diagnostics::log_path().ok_or_else(|| "진단 로그가 없습니다.".to_string())?;
+    open::that_detached(path).map_err(|e| format!("진단 로그를 열지 못했습니다. ({e})").into())
+}
+
+/// Records an error of the web view, whose console does not exist in a release build.
+#[tauri::command]
+fn report_ui_error(message: String) {
+    diagnostics::log(format_args!("window error: {message}"));
+}
+
 /// Loads `%APPDATA%` state and registers the shared services.
 ///
 /// This is a plugin rather than code at the top of `run()` because plugins initialize in
@@ -571,8 +592,13 @@ fn open_dashboard_window(app: AppHandle) {
 fn app_services_plugin() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("usagepulse-services")
         .setup(|app, _api| {
-            let storage = AppStorage::from_default_appdata()?;
+            let data_dir = AppStorage::default_base_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            diagnostics::init(&data_dir, resolve_user_home_dir().ok().as_deref());
+            diagnostics::log(concat!("UsagePulse ", env!("CARGO_PKG_VERSION"), " started"));
+            let storage = AppStorage::with_base_dir(data_dir)?;
             if let Some(notice) = storage.recovery_notice() {
+                diagnostics::log(notice);
                 native_dialog::show_warning_in_background(notice.to_string());
             }
             app.manage(AppServices {
@@ -635,7 +661,9 @@ pub fn run() {
             }
             // A development build must not replace the installed app.
             if !cfg!(debug_assertions) {
-                let _ = Autostart::for_current_exe().map(|autostart| autostart.repair());
+                if let Ok(Err(err)) = Autostart::for_current_exe().map(|a| a.repair()) {
+                    diagnostics::log(format_args!("autostart not repaired: {err}"));
+                }
             }
             std::thread::spawn(|| sweep_leftover_login_profiles(&std::env::temp_dir()));
             spawn_background_polling_loop(handle);
@@ -667,7 +695,9 @@ pub fn run() {
             save_widget_size,
             get_autostart,
             set_autostart,
-            open_dashboard_window
+            open_dashboard_window,
+            open_diagnostic_log,
+            report_ui_error
         ])
         .run(tauri::generate_context!());
 
@@ -676,6 +706,7 @@ pub fn run() {
             tauri::Error::PluginInitialization(_plugin, reason) => reason,
             other => other.to_string(),
         };
+        diagnostics::log(format_args!("start failed: {reason}"));
         native_dialog::show_error(&format!("UsagePulse를 시작할 수 없습니다.\n\n{reason}"));
         std::process::exit(1);
     }

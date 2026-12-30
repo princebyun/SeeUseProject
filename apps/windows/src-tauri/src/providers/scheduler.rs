@@ -1,4 +1,5 @@
 use crate::auth::resolve_user_home_dir;
+use crate::diagnostics;
 use crate::events::poll_and_broadcast;
 use crate::models::{
     AccountPollStatus, AccountQuotaSnapshot, AuthMethod, AuthStatus, PersistedState, PollState,
@@ -315,6 +316,8 @@ async fn run_bounded<T, O, F: Future<Output = O>>(
 struct AccountRuntimePollState {
     last_attempt_at: Option<DateTime<Utc>>,
     last_manual_at: Option<DateTime<Utc>>,
+    /// Failure in the diagnostic log, so that a lasting one is written only once.
+    logged_error: Option<String>,
 }
 
 pub struct QuotaScheduler {
@@ -521,6 +524,7 @@ impl QuotaScheduler {
                     let creds = match vault.get_credentials(account.provider, &account.account_id) {
                         Ok(c) => c,
                         Err(e) => {
+                            self.log_poll_result(&account, Some(e.to_string()));
                             let updated = storage
                                 .record_account(&account.account_id, |existing| {
                                     existing.auth_status = AuthStatus::AuthExpired;
@@ -560,6 +564,7 @@ impl QuotaScheduler {
             return PollOutcome::Skipped;
         }
 
+        self.log_poll_result(&account, fetch_result.as_ref().err().map(|e| e.to_string()));
         match fetch_result {
             Ok(outcome) => {
                 let fetched_at = outcome.snapshot.fetched_at.clone();
@@ -671,6 +676,25 @@ impl QuotaScheduler {
             round.add(outcome);
         }
         round
+    }
+
+    /// Writes the result to the diagnostic log when it differs from the previous poll.
+    fn log_poll_result(&self, account: &ProviderAccount, error: Option<String>) {
+        let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
+        let Some(entry) = guard.get_mut(&account.account_id) else {
+            return;
+        };
+        if entry.logged_error == error {
+            return;
+        }
+        let short_id: String = account.account_id.chars().take(8).collect();
+        diagnostics::log(format_args!(
+            "poll {:?}/{:?} {short_id}: {}",
+            account.provider,
+            account.auth_method,
+            error.as_deref().unwrap_or("works again")
+        ));
+        entry.logged_error = error;
     }
 
     fn mark_stale_snapshot(
@@ -1362,6 +1386,9 @@ mod tests {
             .await;
         assert_eq!(round.fetched.len(), 2);
         assert_eq!(reported, 2);
+
+        let logged = scheduler.runtime.lock().unwrap()["a"].logged_error.clone();
+        assert!(logged.unwrap().contains("not running"), "the cause is kept for the log");
 
         // Polled just now, so the next (or an overlapping) round asks nobody.
         let next = scheduler

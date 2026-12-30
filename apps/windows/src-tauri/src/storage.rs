@@ -1,4 +1,5 @@
 use crate::alerts::AlertState;
+use crate::diagnostics;
 use crate::models::{
     AccountQuotaSnapshot, AppSettings, PersistedState, ProviderAccount, APP_IDENTIFIER,
     DEFAULT_POLLING_INTERVAL_SECONDS, DEFAULT_WIDGET_COMPACT_HEIGHT,
@@ -83,7 +84,7 @@ struct Store {
 impl Store {
     fn save_snapshots(&mut self) {
         if let Err(err) = self.snapshots_file.save(&self.state.snapshots) {
-            eprintln!("[UsagePulse] {SNAPSHOTS_FILE} write failed: {err}");
+            diagnostics::log(format_args!("{SNAPSHOTS_FILE} write failed: {err}"));
         }
     }
 }
@@ -151,7 +152,7 @@ fn sanitize_settings(settings: &mut AppSettings) {
 }
 
 impl AppStorage {
-    pub fn from_default_appdata() -> Result<Self, StorageError> {
+    pub fn default_base_dir() -> Result<PathBuf, StorageError> {
         let appdata = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .or_else(|| {
@@ -159,7 +160,7 @@ impl AppStorage {
                     .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
             })
             .ok_or(StorageError::MissingAppDataDir)?;
-        Self::with_base_dir(appdata.join(APP_DIR_NAME))
+        Ok(appdata.join(APP_DIR_NAME))
     }
 
     pub fn with_base_dir(base_dir: PathBuf) -> Result<Self, StorageError> {
@@ -264,7 +265,7 @@ impl AppStorage {
             .accounts_file
             .save(&accounts_for_file(&store.state.accounts))
         {
-            eprintln!("[UsagePulse] {ACCOUNTS_FILE} write failed: {err}");
+            diagnostics::log(format_args!("{ACCOUNTS_FILE} write failed: {err}"));
         }
         store.save_snapshots();
         result
@@ -422,7 +423,7 @@ fn modify_account(
 /// Best effort: a failed backup must never fail the account change it follows.
 fn write_accounts_backup(base_dir: &Path, accounts: &[ProviderAccount]) {
     if let Err(err) = write_json_atomic(&base_dir.join(ACCOUNTS_BACKUP_FILE), accounts) {
-        eprintln!("[UsagePulse] {ACCOUNTS_BACKUP_FILE} write failed: {err}");
+        diagnostics::log(format_args!("{ACCOUNTS_BACKUP_FILE} write failed: {err}"));
     }
 }
 
@@ -547,15 +548,15 @@ where
             if let Err(rename_err) = rename_with_retry(path, &corrupt_path) {
                 let _ = fs::copy(path, &corrupt_path);
                 let _ = fs::remove_file(path);
-                eprintln!(
-                    "[UsagePulse] {} parse failed ({parse_err}); rename fallback used ({rename_err}), rebuilding cache",
+                diagnostics::log(format_args!(
+                    "{} parse failed ({parse_err}); rename fallback used ({rename_err}), rebuilding cache",
                     path.display()
-                );
+                ));
             } else {
-                eprintln!(
-                    "[UsagePulse] {} parse failed ({parse_err}); moved aside to {corrupt_filename} and rebuilding cache",
+                diagnostics::log(format_args!(
+                    "{} parse failed ({parse_err}); moved aside to {corrupt_filename} and rebuilding cache",
                     path.display()
-                );
+                ));
             }
             Ok((default_fn(), true))
         }

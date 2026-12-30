@@ -92,7 +92,9 @@ impl LocalTokenScanner {
                     state.saved_at = Some(now);
                 }
                 // The counted values are complete in memory; the next scan tries again.
-                Err(err) => eprintln!("[UsagePulse] token index write failed: {err}"),
+                Err(err) => {
+                    crate::diagnostics::log(format_args!("token index write failed: {err}"))
+                }
             }
         }
 

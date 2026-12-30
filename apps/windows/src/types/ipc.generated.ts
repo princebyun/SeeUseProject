@@ -327,4 +327,6 @@ export interface TauriCommandMap {
   get_autostart: { args: undefined; result: boolean };
   set_autostart: { args: { enabled: boolean }; result: boolean };
   open_dashboard_window: { args: undefined; result: void };
+  open_diagnostic_log: { args: undefined; result: void };
+  report_ui_error: { args: { message: string }; result: void };
 }

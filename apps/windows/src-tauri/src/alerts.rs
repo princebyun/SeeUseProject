@@ -488,7 +488,7 @@ pub fn process_alerts_for_state(storage: &AppStorage, state: &PersistedState) {
         alerts = due;
         ((), dirty)
     }) {
-        eprintln!("[UsagePulse] alerts.json write failed: {err}");
+        crate::diagnostics::log(format_args!("alerts.json write failed: {err}"));
     }
     if !alerts.is_empty() {
         dispatch_desktop_alerts(alerts);

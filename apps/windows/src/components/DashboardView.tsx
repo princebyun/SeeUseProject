@@ -16,6 +16,7 @@ import {
 } from "../core/settingsLimits";
 import {
   openClaudeWebviewLogin,
+  openDiagnosticLog,
   setAccountEnabled,
   setWidgetClickThrough,
 } from "../services/tauriBridge";
@@ -336,6 +337,17 @@ export function DashboardView({ pulse }: DashboardViewProps) {
           pricingUpdatedAt={pricingCatalog?.updatedAt}
           onOpenPricingModal={() => setPricingModalOpen(true)}
         />
+
+        <footer className="text-right text-[11px] text-slate-500">
+          <button
+            type="button"
+            onClick={() => void runAction(openDiagnosticLog)}
+            title="조회 실패 같은 오류 기록을 엽니다. 이 컴퓨터에만 저장되며 외부로 보내지 않습니다."
+            className="underline-offset-2 hover:text-slate-300 hover:underline"
+          >
+            진단 로그 열기
+          </button>
+        </footer>
       </div>
 
       <AccountManagerModal

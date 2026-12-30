@@ -367,6 +367,16 @@ export function setAutostart(enabled: boolean): Promise<boolean> {
   return invokeOr("set_autostart", () => enabled, { enabled });
 }
 
+/** Opens the diagnostic log, which stays on this computer. */
+export function openDiagnosticLog(): Promise<void> {
+  return invokeOr("open_diagnostic_log", () => undefined);
+}
+
+/** Adds an error of this window to the diagnostic log; never fails itself. */
+export function reportUiError(message: string): void {
+  void invokeOr("report_ui_error", () => undefined, { message }).catch(() => {});
+}
+
 export async function startWidgetResizeDragging(
   direction: WidgetResizeDirection,
 ): Promise<void> {

@@ -12,7 +12,8 @@ use crate::providers::claude::{
 };
 use crate::providers::gemini::{fetch_gemini_cli_quota_from_home, LEGACY_OAUTH_PKCE_HINT};
 use crate::providers::{
-    compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MIN_BACKOFF_SECONDS,
+    compute_backoff_delay_seconds, ErrorDisposition, ProviderFetchError, MAX_BACKOFF_SECONDS,
+    MIN_BACKOFF_SECONDS,
 };
 use crate::storage::AppStorage;
 use crate::tokens::pricing::embedded_pricing_catalog;
@@ -178,10 +179,29 @@ pub fn backoff_base_seconds(account: &ProviderAccount) -> u64 {
     }
 }
 
+/// The end of the wait after a failure while it lasts. A computer clock that was put back must not
+/// make the wait longer (T27.5): it is over when the last attempt lies in the future, or when more
+/// is left than any wait may take (the last attempt is unknown after a restart).
+fn active_backoff(
+    account: &ProviderAccount,
+    last_attempt_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if last_attempt_at.is_some_and(|last| last > now) {
+        return None;
+    }
+    let until = DateTime::parse_from_rfc3339(account.backoff_until.as_deref()?)
+        .ok()?
+        .with_timezone(&Utc);
+    let longest = ChronoDuration::seconds(MAX_BACKOFF_SECONDS as i64);
+    (until > now && until - now <= longest).then_some(until)
+}
+
 /// When background polling asks `account` next (T13.1, `UI_DATA_SPEC.md` §7):
 /// - `paused` when the account is disabled or `auth_expired` (background polling skips it).
 /// - `backoff` when an active `backoffUntil` is later than the normal due time.
-/// - otherwise `scheduled` at `lastAttemptAt + effectiveInterval` (or `now` before the first poll).
+/// - otherwise `scheduled` at `lastAttemptAt + effectiveInterval` (or `now` before the first poll and
+///   after the computer clock was put back behind the last one).
 fn next_poll(
     account: &ProviderAccount,
     configured_interval_secs: u64,
@@ -193,15 +213,10 @@ fn next_poll(
     }
     let effective = effective_polling_interval_seconds(account, configured_interval_secs);
     let due = last_attempt_at
+        .filter(|last| *last <= now)
         .map(|last| last + ChronoDuration::seconds(effective))
         .unwrap_or(now);
-    let backoff_until = account
-        .backoff_until
-        .as_deref()
-        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-        .filter(|until| *until > now && *until > due);
-    match backoff_until {
+    match active_backoff(account, last_attempt_at, now).filter(|until| *until > due) {
         Some(until) => (PollState::Backoff, Some(until)),
         None => (PollState::Scheduled, Some(due)),
     }
@@ -394,12 +409,10 @@ impl QuotaScheduler {
     }
 
     /// Current polling schedule for every account in `state` (runtime only, never persisted).
-    pub fn poll_statuses(
-        &self,
-        state: &PersistedState,
-        now: DateTime<Utc>,
-    ) -> Vec<AccountPollStatus> {
+    pub fn poll_statuses(&self, state: &PersistedState) -> Vec<AccountPollStatus> {
         let guard = self.runtime.lock().expect("scheduler mutex poisoned");
+        // Read after the lock was taken, so that no attempt can be later unless the clock changed.
+        let now = Utc::now();
         state
             .accounts
             .iter()
@@ -444,6 +457,7 @@ impl QuotaScheduler {
             return PollOutcome::Skipped;
         }
 
+        let last_attempt = self.last_attempt_at(&account.account_id);
         let now = Utc::now();
 
         // Enforce backoff window:
@@ -452,16 +466,8 @@ impl QuotaScheduler {
         // - For other error statuses, automatic polls honor backoff while manual refresh may retry.
         let honor_backoff = !is_manual || account.auth_status == AuthStatus::RateLimited;
         if honor_backoff {
-            if let Some(backoff_str) = &account.backoff_until {
-                if let Ok(until_dt) = DateTime::parse_from_rfc3339(backoff_str) {
-                    if now < until_dt.with_timezone(&Utc) {
-                        return postponed(
-                            &account,
-                            RefreshSkipReason::RateLimited,
-                            Some(until_dt.with_timezone(&Utc)),
-                        );
-                    }
-                }
+            if let Some(until) = active_backoff(&account, last_attempt, now) {
+                return postponed(&account, RefreshSkipReason::RateLimited, Some(until));
             }
         }
 
@@ -478,7 +484,8 @@ impl QuotaScheduler {
             let mut guard = self.runtime.lock().expect("scheduler mutex poisoned");
             let entry = guard.entry(account.account_id.clone()).or_default();
             if is_manual {
-                if let Some(last_manual) = entry.last_manual_at {
+                // One in the future is left from before the computer clock was put back.
+                if let Some(last_manual) = entry.last_manual_at.filter(|last| *last <= now) {
                     let retry_at = last_manual + ChronoDuration::seconds(cooldown_secs);
                     if now < retry_at {
                         return postponed(&account, RefreshSkipReason::Cooldown, Some(retry_at));
@@ -627,14 +634,17 @@ impl QuotaScheduler {
         }
     }
 
-    /// Whether the automatic poll of `account` should run now.
-    fn is_due(&self, account: &ProviderAccount, configured_interval_secs: u64) -> bool {
-        let last_attempt = self
-            .runtime
+    fn last_attempt_at(&self, account_id: &str) -> Option<DateTime<Utc>> {
+        self.runtime
             .lock()
             .expect("scheduler mutex poisoned")
-            .get(&account.account_id)
-            .and_then(|r| r.last_attempt_at);
+            .get(account_id)
+            .and_then(|r| r.last_attempt_at)
+    }
+
+    /// Whether the automatic poll of `account` should run now.
+    fn is_due(&self, account: &ProviderAccount, configured_interval_secs: u64) -> bool {
+        let last_attempt = self.last_attempt_at(&account.account_id);
         let now = Utc::now();
         let (_, next) = next_poll(account, configured_interval_secs, last_attempt, now);
         next.is_some_and(|at| at <= now)
@@ -1207,6 +1217,69 @@ mod tests {
         assert_eq!(s.next_poll_at, None);
     }
 
+    #[test]
+    fn clock_put_back_neither_stops_polling_nor_extends_a_backoff() {
+        let now = ts("2026-12-09T03:00:00Z");
+        let mut account = sample_account("c1", ProviderType::Claude, "A", AuthMethod::WebSession);
+        let due_now = (PollState::Scheduled, Some(now));
+
+        // The last attempt was made before the clock went back by three hours.
+        let before_change = now + ChronoDuration::hours(3);
+        assert_eq!(next_poll(&account, 30, Some(before_change), now), due_now);
+
+        account.auth_status = AuthStatus::RateLimited;
+        let until = before_change + ChronoDuration::seconds(60);
+        account.backoff_until = Some(until.to_rfc3339());
+        assert_eq!(next_poll(&account, 30, Some(before_change), now), due_now);
+        assert_eq!(active_backoff(&account, Some(before_change), now), None);
+
+        // After a restart only a wait that is too long to be real tells.
+        assert_eq!(active_backoff(&account, None, now), Some(until));
+        account.backoff_until = Some((now + ChronoDuration::hours(25)).to_rfc3339());
+        assert_eq!(next_poll(&account, 30, None, now), due_now);
+    }
+
+    #[test]
+    fn extreme_retry_after_waits_a_day() {
+        let now = ts("2026-12-09T03:00:00Z");
+        let account = sample_account("c1", ProviderType::Claude, "A", AuthMethod::WebSession);
+        let err = ProviderFetchError::RateLimited {
+            retry_after_seconds: Some(u64::MAX),
+        };
+        let (limited, _) = account_after_failure(&account, &err, now);
+        let tomorrow = Some(now + ChronoDuration::days(1));
+        assert_eq!(active_backoff(&limited, Some(now), now), tomorrow);
+    }
+
+    #[tokio::test]
+    async fn manual_refresh_ignores_a_cooldown_from_before_a_clock_change() {
+        let state_dir = tempdir().unwrap();
+        let fake_home = tempdir().unwrap();
+        let storage = AppStorage::with_base_dir(state_dir.path().to_path_buf()).unwrap();
+        let scheduler = QuotaScheduler::new();
+        let account =
+            sample_account("agy", ProviderType::Gemini, "A", AuthMethod::AntigravityLocal);
+        storage.upsert_account(account.clone()).unwrap();
+        scheduler
+            .runtime
+            .lock()
+            .unwrap()
+            .entry("agy".to_string())
+            .or_default()
+            .last_manual_at = Some(Utc::now() + ChronoDuration::hours(3));
+
+        let outcome = scheduler
+            .poll_account_with_home(
+                account,
+                true,
+                &storage,
+                &InMemoryVault::new(),
+                Some(fake_home.path()),
+            )
+            .await;
+        assert!(matches!(outcome, PollOutcome::Fetched(_)));
+    }
+
     #[tokio::test]
     async fn poll_statuses_track_last_attempt_after_a_poll() {
         let state_dir = tempdir().unwrap();
@@ -1223,7 +1296,7 @@ mod tests {
         );
         storage.upsert_account(acct.clone()).unwrap();
 
-        let before = scheduler.poll_statuses(&storage.get_state_snapshot(), Utc::now());
+        let before = scheduler.poll_statuses(&storage.get_state_snapshot());
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].last_attempt_at, None);
 
@@ -1233,7 +1306,7 @@ mod tests {
             .await;
 
         let state = storage.get_state_snapshot();
-        let after = scheduler.poll_statuses(&state, Utc::now());
+        let after = scheduler.poll_statuses(&state);
         let status = &after[0];
         assert_eq!(status.account_id, "agy-status-1");
         assert_eq!(status.poll_state, PollState::Scheduled);

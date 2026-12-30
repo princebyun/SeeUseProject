@@ -13,7 +13,7 @@ import com.usagepulse.android.core.runIsolated
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
 class QuotaRepository(
@@ -43,14 +43,13 @@ class QuotaRepository(
     ): List<AccountQuotaSnapshot> {
         val accounts = store.accountsFlow.value
         val intervalMs = store.settingsFlow.value.pollingIntervalMs
-        val nowMs = clock()
         val updated = mutableListOf<AccountQuotaSnapshot>()
 
         for (account in accounts) {
             if (!account.enabled) continue
             if (!isManual && !bypassIntervalGate) {
                 val meta = runtimeMap[account.accountId]
-                if (meta != null && (nowMs - meta.lastAttemptEpochMs) < intervalMs) {
+                if (meta != null && isWaiting(meta.lastAttemptEpochMs, intervalMs)) {
                     continue
                 }
             }
@@ -123,6 +122,26 @@ class QuotaRepository(
         DiagnosticLog.log("poll ${accountId.take(8)}: ${error ?: "works again"}")
     }
 
+    /**
+     * Whether less than [durationMs] passed since [startMs]. A start in the future is left from
+     * before the device clock was put back and no longer counts (T27.5).
+     */
+    private fun isWaiting(startMs: Long, durationMs: Long): Boolean =
+        clock() - startMs in 0 until durationMs
+
+    /**
+     * Whether the wait after a failure still lasts. It is over when the last attempt lies in the
+     * future or when more is left than any wait may take (the last attempt is unknown after a
+     * restart): the device clock was put back and must not make the wait longer (T27.5).
+     */
+    private fun isBackoffActive(account: ProviderAccount): Boolean {
+        val untilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)?.toEpochMilli()
+            ?: return false
+        val lastAttemptMs = runtimeMap[account.accountId]?.lastAttemptEpochMs ?: 0L
+        val nowMs = clock()
+        return nowMs >= lastAttemptMs && untilMs - nowMs in 1..MAX_BACKOFF_SECONDS * 1000L
+    }
+
     private suspend fun refreshAccount(
         account: ProviderAccount,
         isManual: Boolean
@@ -130,25 +149,19 @@ class QuotaRepository(
         if (!account.enabled || account.provider != ProviderType.CLAUDE) return null
         if (!isManual && account.authStatus == AuthStatus.AUTH_EXPIRED) return null
 
-        val nowMs = clock()
         val honorBackoff = !isManual || account.authStatus == AuthStatus.RATE_LIMITED
-        if (honorBackoff && !account.backoffUntil.isNullOrBlank()) {
-            val untilMs = ResetTimeFormatter.parseIsoInstant(account.backoffUntil)
-                ?.toEpochMilli()
-                ?: 0L
-            if (nowMs < untilMs) {
-                return store.snapshotsFlow.value[account.accountId]
-            }
+        if (honorBackoff && isBackoffActive(account)) {
+            return store.snapshotsFlow.value[account.accountId]
         }
 
         val meta = runtimeMap.getOrPut(account.accountId) { RuntimePollMeta() }
         if (isManual) {
-            if (nowMs - meta.lastManualEpochMs < MANUAL_COOLDOWN_MS) {
+            if (isWaiting(meta.lastManualEpochMs, MANUAL_COOLDOWN_MS)) {
                 return store.snapshotsFlow.value[account.accountId]
             }
-            meta.lastManualEpochMs = nowMs
+            meta.lastManualEpochMs = clock()
         }
-        meta.lastAttemptEpochMs = nowMs
+        meta.lastAttemptEpochMs = clock()
 
         val cred = store.getCredential(account.provider, account.accountId)
         if (cred == null) {
@@ -201,11 +214,11 @@ class QuotaRepository(
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
                 when (err) {
                     is QuotaFetchException.RateLimited ->
-                        accountWithBackoff(existing, AuthStatus.RATE_LIMITED, nowMs, err.retryAfterSeconds)
+                        accountWithBackoff(existing, AuthStatus.RATE_LIMITED, err.retryAfterSeconds)
                     is QuotaFetchException.AuthExpired ->
                         existing.copy(authStatus = AuthStatus.AUTH_EXPIRED, backoffUntil = null)
                     else ->
-                        accountWithBackoff(existing, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
+                        accountWithBackoff(existing, AuthStatus.ERROR, retryAfterSeconds = null)
                 }
             } ?: run {
                 runtimeMap.remove(account.accountId)
@@ -218,7 +231,7 @@ class QuotaRepository(
             logPollResult(account.accountId, e.toString())
             if (sourceChanged(account)) return null
             val updated = store.updateAccountIfPresent(account.accountId) { existing ->
-                accountWithBackoff(existing, AuthStatus.ERROR, nowMs, retryAfterSeconds = null)
+                accountWithBackoff(existing, AuthStatus.ERROR, retryAfterSeconds = null)
             } ?: run {
                 runtimeMap.remove(account.accountId)
                 return null
@@ -227,16 +240,16 @@ class QuotaRepository(
         }
     }
 
+    /** The wait counts from the answer, not from the start of a request that may have been slow. */
     private fun accountWithBackoff(
         account: ProviderAccount,
         status: AuthStatus,
-        nowMs: Long,
         retryAfterSeconds: Long?
     ): ProviderAccount {
         val delaySec = computeBackoffSeconds(retryAfterSeconds)
         return account.copy(
             authStatus = status,
-            backoffUntil = Instant.ofEpochMilli(nowMs + delaySec * 1000L).toString()
+            backoffUntil = Instant.ofEpochMilli(clock() + delaySec * 1000L).toString()
         )
     }
 
@@ -264,14 +277,21 @@ class QuotaRepository(
         private const val MANUAL_COOLDOWN_MS = 15_000L
         private const val MIN_BACKOFF_SECONDS = 60L
 
+        /** Longest retry delay: a server that asks for more is asked again after a day. */
+        const val MAX_BACKOFF_SECONDS = 24 * 60 * 60L
+
         /**
          * Retry delay after a remote poll failure (`PROVIDER_SPECS.md` §3, T15.2 / T16.2 / T17.9,
          * Windows parity): fixed `max(retryAfter ?: 0, 60) + jitter(0..15)` with no growth on
-         * consecutive failures. `429` passes `Retry-After` (honoring values > 60s); `5xx`, network,
+         * consecutive failures. `429` passes `Retry-After` (honored up to a day); `5xx`, network,
          * and parse errors pass `null` (fixed 60s + jitter, RP-1 Option A).
          */
         fun computeBackoffSeconds(retryAfterSeconds: Long?): Long =
-            max(retryAfterSeconds ?: 0L, MIN_BACKOFF_SECONDS) + Random.nextLong(0L, 16L)
+            min(
+                (retryAfterSeconds ?: 0L).coerceIn(MIN_BACKOFF_SECONDS, MAX_BACKOFF_SECONDS) +
+                    Random.nextLong(0L, 16L),
+                MAX_BACKOFF_SECONDS
+            )
 
         @Volatile
         private var instance: QuotaRepository? = null

@@ -40,7 +40,7 @@ pub fn emit_settings_updated(app: &AppHandle, settings: &AppSettings) {
 /// Current runtime polling schedule for every account (T13.1).
 pub fn current_poll_statuses(app: &AppHandle, state: &PersistedState) -> Vec<AccountPollStatus> {
     match app.try_state::<AppServices>() {
-        Some(svc) => svc.scheduler.poll_statuses(state, Utc::now()),
+        Some(svc) => svc.scheduler.poll_statuses(state),
         None => Vec::new(),
     }
 }

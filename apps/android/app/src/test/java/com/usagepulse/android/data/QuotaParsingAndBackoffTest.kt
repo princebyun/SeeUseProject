@@ -82,6 +82,13 @@ class QuotaParsingAndBackoffTest {
         repeat(5) { assertTrue(within(QuotaRepository.computeBackoffSeconds(null), 60L)) }
         // A long server `Retry-After` is honored as-is.
         assertTrue(within(QuotaRepository.computeBackoffSeconds(3600L), 3600L))
+        // An absurd one neither overflows nor stops polling for good.
+        for (extreme in listOf(QuotaRepository.MAX_BACKOFF_SECONDS + 1, Long.MAX_VALUE)) {
+            assertEquals(
+                QuotaRepository.MAX_BACKOFF_SECONDS,
+                QuotaRepository.computeBackoffSeconds(extreme)
+            )
+        }
     }
 
     @Test

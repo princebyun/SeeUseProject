@@ -137,6 +137,29 @@ class QuotaRepositoryStateTest {
     }
 
     @Test
+    fun clockPutBackNeitherStopsPollingNorExtendsAWait() = runTest {
+        val threeHoursBack = -3 * 3600L
+        assertTrue(poll(isManual = true))
+        nowMs += threeHoursBack * 1000
+        val before = requests
+        repository.refreshAll(isManual = false)
+        assertEquals("the interval counts again", before + 1, requests)
+
+        assertTrue(poll(isManual = true, afterSeconds = 60))
+        assertTrue("the cooldown is over", poll(isManual = true, afterSeconds = threeHoursBack))
+
+        answer = 429
+        assertTrue(poll(isManual = false))
+        assertTrue("the backoff is over", poll(isManual = false, afterSeconds = threeHoursBack))
+        assertFalse(poll(isManual = false, afterSeconds = 1))
+
+        // After a restart the last attempt is unknown: only a wait that is too long to be real tells.
+        repository.removeAccountRuntime(account.accountId)
+        assertFalse(poll(isManual = false, afterSeconds = 1))
+        assertTrue(poll(isManual = false, afterSeconds = -25 * 3600L))
+    }
+
+    @Test
     fun expiredLoginStopsAutomaticPollsUntilAManualRefreshSucceeds() = runTest {
         answer = 401
         assertTrue(poll(isManual = false))

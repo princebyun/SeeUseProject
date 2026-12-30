@@ -25,7 +25,7 @@ use auth::{
     sweep_leftover_login_profiles, AuthError, DetectedCliCredentials,
 };
 use autostart::{Autostart, TRAY_ONLY_ARG};
-use chrono::{Local, Utc};
+use chrono::Local;
 use events::{
     broadcast_state, emit_account_updated, emit_poll_status, emit_settings_updated,
     poll_and_broadcast,
@@ -165,7 +165,7 @@ fn get_persisted_state(services: State<'_, AppServices>) -> PersistedState {
 fn get_poll_status(services: State<'_, AppServices>) -> Vec<AccountPollStatus> {
     services
         .scheduler
-        .poll_statuses(&services.storage.get_state_snapshot(), Utc::now())
+        .poll_statuses(&services.storage.get_state_snapshot())
 }
 
 #[tauri::command]
